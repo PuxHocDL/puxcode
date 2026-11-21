@@ -2590,6 +2590,61 @@ index 38e5983..cd59fa2 100644
 +}
 +
 +export * as WebUi from "./web-ui"
+diff --git a/packages/desktop/electron-builder.config.ts b/packages/desktop/electron-builder.config.ts
+index d147662..9d2a386 100644
+--- a/packages/desktop/electron-builder.config.ts
++++ b/packages/desktop/electron-builder.config.ts
+@@ -41,7 +41,8 @@ function resolveChannel() {
+ }
+ 
+ const APP_IDS = {
+-  dev: "ai.opencode.desktop.dev",
++  // PuxCode: the dev channel is packaged as PuxCode.
++  dev: "dev.puxcode.desktop",
+   beta: "ai.opencode.desktop.beta",
+   prod: "ai.opencode.desktop",
+ } as const
+@@ -64,7 +65,7 @@ const getBase = (appId: string): Configuration => {
+   const desktopName = `${appId}.desktop`
+ 
+   return {
+-    artifactName: "opencode-desktop-${os}-${arch}.${ext}",
++    artifactName: "puxcode-${os}-${arch}.${ext}",
+     directories: {
+       output: "dist",
+       buildResources: "resources",
+@@ -218,7 +219,9 @@ export function getConfig() {
+       return {
+         ...base,
+         appId,
+-        productName: "OpenCode Dev",
++        productName: "PuxCode",
++        // Packaging writes app-update.yml from this, but PuxCode turns the updater off (gui-plugins updater main),
++        // so the app never takes OpenCode's dev updates.
+         publish: {
+           provider: "generic",
+           url: "https://opencode.ai/update/api/dev/desktop/opencode/",
+diff --git a/packages/desktop/src/main/constants.ts b/packages/desktop/src/main/constants.ts
+index 7997267..8048180 100644
+--- a/packages/desktop/src/main/constants.ts
++++ b/packages/desktop/src/main/constants.ts
+@@ -9,13 +9,14 @@ export const CHANNEL: Channel = raw === "local" || raw === "dev" || raw === "bet
+ export const VERSION = app.isPackaged ? app.getVersion() : (process.env.OPENCODE_VERSION ?? app.getVersion())
+ 
+ const appNames: Record<string, string> = {
+-  dev: "OpenCode Dev",
++  // PuxCode builds the dev channel under its own name and identity, apart from an installed OpenCode.
++  dev: "PuxCode",
+   beta: "OpenCode Beta",
+   prod: "OpenCode",
+ }
+ 
+ const appIDs: Record<string, string> = {
+-  dev: "ai.opencode.desktop.dev",
++  dev: "dev.puxcode.desktop",
+   beta: "ai.opencode.desktop.beta",
+   prod: "ai.opencode.desktop",
+ }
 diff --git a/packages/gui-plugins/src/folder/dialog.tsx b/packages/gui-plugins/src/folder/dialog.tsx
 new file mode 100644
 index 0000000..900b40b
@@ -3128,6 +3183,20 @@ index 5c131e2..77c5c77 100644
 +  freellmapi: { ...freellmapi, windowEntry: eager(freellmapiRenderer) },
 +  folder: { ...folder, windowEntry: eager(folderRenderer) },
  })
+diff --git a/packages/gui-plugins/src/updater/main.ts b/packages/gui-plugins/src/updater/main.ts
+index 8043466..9b851b8 100644
+--- a/packages/gui-plugins/src/updater/main.ts
++++ b/packages/gui-plugins/src/updater/main.ts
+@@ -10,7 +10,8 @@ const setup: Plugin.MainSetup = async (ctx) => {
+   const builtin = builtinMainContext(ctx)
+   const build = ctx.app
+   const lifecycle = builtin.lifecycle
+-  const enabled = build.packaged
++  // PuxCode packages its own builds from a patched OpenCode; installing OpenCode's updates would replace them.
++  const enabled = false
+   // Holds no resources, so it needs no cleanup.
+   const context = logContext(ctx.log.write)
+   const runPromise = Effect.runPromiseWith(context)
 diff --git a/packages/ui/src/components/logo.tsx b/packages/ui/src/components/logo.tsx
 index 35b4e44..cc63951 100644
 --- a/packages/ui/src/components/logo.tsx
@@ -3244,4 +3313,157 @@ index 35b4e44..cc63951 100644
 +      </g>
 +    </svg>
 +  )
++}
+diff --git a/packages/ui/src/theme/context.tsx b/packages/ui/src/theme/context.tsx
+index 234a24c..9ef0642 100644
+--- a/packages/ui/src/theme/context.tsx
++++ b/packages/ui/src/theme/context.tsx
+@@ -3,7 +3,7 @@
+ import { createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js"
+ import { makeEventListener } from "@solid-primitives/event-listener"
+ import { createSimpleContext } from "../context/helper"
+-import oc2ThemeJson from "./themes/oc-2.json"
++import defaultThemeJson from "./themes/puxcode.json"
+ import { resolveThemeVariant, themeToCss } from "./resolve"
+ import { resolveThemeVariantV2, themeV2ToCss } from "./v2/resolve"
+ import type { DesktopTheme } from "./types"
+@@ -66,6 +66,7 @@ function knownThemes() {
+ const names = new Map(
+   Object.entries({
+     "oc-2": "OpenCode",
++    puxcode: "PuxCode",
+     amoled: "AMOLED",
+     aura: "Aura",
+     ayu: "Ayu",
+@@ -104,9 +105,9 @@ const names = new Map(
+   }),
+ )
+ 
+-// SAFETY: oc-2.json follows desktop-theme.schema.json; JSON modules only widen its colors to `string`, and
++// SAFETY: puxcode.json (the default theme) follows desktop-theme.schema.json; JSON modules only widen its colors to `string`, and
+ // v2/resolve.test.ts resolves the same file as a DesktopTheme.
+-const oc2Theme = oc2ThemeJson as DesktopTheme
++const defaultThemeFile = defaultThemeJson as DesktopTheme
+ 
+ // Storage access throws where localStorage is missing or blocked; every caller treats that as no stored value.
+ function read(key: string) {
+@@ -198,7 +199,7 @@ export const { use: useTheme, provider: ThemeProvider } = createSimpleContext({
+       themeId: read(STORAGE_KEYS.THEME_ID) || props.defaultTheme || DEFAULT_THEME_ID,
+       scheme: parseColorScheme(read(STORAGE_KEYS.COLOR_SCHEME)),
+       systemMode: getSystemMode(),
+-      defaultTheme: oc2Theme,
++      defaultTheme: defaultThemeFile,
+       bundled: knownThemes(),
+     })
+ 
+diff --git a/packages/ui/src/theme/machine.ts b/packages/ui/src/theme/machine.ts
+index ac2dd56..6027147 100644
+--- a/packages/ui/src/theme/machine.ts
++++ b/packages/ui/src/theme/machine.ts
+@@ -4,7 +4,8 @@ export type ColorScheme = "light" | "dark" | "system"
+ 
+ export type ResolvedMode = "light" | "dark"
+ 
+-export const DEFAULT_THEME_ID = "oc-2"
++// PuxCode ships its own warm theme as the default.
++export const DEFAULT_THEME_ID = "puxcode"
+ 
+ /** A bundled theme import that has not settled by then shows the default theme until it arrives. */
+ export const THEME_LOAD_TIMEOUT_MS = 5_000
+diff --git a/packages/ui/src/theme/themes/puxcode.json b/packages/ui/src/theme/themes/puxcode.json
+new file mode 100644
+index 0000000..2cc3bac
+--- /dev/null
++++ b/packages/ui/src/theme/themes/puxcode.json
+@@ -0,0 +1,91 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "PuxCode",
++  "id": "puxcode",
++  "light": {
++    "palette": {
++      "neutral": "#f8f6f1",
++      "ink": "#1f1d1a",
++      "primary": "#d4703f",
++      "accent": "#b85a2e",
++      "success": "#3f7d5a",
++      "warning": "#c8902a",
++      "error": "#c2413a",
++      "info": "#6b5fb5",
++      "interactive": "#c4612f",
++      "diffAdd": "#a9d8b0",
++      "diffDelete": "#e9a196"
++    },
++    "overrides": {
++      "text-weak": "#86817a",
++      "syntax-comment": "#9a948b",
++      "syntax-keyword": "#c4612f",
++      "syntax-string": "#3f7d5a",
++      "syntax-primitive": "#b85a2e",
++      "syntax-variable": "#a8463b",
++      "syntax-property": "#4f6fa3",
++      "syntax-type": "#a8771f",
++      "syntax-constant": "#c4612f",
++      "syntax-operator": "#6d665e",
++      "syntax-punctuation": "#1f1d1a",
++      "syntax-object": "#a8463b",
++      "markdown-heading": "#b85a2e",
++      "markdown-text": "#1f1d1a",
++      "markdown-link": "#c4612f",
++      "markdown-link-text": "#4f6fa3",
++      "markdown-code": "#3f7d5a",
++      "markdown-block-quote": "#86817a",
++      "markdown-emph": "#a8771f",
++      "markdown-strong": "#b85a2e",
++      "markdown-horizontal-rule": "#d8d2c8",
++      "markdown-list-item": "#c4612f",
++      "markdown-list-enumeration": "#4f6fa3",
++      "markdown-image": "#c4612f",
++      "markdown-image-text": "#4f6fa3",
++      "markdown-code-block": "#1f1d1a"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#24221f",
++      "ink": "#f1ede6",
++      "primary": "#e08355",
++      "accent": "#eb9b72",
++      "success": "#7cc29a",
++      "warning": "#e2b25a",
++      "error": "#e8695f",
++      "info": "#a99cf0",
++      "interactive": "#e08355",
++      "diffAdd": "#3f6b4d",
++      "diffDelete": "#7a3b35"
++    },
++    "overrides": {
++      "text-weak": "#9b958c",
++      "syntax-comment": "#8a847b",
++      "syntax-keyword": "#e08355",
++      "syntax-string": "#7cc29a",
++      "syntax-primitive": "#eb9b72",
++      "syntax-variable": "#e8806f",
++      "syntax-property": "#8fb2e8",
++      "syntax-type": "#e2b25a",
++      "syntax-constant": "#eb9b72",
++      "syntax-operator": "#b5aea4",
++      "syntax-punctuation": "#f1ede6",
++      "syntax-object": "#e8806f",
++      "markdown-heading": "#eb9b72",
++      "markdown-text": "#f1ede6",
++      "markdown-link": "#e08355",
++      "markdown-link-text": "#8fb2e8",
++      "markdown-code": "#7cc29a",
++      "markdown-block-quote": "#9b958c",
++      "markdown-emph": "#e2b25a",
++      "markdown-strong": "#eb9b72",
++      "markdown-horizontal-rule": "#45413b",
++      "markdown-list-item": "#e08355",
++      "markdown-list-enumeration": "#8fb2e8",
++      "markdown-image": "#e08355",
++      "markdown-image-text": "#8fb2e8",
++      "markdown-code-block": "#f1ede6"
++    }
++  }
 +}

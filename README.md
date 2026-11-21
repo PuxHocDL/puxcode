@@ -3,10 +3,10 @@
 One command for a coding agent that runs on **free LLMs**:
 
 - **[FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi)** pools the free tiers of dozens of providers (Gemini, Groq, Cerebras, OpenRouter…) behind one API and switches models when one runs out of quota.
-- **[OpenCode](https://github.com/sst/opencode) web 2.3.2**, rebranded PuxCode, is the agent, with two additions:
+- **PuxCode**, a real Windows desktop app: [OpenCode](https://github.com/sst/opencode) Desktop 2.3.2 (Electron), rebuilt from source under its own name and icon, with two additions:
   - **FreeLLMAPI**: a pill above the chat (or Ctrl+Alt+Q) that shows or hides FreeLLMAPI's own dashboard beside the conversation, with every model's quota, usage and keys.
   - **Add folder**: a pill above the chat that starts a new session in any folder you pick.
-- **A desktop shortcut** with a loading screen that starts everything and opens PuxCode in its own window.
+- **A desktop shortcut** with a loading screen that starts FreeLLMAPI and opens the PuxCode app.
 - **Skills** (Apache-2.0, from [anthropics/skills](https://github.com/anthropics/skills)): Word, Excel, PowerPoint and PDF files, front-end design, MCP servers, web app testing, writing new skills…
 - **MCP tools**: Playwright (drives a real browser) and Context7 (current library docs).
 - **AGENTS.md**: a working agreement that makes the agent read before it edits, verify before it claims done, and ask before anything hard to undo.
@@ -16,7 +16,7 @@ One command for a coding agent that runs on **free LLMs**:
 - Windows 10 or 11
 - [Git](https://git-scm.com)
 - [Node.js 22 LTS](https://nodejs.org) (20 to 24 work)
-- About 3 GB of disk. The first install takes 5–10 minutes, depending on your connection.
+- About 5 GB of disk. The first install builds the app and takes 10–20 minutes, depending on your machine and connection.
 
 `bun` is installed for you when it is missing.
 
@@ -30,19 +30,21 @@ cd puxcode
 
 Or double-click **`puxcode.cmd`**.
 
-The first run installs everything into `.deps\`, then:
+The first run installs everything into `.deps\` and builds the PuxCode app (`.deps\opencode\dist\desktop\app\PuxCode.exe`), then:
 
 1. opens a **FreeLLMAPI** window (keep it open),
 2. connects OpenCode to FreeLLMAPI,
 3. prints a **setup checklist** and opens the FreeLLMAPI dashboard,
 4. puts a **PuxCode** shortcut on your desktop,
-5. opens **PuxCode** in your browser, already signed in.
+5. opens the **PuxCode** app.
 
 ### Every day after that: the desktop shortcut
 
-Double-click **PuxCode** on your desktop. A loading screen shows each step (updates, FreeLLMAPI, models, OpenCode) while everything starts in the background, then PuxCode opens in its own app window. If PuxCode is already running, the window opens at once. If something fails, the loading screen shows the error with **Open log** and **Try again**.
+Double-click **PuxCode** on your desktop. A loading screen shows each step (updates, FreeLLMAPI, models, the app) while FreeLLMAPI starts in the background, then the PuxCode app opens. If FreeLLMAPI already runs, the app opens at once. If something fails, the loading screen shows the error with **Open log** and **Try again**.
 
-Everything the shortcut starts runs hidden. Stop it with `.\puxcode -Stop`.
+FreeLLMAPI keeps running hidden after you close the app, so the next start is instant. Stop everything with `.\puxcode -Stop`.
+
+Prefer the browser? `.\puxcode -Web` runs OpenCode web on http://127.0.0.1:4096 instead of the app.
 
 ## First-time setup
 
@@ -78,10 +80,11 @@ Skills and MCP tools load on their own when a task needs them.
 ## Options
 
 ```powershell
-.\puxcode -Stop         # stop OpenCode web and FreeLLMAPI
-.\puxcode -Rebuild      # reinstall dependencies and rebuild OpenCode
+.\puxcode -Stop         # stop the PuxCode app, OpenCode web and FreeLLMAPI
+.\puxcode -Web          # OpenCode web in the browser instead of the desktop app
+.\puxcode -Rebuild      # reinstall dependencies and rebuild OpenCode and the app
 .\puxcode -InstallOnly  # install and configure, start nothing
-.\puxcode -NoBrowser    # do not open the browser
+.\puxcode -NoBrowser    # do not open the app or the browser
 .\puxcode -NoShortcut   # do not create the desktop shortcut
 .\puxcode -Headless     # what the shortcut runs: nothing visible, logs in .deps\
 ```
@@ -90,7 +93,8 @@ Skills and MCP tools load on their own when a task needs them.
 
 | | Address |
 |---|---|
-| OpenCode web | http://127.0.0.1:4096 (password in `.deps\opencode-password.txt`) |
+| PuxCode app | `.deps\opencode\dist\desktop\app\PuxCode.exe` (runs its own OpenCode background service) |
+| OpenCode web (`-Web`) | http://127.0.0.1:4096 (password in `.deps\opencode-password.txt`) |
 | FreeLLMAPI API | http://localhost:3001 |
 | FreeLLMAPI dashboard | http://localhost:5173 |
 
@@ -99,7 +103,8 @@ Everything listens on your machine only. OpenCode's configuration lives in `%USE
 ## Troubleshooting
 
 - **"Port 3001 is taken by another FreeLLMAPI"**: another FreeLLMAPI copy is running. Close its window and run `.\puxcode` again.
-- **The OpenCode page asks for a password**: paste the one in `.deps\opencode-password.txt`, or run `.\puxcode` again to open the signed-in link.
+- **The app does not open from a terminal inside VS Code**: VS Code sets `ELECTRON_RUN_AS_NODE`, which turns `PuxCode.exe` into plain Node. puxcode and the shortcut clear it; when starting the exe by hand, clear it first or use the shortcut.
+- **(-Web) The OpenCode page asks for a password**: paste the one in `.deps\opencode-password.txt`, or run `.\puxcode -Web` again to open the signed-in link.
 - **The FreeLLMAPI tab asks you to sign in**: it keeps its own sign-in, separate from a browser tab on the dashboard. Sign in once with your FreeLLMAPI account.
 - **The FreeLLMAPI tab is blank**: FreeLLMAPI is not running. Start PuxCode again.
 - **"Invalid API key" in a chat**: OpenCode holds an old FreeLLMAPI key. Starting PuxCode fixes it on its own (`tools\sync-opencode-credential.mjs`), so start it again.
@@ -119,7 +124,7 @@ Close the FreeLLMAPI window and delete the `puxcode` folder. To remove the confi
 puxcode.cmd / puxcode.ps1   installer and launcher
 launcher.vbs / launcher.ps1 desktop shortcut: loading screen, then the PuxCode app window
 assets/                     PuxCode icon
-patches/                    OpenCode 2.3.2 patch (FreeLLMAPI and Add folder plugins, PuxCode branding, Windows fixes)
+patches/                    OpenCode 2.3.2 patch (FreeLLMAPI and Add folder plugins, PuxCode branding and desktop identity, Windows fixes)
 config/scripts/             model filter, quota as text
 config/commands/            /free-models, /free-quota…
 config/AGENTS.md            working agreement for the agent

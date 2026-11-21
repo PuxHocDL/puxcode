@@ -1,13 +1,15 @@
-﻿# puxcode: FreeLLMAPI + OpenCode web 2.3.2 (Quota and Add folder plugins) + skills + MCP.
+﻿# puxcode: FreeLLMAPI + the PuxCode desktop app (OpenCode 2.3.2 with the FreeLLMAPI and Add folder
+# plugins) + skills + MCP.
 #
-# First run: downloads and installs everything into .deps\, then opens OpenCode in the browser.
-# Later runs: starts whatever is not running yet, then opens the browser.
+# First run: downloads, builds and installs everything into .deps\, then opens the PuxCode app.
+# Later runs: starts whatever is not running yet, then opens the app.
 #
 #   .\puxcode               run (or double-click puxcode.cmd); also puts a PuxCode shortcut on the desktop
-#   .\puxcode -Rebuild      reinstall dependencies and rebuild OpenCode
-#   .\puxcode -Stop         stop OpenCode web and FreeLLMAPI
+#   .\puxcode -Web          use OpenCode web in the browser instead of the desktop app
+#   .\puxcode -Rebuild      reinstall dependencies and rebuild OpenCode and the app
+#   .\puxcode -Stop         stop the PuxCode app, OpenCode web and FreeLLMAPI
 #   .\puxcode -InstallOnly  install and configure, start nothing
-#   .\puxcode -NoBrowser    do not open the browser
+#   .\puxcode -NoBrowser    do not open the app or the browser
 #   .\puxcode -NoShortcut   do not create the desktop shortcut
 #   .\puxcode -Headless     what the desktop shortcut runs: no windows, FreeLLMAPI logs to .deps\freellmapi.log
 
@@ -17,10 +19,13 @@ param(
   [switch]$NoBrowser,
   [switch]$InstallOnly,
   [switch]$NoShortcut,
-  [switch]$Headless
+  [switch]$Headless,
+  [switch]$Web
 )
 
 $ErrorActionPreference = 'Stop'
+# Set inside VS Code and other Electron hosts; it would make PuxCode.exe run as plain Node and exit.
+Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -45,6 +50,26 @@ $ConfigHome = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Pat
 $Scripts = Join-Path $ConfigHome 'opencode\scripts'
 $PasswordFile = Join-Path $Deps 'opencode-password.txt'
 $Dashboard = 'http://localhost:5173'
+$AppDir = Join-Path $OpenCode 'dist\desktop\app'
+$AppExe = Join-Path $AppDir 'PuxCode.exe'
+$AppCli = Join-Path $AppDir 'resources\opencode-cli.exe'
+
+# OpenCode's build scripts require the pinned bun. When another version is installed, use a private copy in
+# .deps\bun instead, so nobody's global bun gets replaced. (npx cannot run bun's package from PowerShell.)
+function Get-PinnedBun {
+  if ((bun --version) -eq $Pins.Bun) { return 'bun' }
+  $prefix = Join-Path $Deps 'bun'
+  $exe = Join-Path $prefix 'node_modules\bun\bin\bun.exe'
+  if (-not (Test-Path $exe) -or (& $exe --version) -ne $Pins.Bun) {
+    Invoke-Native "Installing bun $($Pins.Bun) into .deps\bun" { npm install --prefix $prefix --no-audit --no-fund "bun@$($Pins.Bun)" }
+  }
+  return $exe
+}
+
+function Invoke-Bun {
+  $bunExe = Get-PinnedBun
+  & $bunExe @args
+}
 
 function Write-Step($text) { Write-Host ""; Write-Host "==> $text" -ForegroundColor Cyan }
 function Write-Note($text) { Write-Host "    $text" -ForegroundColor DarkGray }
@@ -130,6 +155,11 @@ function New-DesktopShortcut {
 }
 
 if ($Stop) {
+  Get-Process PuxCode -ErrorAction SilentlyContinue | ForEach-Object {
+    Stop-Process -Id $_.Id -Force -Confirm:$false -ErrorAction SilentlyContinue
+    Write-Note "stopped the PuxCode app (PID $($_.Id))"
+  }
+  if (Test-Path $AppCli) { & $AppCli service stop 2>$null | Out-Null; Write-Note "stopped the app's background service" }
   Stop-PortOwner 4096 'OpenCode web'
   Stop-PortOwner 5173 'FreeLLMAPI dashboard'
   Stop-PortOwner 3001 'FreeLLMAPI'
@@ -200,6 +230,32 @@ if ($Rebuild -or (Get-Marker $builtMarker) -ne $patchHash) {
 }
 Write-Note 'installed'
 
+# ── 3b. The PuxCode desktop app (OpenCode Desktop, Electron) ─────────────────
+# Bundles a CLI built from the same patched source, so the app's server matches it exactly.
+$desktopMarker = Join-Path $OpenCode '.puxcode-desktop'
+if (-not $Web -and ($Rebuild -or -not (Test-Path $AppExe) -or (Get-Marker $desktopMarker) -ne $patchHash)) {
+  Write-Step 'Building the PuxCode desktop app (a few minutes, once per update)'
+  $env:OPENCODE_CHANNEL = 'dev'
+  try {
+    Push-Location (Join-Path $OpenCode 'packages\cli')
+    try { Invoke-Native 'Building the OpenCode CLI' { Invoke-Bun run script/build.ts --single --skip-web-ui } } finally { Pop-Location }
+    Push-Location (Join-Path $OpenCode 'packages\desktop')
+    try {
+      Invoke-Native 'Building the desktop app' { Invoke-Bun run script/build.ts }
+      # The dev channel's icons, swapped for PuxCode's before packaging.
+      $icons = Join-Path $OpenCode 'packages\desktop\resources\icons'
+      Copy-Item (Join-Path $Root 'assets\puxcode.ico') (Join-Path $icons 'icon.ico') -Force
+      Get-ChildItem $icons -Filter *.png | ForEach-Object {
+        $source = if ($_.Name -match '^(icon|dock|128x128@2x|Square3\d\dx|Square284)') { 'puxcode-512.png' } else { 'puxcode.png' }
+        Copy-Item (Join-Path $Root "assets\$source") $_.FullName -Force
+      }
+      Invoke-Native 'Packaging PuxCode.exe' { Invoke-Bun run script/pack.ts }
+    } finally { Pop-Location }
+  } finally { Remove-Item Env:OPENCODE_CHANNEL -ErrorAction SilentlyContinue }
+  Set-Content -Path $desktopMarker -Value $patchHash -Encoding ascii
+  Write-Note $AppExe
+}
+
 # ── 4. Skills (Apache-2.0) ───────────────────────────────────────────────────
 Write-Step 'Skills from github.com/anthropics/skills'
 if (-not (Test-Path (Join-Path $Skills '.git'))) {
@@ -242,10 +298,27 @@ if (-not $setupDone -and -not $NoBrowser) { Start-Process $Dashboard }
 
 if (-not $NoShortcut -and -not $Headless) {
   Write-Step 'Desktop shortcut'
-  Write-Note "$(New-DesktopShortcut)  (double-click it next time: loading screen, then OpenCode)"
+  Write-Note "$(New-DesktopShortcut)  (double-click it next time: loading screen, then PuxCode)"
 }
 
-# ── 8. OpenCode web ──────────────────────────────────────────────────────────
+# ── 8. The PuxCode desktop app ───────────────────────────────────────────────
+if (-not $Web) {
+  Write-Step 'PuxCode'
+  $running = Get-Process PuxCode -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $AppExe }
+  if (-not $NoBrowser) {
+    # A second start of an open app just brings its window forward (the app holds a single-instance lock).
+    Start-Process -FilePath $AppExe -WorkingDirectory $AppDir
+    Write-Note $(if ($running) { 'already open, brought to the front' } else { 'opening' })
+  }
+  # The app's own background service holds OpenCode's credentials; once it answers, make sure it has FreeLLMAPI's
+  # current key. Runs on its own so this script can end.
+  Start-Process -FilePath node -WindowStyle Hidden `
+    -ArgumentList @("`"$(Join-Path $Root 'tools\sync-opencode-credential.mjs')`"", '--cli', "`"$AppCli`"") `
+    -RedirectStandardOutput (Join-Path $Deps 'credential-sync.log') -RedirectStandardError (Join-Path $Deps 'credential-sync.err.log')
+  exit 0
+}
+
+# ── 8 (-Web). OpenCode web ───────────────────────────────────────────────────
 Write-Step 'OpenCode web (port 4096)'
 if (-not (Test-Path $PasswordFile)) {
   $bytes = New-Object byte[] 24

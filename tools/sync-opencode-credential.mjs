@@ -5,10 +5,12 @@
 // a new FreeLLMAPI key (a reinstall, or a different FreeLLMAPI copy) never reaches it, and every
 // request fails with "Invalid API key". This waits for OpenCode's server, and when its active
 // "freellmapi" credential differs from auth.json, adds the right key, activates it and removes
-// the stale ones. Keys are never printed.
+// the stale ones. Keys and passwords are never printed.
 //
-//   node sync-opencode-credential.mjs --password-file <file> [--url http://127.0.0.1:4096]
+//   node sync-opencode-credential.mjs --cli <opencode-cli.exe>          the PuxCode desktop app's service
+//   node sync-opencode-credential.mjs --password-file <file> [--url u]  OpenCode web (puxcode -Web)
 
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,21 +20,27 @@ const arg = (name) => {
   const i = args.indexOf(name);
   return i === -1 ? undefined : args[i + 1];
 };
-const BASE = (arg('--url') ?? 'http://127.0.0.1:4096').replace(/\/+$/, '');
-const password = fs.readFileSync(path.resolve(arg('--password-file')), 'utf8').trim();
+const CLI = arg('--cli') && path.resolve(arg('--cli'));
 const dataHome = process.env.XDG_DATA_HOME?.trim() || path.join(os.homedir(), '.local', 'share');
-const AUTH = { Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function api(method, route, body) {
-  const response = await fetch(`${BASE}${route}`, {
-    method,
-    headers: { ...AUTH, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(10_000),
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${route} → HTTP ${response.status}`);
-  return text ? JSON.parse(text) : undefined;
+// The desktop app's background service: its URL and password come from the bundled CLI, once it runs.
+function serviceFromCli() {
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const run = (...command) => spawnSync(CLI, command, { encoding: 'utf8', env, timeout: 30_000, windowsHide: true });
+  const status = run('service', 'status');
+  const url = status.status === 0 && status.stdout.trim().match(/https?:\/\/\S+/)?.[0];
+  if (!url) return undefined;
+  const password = run('service', 'get', 'password');
+  return password.status === 0 && password.stdout.trim() ? { url, password: password.stdout.trim() } : undefined;
+}
+
+function serviceFromFile() {
+  return {
+    url: arg('--url') ?? 'http://127.0.0.1:4096',
+    password: fs.readFileSync(path.resolve(arg('--password-file')), 'utf8').trim(),
+  };
 }
 
 async function main() {
@@ -43,15 +51,31 @@ async function main() {
   }
 
   const deadline = Date.now() + 300_000;
+  let service;
   let list;
   while (!list) {
-    list = await api('GET', '/api/credential').catch(() => undefined);
+    service = CLI ? serviceFromCli() : serviceFromFile();
+    if (service) {
+      const auth = `Basic ${Buffer.from(`opencode:${service.password}`).toString('base64')}`;
+      service.api = async (method, route, body) => {
+        const response = await fetch(`${service.url.replace(/\/+$/, '')}${route}`, {
+          method,
+          headers: { Authorization: auth, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+          body: body ? JSON.stringify(body) : undefined,
+          signal: AbortSignal.timeout(10_000),
+        });
+        const text = await response.text();
+        if (!response.ok) throw new Error(`${method} ${route} → HTTP ${response.status}`);
+        return text ? JSON.parse(text) : undefined;
+      };
+      list = await service.api('GET', '/api/credential').catch(() => undefined);
+    }
     if (list) break;
     if (Date.now() > deadline) {
-      console.error('    ✗ OpenCode web did not answer within 5 minutes.');
+      console.error('    ✗ OpenCode did not answer within 5 minutes.');
       return 1;
     }
-    await new Promise((r) => setTimeout(r, 1500));
+    await sleep(2000);
   }
 
   const credentials = (list.data ?? list).filter((c) => c.integrationID === 'freellmapi');
@@ -61,8 +85,8 @@ async function main() {
     return 0;
   }
 
-  await api('POST', '/api/credential', { integrationID: 'freellmapi', label: 'FreeLLMAPI (puxcode)', value: { type: 'key', key }, activate: true });
-  for (const stale of credentials) await api('DELETE', `/api/credential/${encodeURIComponent(stale.id)}`);
+  await service.api('POST', '/api/credential', { integrationID: 'freellmapi', label: 'FreeLLMAPI (puxcode)', value: { type: 'key', key }, activate: true });
+  for (const stale of credentials) await service.api('DELETE', `/api/credential/${encodeURIComponent(stale.id)}`);
   console.log(`    OpenCode now uses the current FreeLLMAPI key${credentials.length ? ` (replaced ${credentials.length} old)` : ''}`);
   return 0;
 }
