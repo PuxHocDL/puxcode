@@ -3456,10 +3456,10 @@ index 0000000..e0c4e91
 +export const randomName = () => NAMES[Math.floor(Math.random() * NAMES.length)]
 diff --git a/packages/gui-plugins/src/pokemon/style.ts b/packages/gui-plugins/src/pokemon/style.ts
 new file mode 100644
-index 0000000..e648b33
+index 0000000..feeb4de
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/style.ts
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,115 @@
 +import fontUrl from "./font/PixelifySans.ttf?url"
 +
 +/**
@@ -3513,14 +3513,22 @@ index 0000000..e648b33
 +  position: relative;
 +  padding-left: 60px;
 +}
-+/* Only written answers get the sprite; tool rows and thinking keep the indent so everything lines up. */
++/*
++ * Only written answers get the sprite; tool rows and thinking keep the indent so everything lines up. A one-line
++ * answer is shorter than the sprite, so the answer grows to fit it; otherwise the next row covers the sprite's
++ * lower half.
++ */
++[data-slot="session-turn-assistant-content"]:has(> [data-component="text-part"]) {
++  min-height: 52px;
++}
 +[data-slot="session-turn-assistant-content"]:has(> [data-component="text-part"])::before {
 +  content: "";
 +  position: absolute;
-+  left: 0;
++  z-index: 1;
++  left: 4px;
 +  top: 0;
-+  width: 48px;
-+  height: 48px;
++  width: 44px;
++  height: 44px;
 +  background: var(--pux-partner) center / contain no-repeat;
 +  image-rendering: pixelated;
 +  animation: pux-bob 1.6s steps(4) infinite;

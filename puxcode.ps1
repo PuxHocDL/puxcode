@@ -152,7 +152,9 @@ function New-DesktopShortcut {
   $shortcut.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'
   $shortcut.Arguments = "`"$(Join-Path $Root 'launcher.vbs')`""
   $shortcut.WorkingDirectory = $Root
-  $shortcut.IconLocation = Join-Path $Root 'assets\puxcode.ico'
+  # The icon inside PuxCode.exe once it is built: Windows caches icons by file path, so pointing at the rebuilt exe
+  # shows a changed icon at once, where an overwritten .ico keeps showing the old picture.
+  $shortcut.IconLocation = if (Test-Path $AppExe) { "$AppExe,0" } else { Join-Path $Root 'assets\puxcode.ico' }
   $shortcut.Description = 'PuxCode: coding agent on free LLMs'
   $shortcut.Save()
   return $link
