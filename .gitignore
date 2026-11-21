@@ -1,0 +1,3 @@
+# Mọi thứ puxcode tải và build (FreeLLMAPI, OpenCode, skills, mật khẩu OpenCode local)
+.deps/
+*.log

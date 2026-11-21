@@ -1,0 +1,6 @@
+# Later lines win, so the catch-all comes first.
+* text=auto
+# The patch must stay byte-exact (LF) or `git apply` fails on OpenCode's LF sources.
+*.patch -text
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
