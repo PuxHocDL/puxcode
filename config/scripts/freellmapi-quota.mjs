@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// FreeLLMAPI quota as text, for the terminal. Web version: freellmapi-quota-web.mjs
+// FreeLLMAPI quota as text, for the terminal and the /free-quota command.
 //
 //   node freellmapi-quota.mjs          # used models, unused ones folded into a line
 //   node freellmapi-quota.mjs all      # every model

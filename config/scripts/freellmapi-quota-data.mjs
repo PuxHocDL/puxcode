@@ -1,5 +1,5 @@
 // Reads FreeLLMAPI quota from its local database (read-only). Shared by the terminal
-// view (freellmapi-quota.mjs) and the web server (freellmapi-quota-web.mjs).
+// view (freellmapi-quota.mjs) and the /free-quota command.
 //
 // Free tiers cap TOTAL tokens (in + out). In/out are what was used over a sliding
 // 24 hours, the way FreeLLMAPI's router counts.

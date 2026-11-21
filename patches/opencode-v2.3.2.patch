@@ -125,10 +125,10 @@ index ef4c926..a72c178 100644
 +  return file === "_headers" || /\.(?:css|html|js|json|svg|txt|webmanifest|xml)$/.test(file)
 +}
 diff --git a/packages/cli/src/services/web-ui.ts b/packages/cli/src/services/web-ui.ts
-index 38e5983..3ee1f8a 100644
+index 38e5983..cd59fa2 100644
 --- a/packages/cli/src/services/web-ui.ts
 +++ b/packages/cli/src/services/web-ui.ts
-@@ -1,96 +1,97 @@
+@@ -1,96 +1,99 @@
 -import { FSUtil } from "@opencode/util/fs-util"
 -import { Effect, FileSystem } from "effect"
 -import { HttpServerError, HttpServerRequest, HttpServerResponse } from "effect/http"
@@ -309,8 +309,10 @@ index 38e5983..3ee1f8a 100644
 +// Chrome on Windows and Linux). Without worker-src that worker falls under script-src 'self' and never starts.
 +// Artifact previews render HTML and PDF files from blob: URLs; without frame-src and object-src they fall back to
 +// default-src 'self' and are blocked.
++// Local web apps (any port on localhost or 127.0.0.1) may be framed too, so plugins can embed tools that run beside
++// the server, such as the FreeLLMAPI dashboard.
 +function csp(hash = "") {
-+  return `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'${hash ? ` 'sha256-${hash}'` : ""}; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: blob:; font-src 'self' data:; media-src 'self' data:; connect-src * data: blob:; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'self' blob:`
++  return `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'${hash ? ` 'sha256-${hash}'` : ""}; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: blob:; font-src 'self' data:; media-src 'self' data:; connect-src * data: blob:; worker-src 'self' blob:; frame-src 'self' blob: http://localhost:* http://127.0.0.1:*; object-src 'self' blob:`
 +}
 +
 +function cspForHtml(body: string) {
@@ -640,217 +642,41 @@ index 0000000..01ab419
 +}
 +
 +export default setup
-diff --git a/packages/gui-plugins/src/freellmapi/data.ts b/packages/gui-plugins/src/freellmapi/data.ts
-new file mode 100644
-index 0000000..1064ea3
---- /dev/null
-+++ b/packages/gui-plugins/src/freellmapi/data.ts
-@@ -0,0 +1,98 @@
-+import { createSignal, onCleanup } from "solid-js"
-+
-+/** The quota server started by `~/.config/opencode/scripts/freellmapi-quota-web.mjs`. It reads FreeLLMAPI's DB. */
-+export const QUOTA_URL = "http://127.0.0.1:3099/data.json"
-+
-+const REFRESH_MS = 15_000
-+
-+export type QuotaMetric = {
-+  metric: "tokens" | "requests"
-+  window: "day" | "minute"
-+  /** Null when the provider reported what is left but never the window's total. */
-+  limit: number | null
-+  remaining: number
-+  source: "catalog" | "provider"
-+}
-+
-+export type QuotaModel = {
-+  /** The id `/v1/models` lists, so `freellmapi/<name>` is the OpenCode model id. */
-+  name: string
-+  platform: string
-+  modelId: string
-+  tokensIn: number
-+  tokensOut: number
-+  requests: number
-+  ok: number
-+  monthTokens: number
-+  state: "ok" | "cooldown" | "out"
-+  cooldownUntil: number | null
-+  quotas: QuotaMetric[]
-+}
-+
-+export type QuotaData = {
-+  generatedAt: number
-+  totals: { tokensIn: number; tokensOut: number; requests: number; ok: number }
-+  providers: { platform: string; models: QuotaModel[] }[]
-+}
-+
-+/**
-+ * Polls the quota server while `active` reads true and the page is visible. `data` keeps the last good snapshot
-+ * through a failed poll, and `offline` says the last poll failed.
-+ */
-+export function createQuota(active: () => boolean) {
-+  const [data, setData] = createSignal<QuotaData>()
-+  const [offline, setOffline] = createSignal(false)
-+  let inflight: AbortController | undefined
-+
-+  const refresh = async () => {
-+    inflight?.abort()
-+    const controller = new AbortController()
-+    inflight = controller
-+    const timer = setTimeout(() => controller.abort(), 8000)
-+
-+    // SAFETY: the body is `collectQuota()` from freellmapi-quota-data.mjs, the local server QUOTA_URL names, which
-+    // writes exactly the QuotaData shape.
-+    await fetch(QUOTA_URL, { cache: "no-store", signal: controller.signal })
-+      .then((response) => (response.ok ? (response.json() as Promise<QuotaData>) : Promise.reject(response.status)))
-+      .then(
-+        (next) => {
-+          setData(next)
-+          setOffline(false)
-+        },
-+        // A poll superseded by a newer one says nothing; a failed or timed-out latest poll means offline.
-+        () => {
-+          if (inflight === controller) setOffline(true)
-+        },
-+      )
-+      .finally(() => clearTimeout(timer))
-+  }
-+
-+  const tick = () => {
-+    if (active() && document.visibilityState === "visible") void refresh()
-+  }
-+
-+  const interval = setInterval(tick, REFRESH_MS)
-+  document.addEventListener("visibilitychange", tick)
-+  onCleanup(() => {
-+    clearInterval(interval)
-+    document.removeEventListener("visibilitychange", tick)
-+    inflight?.abort()
-+  })
-+  void refresh()
-+
-+  return { data, offline, refresh }
-+}
-+
-+export const models = (data: QuotaData | undefined) => data?.providers.flatMap((provider) => provider.models) ?? []
-+
-+export function formatTokens(value: number) {
-+  if (value >= 1e9) return `${(value / 1e9).toFixed(1)}B`
-+
-+  if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`
-+
-+  if (value >= 1e4) return `${Math.round(value / 1e3)}K`
-+
-+  if (value >= 1e3) return `${(value / 1e3).toFixed(1)}K`
-+
-+  return String(value)
-+}
 diff --git a/packages/gui-plugins/src/freellmapi/i18n/en.ts b/packages/gui-plugins/src/freellmapi/i18n/en.ts
 new file mode 100644
-index 0000000..b28b9e0
+index 0000000..cd7fb69
 --- /dev/null
 +++ b/packages/gui-plugins/src/freellmapi/i18n/en.ts
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,12 @@
 +export default {
 +  "tab.title": "Quota",
 +  "mobile.title": "Quota",
-+  "pill.label": "Quota {{ready}}/{{total}}",
-+  "pill.offline": "Quota offline",
-+  "pill.title": "FreeLLMAPI quota",
-+  "command.title": "Show FreeLLMAPI quota",
-+  "command.description": "Token usage and remaining free-tier quota for every model",
++  "pill.label": "Quota",
++  "pill.title": "FreeLLMAPI models and quota",
++  "command.title": "Show FreeLLMAPI models and quota",
++  "command.description": "FreeLLMAPI's dashboard: models, quota and keys",
 +  "command.category": "FreeLLMAPI",
-+  "kpi.in": "Tokens in · 24h",
-+  "kpi.out": "Tokens out · 24h",
-+  "kpi.requests": "Requests · 24h",
-+  "kpi.ready": "Models ready",
-+  "kpi.requests.detail": "succeeded / total",
-+  "kpi.ready.detail": "{{count}} resting or out of quota",
-+  "kpi.ready.none": "none blocked",
-+  "legend.in": "Tokens in",
-+  "legend.out": "Tokens out",
-+  "status.ok": "Ready",
-+  "status.cooldown": "Resting {{time}}",
-+  "status.out": "Out of quota",
-+  "usage.figures": "{{in}} in · {{out}} out · {{ok}}/{{total}} requests ok",
-+  "usage.none": "Unused in the last 24h",
-+  "quota.unlimited": "No published limit",
-+  "quota.left": "{{left}} / {{limit}} left",
-+  "quota.leftOnly": "{{left}} left",
-+  "quota.empty": "Exhausted",
-+  "quota.reported": "reported by provider",
-+  "metric.tokens.day": "Tokens / day",
-+  "metric.tokens.minute": "Tokens / minute",
-+  "metric.requests.day": "Requests / day",
-+  "metric.requests.minute": "Requests / minute",
-+  "idle.summary": "{{count}} unused models, still ready",
-+  "filter.placeholder": "Filter models or providers…",
-+  "filter.empty": "No model matches.",
-+  use: "Use",
-+  inUse: "In use",
-+  "use.failed.title": "Model not offered",
-+  "use.failed.description":
-+    "freellmapi/{{model}} is not in OpenCode's model list. Run /free-models-sync, then restart.",
-+  "use.done": "Next prompts use freellmapi/{{model}}",
-+  updated: "Updated {{time}} · refreshes every 15s",
-+  "offline.title": "Cannot reach the quota server",
-+  "offline.description": "Start it with: node ~/.config/opencode/scripts/freellmapi-quota-web.mjs",
-+  open: "Open quota panel",
-+  hours: "{{h}}h {{m}}m",
-+  minutes: "{{m}}m",
++  "frame.title": "FreeLLMAPI dashboard",
++  reload: "Reload",
++  openExternal: "Open in a new tab",
 +}
 diff --git a/packages/gui-plugins/src/freellmapi/i18n/vi.ts b/packages/gui-plugins/src/freellmapi/i18n/vi.ts
 new file mode 100644
-index 0000000..03fc568
+index 0000000..ddef94f
 --- /dev/null
 +++ b/packages/gui-plugins/src/freellmapi/i18n/vi.ts
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,12 @@
 +export default {
 +  "tab.title": "Quota",
 +  "mobile.title": "Quota",
-+  "pill.label": "Quota {{ready}}/{{total}}",
-+  "pill.offline": "Quota mất kết nối",
-+  "pill.title": "Quota FreeLLMAPI",
-+  "command.title": "Xem quota FreeLLMAPI",
-+  "command.description": "Token đã dùng và hạn mức free tier còn lại của từng model",
++  "pill.label": "Quota",
++  "pill.title": "Model và quota FreeLLMAPI",
++  "command.title": "Xem model và quota FreeLLMAPI",
++  "command.description": "Dashboard FreeLLMAPI: model, quota và key",
 +  "command.category": "FreeLLMAPI",
-+  "kpi.in": "Token vào · 24h",
-+  "kpi.out": "Token ra · 24h",
-+  "kpi.requests": "Request · 24h",
-+  "kpi.ready": "Model sẵn sàng",
-+  "kpi.requests.detail": "thành công / tổng",
-+  "kpi.ready.detail": "{{count}} đang nghỉ hoặc hết quota",
-+  "kpi.ready.none": "không model nào bị khóa",
-+  "legend.in": "Token vào",
-+  "legend.out": "Token ra",
-+  "status.ok": "Sẵn sàng",
-+  "status.cooldown": "Nghỉ {{time}}",
-+  "status.out": "Hết quota",
-+  "usage.figures": "{{in}} vào · {{out}} ra · {{ok}}/{{total}} request thành công",
-+  "usage.none": "Chưa dùng trong 24h",
-+  "quota.unlimited": "Provider không công bố giới hạn",
-+  "quota.left": "{{left}} / {{limit}} còn",
-+  "quota.leftOnly": "{{left}} còn",
-+  "quota.empty": "Hết",
-+  "quota.reported": "provider báo",
-+  "metric.tokens.day": "Token / ngày",
-+  "metric.tokens.minute": "Token / phút",
-+  "metric.requests.day": "Request / ngày",
-+  "metric.requests.minute": "Request / phút",
-+  "idle.summary": "{{count}} model chưa dùng, vẫn sẵn sàng",
-+  "filter.placeholder": "Lọc theo model hoặc provider…",
-+  "filter.empty": "Không có model nào khớp.",
-+  use: "Dùng",
-+  inUse: "Đang dùng",
-+  "use.failed.title": "Model chưa có trong OpenCode",
-+  "use.failed.description":
-+    "freellmapi/{{model}} không có trong danh sách model. Chạy /free-models-sync rồi khởi động lại.",
-+  "use.done": "Các prompt tiếp theo dùng freellmapi/{{model}}",
-+  updated: "Cập nhật {{time}} · tự làm mới mỗi 15 giây",
-+  "offline.title": "Không kết nối được server quota",
-+  "offline.description": "Bật nó bằng: node ~/.config/opencode/scripts/freellmapi-quota-web.mjs",
-+  open: "Mở bảng quota",
-+  hours: "{{h}} giờ {{m}} phút",
-+  minutes: "{{m}} phút",
++  "frame.title": "Dashboard FreeLLMAPI",
++  reload: "Tải lại",
++  openExternal: "Mở trong tab mới",
 +}
 diff --git a/packages/gui-plugins/src/freellmapi/index.ts b/packages/gui-plugins/src/freellmapi/index.ts
 new file mode 100644
@@ -870,439 +696,75 @@ index 0000000..c176e5b
 +})
 diff --git a/packages/gui-plugins/src/freellmapi/panel.tsx b/packages/gui-plugins/src/freellmapi/panel.tsx
 new file mode 100644
-index 0000000..190bc94
+index 0000000..2b2fa5c
 --- /dev/null
 +++ b/packages/gui-plugins/src/freellmapi/panel.tsx
-@@ -0,0 +1,390 @@
-+import { createMemo, createSignal, For, Show, type JSX } from "solid-js"
+@@ -0,0 +1,45 @@
++import { createSignal, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
-+import { showToast } from "@opencode/ui/toast"
-+import { usePlugin, type SessionScreen } from "@opencode/plugin/gui"
++import { usePlugin } from "@opencode/plugin/gui"
 +import type definition from "./index"
-+import { formatTokens, models, type createQuota, type QuotaMetric, type QuotaModel } from "./data"
-+import { StatusDot } from "./status"
 +
-+const PROVIDER = "freellmapi"
++/** FreeLLMAPI's own dashboard (the Vite dev server puxcode starts), on its models page. */
++export const DASHBOARD_URL = "http://localhost:5173/models/chat"
 +
 +/**
-+ * Token in and token out, the validated pair of the data-viz palette (blue, orange), stepped per scheme. The meter
-+ * track is a lighter step of the same blue so its state reads across the whole bar.
++ * Embeds FreeLLMAPI's dashboard instead of rebuilding its views. The dashboard keeps its own sign-in: the frame's
++ * storage is separate from a tab opened on the dashboard directly, so the first visit here asks to sign in once.
 + */
-+const SERIES = {
-+  light: { in: "#2a78d6", out: "#eb6834", track: "#cde2fb" },
-+  dark: { in: "#3987e5", out: "#d95926", track: "#0d366b" },
-+}
-+
-+export default function QuotaPanel(props: { quota: ReturnType<typeof createQuota>; screen: SessionScreen }) {
++export default function QuotaPanel() {
 +  const ctx = usePlugin<typeof definition>()
-+  const [filter, setFilter] = createSignal("")
-+  const colors = () => SERIES[ctx.appearance.mode()]
++  // Toggling the frame off and on reloads it without touching its cross-origin window.
++  const [shown, setShown] = createSignal(true)
 +
-+  const all = createMemo(() => models(props.quota.data()))
-+  // One scale for every usage bar, so bars compare across providers.
-+  const maxUsed = createMemo(() => Math.max(1, ...all().map((model) => model.tokensIn + model.tokensOut)))
-+
-+  const providers = createMemo(() => {
-+    const query = filter().trim().toLowerCase()
-+
-+    return (props.quota.data()?.providers ?? [])
-+      .map((provider) => ({
-+        platform: provider.platform,
-+        models: provider.models.filter(
-+          (model) => !query || `${model.name} ${provider.platform}`.toLowerCase().includes(query),
-+        ),
-+      }))
-+      .filter((provider) => provider.models.length > 0)
-+  })
-+
-+  const current = () => {
-+    const model = props.screen.composer.model()
-+
-+    return model?.providerID === PROVIDER ? model.modelID : undefined
-+  }
-+
-+  const duration = (until: number | null) => {
-+    const minutes = Math.max(1, Math.round(((until ?? Date.now()) - Date.now()) / 60_000))
-+
-+    return minutes >= 60
-+      ? ctx.t("hours", { h: Math.floor(minutes / 60), m: String(minutes % 60).padStart(2, "0") })
-+      : ctx.t("minutes", { m: minutes })
-+  }
-+
-+  const use = (model: QuotaModel) => {
-+    if (!props.screen.composer.setModel({ providerID: PROVIDER, modelID: model.name }))
-+      return showToast({
-+        variant: "error",
-+        title: ctx.t("use.failed.title"),
-+        description: ctx.t("use.failed.description", { model: model.name }),
-+      })
-+
-+    showToast({ title: ctx.t("use.done", { model: model.name }) })
++  const reload = () => {
++    setShown(false)
++    queueMicrotask(() => setShown(true))
 +  }
 +
 +  return (
-+    <div class="flex flex-col gap-4 px-3 pb-6">
-+      <Show
-+        when={props.quota.data()}
-+        fallback={
-+          <Show when={props.quota.offline()}>
-+            <Offline />
-+          </Show>
-+        }
-+      >
-+        {(data) => (
-+          <>
-+            <div class="flex items-center justify-between gap-2">
-+              <span class="text-12-regular text-text-weak">
-+                {ctx.t("updated", { time: new Date(data().generatedAt).toLocaleTimeString(ctx.locale.locale()) })}
-+              </span>
-+              <Button size="small" variant="ghost" icon="refresh" onClick={() => void props.quota.refresh()}>
-+                <span class="sr-only">refresh</span>
-+              </Button>
-+            </div>
-+
-+            <Show when={props.quota.offline()}>
-+              <Offline />
-+            </Show>
-+
-+            <div class="grid grid-cols-2 gap-2">
-+              <Kpi label={ctx.t("kpi.in")} swatch={colors().in} value={formatTokens(data().totals.tokensIn)} />
-+              <Kpi label={ctx.t("kpi.out")} swatch={colors().out} value={formatTokens(data().totals.tokensOut)} />
-+              <Kpi
-+                label={ctx.t("kpi.requests")}
-+                value={data().totals.ok}
-+                total={data().totals.requests}
-+                detail={ctx.t("kpi.requests.detail")}
-+              />
-+              <Kpi
-+                label={ctx.t("kpi.ready")}
-+                value={all().filter((model) => model.state === "ok").length}
-+                total={all().length}
-+                detail={(() => {
-+                  const blocked = all().filter((model) => model.state !== "ok").length
-+
-+                  return blocked ? ctx.t("kpi.ready.detail", { count: blocked }) : ctx.t("kpi.ready.none")
-+                })()}
-+              />
-+            </div>
-+
-+            <input
-+              type="search"
-+              value={filter()}
-+              onInput={(event) => setFilter(event.currentTarget.value)}
-+              placeholder={ctx.t("filter.placeholder")}
-+              aria-label={ctx.t("filter.placeholder")}
-+              class="w-full rounded-md border border-border-base bg-surface-base px-3 py-1.5 text-13-regular text-text-strong placeholder:text-text-weaker outline-none focus:border-border-focus"
-+            />
-+
-+            <div class="flex items-center gap-4 text-12-regular text-text-weak">
-+              <Legend color={colors().in} label={ctx.t("legend.in")} />
-+              <Legend color={colors().out} label={ctx.t("legend.out")} />
-+            </div>
-+
-+            <Show
-+              when={providers().length > 0}
-+              fallback={<div class="py-8 text-center text-13-regular text-text-weak">{ctx.t("filter.empty")}</div>}
-+            >
-+              <For each={providers()}>
-+                {(provider) => {
-+                  const shown = () =>
-+                    filter()
-+                      ? provider.models
-+                      : provider.models.filter((model) => model.requests > 0 || model.state !== "ok")
-+
-+                  const idle = () => provider.models.filter((model) => !shown().includes(model))
-+
-+                  return (
-+                    <section class="rounded-lg border border-border-base bg-surface-raised-base overflow-hidden">
-+                      <h3 class="flex items-center justify-between gap-2 border-b border-border-weak-base px-3 py-2 text-12-medium uppercase tracking-wide text-text-strong">
-+                        <span>{provider.platform}</span>
-+                        <span class="normal-case tracking-normal text-12-regular text-text-weak">
-+                          {provider.models.filter((model) => model.state === "ok").length}/{provider.models.length}
-+                        </span>
-+                      </h3>
-+                      <For each={shown()}>
-+                        {(model) => (
-+                          <ModelRow
-+                            model={model}
-+                            maxUsed={maxUsed()}
-+                            colors={colors()}
-+                            inUse={current() === model.name}
-+                            status={{
-+                              ok: () => ctx.t("status.ok"),
-+                              cooldown: () => ctx.t("status.cooldown", { time: duration(model.cooldownUntil) }),
-+                              out: () => ctx.t("status.out"),
-+                            }[model.state]()}
-+                            onUse={() => use(model)}
-+                          />
-+                        )}
-+                      </For>
-+                      <Show when={idle().length > 0}>
-+                        <details class="border-t border-border-weak-base px-3 py-2">
-+                          <summary class="cursor-pointer text-12-regular text-text-weak">
-+                            {ctx.t("idle.summary", { count: idle().length })}
-+                          </summary>
-+                          <div class="mt-2 flex flex-col">
-+                            <For each={idle()}>
-+                              {(model) => (
-+                                <div class="flex items-center gap-2 py-1 text-12-regular">
-+                                  <StatusDot state={model.state} />
-+                                  <span class="min-w-0 flex-1 truncate text-text-base">{model.name}</span>
-+                                  <UseButton inUse={current() === model.name} onUse={() => use(model)} />
-+                                </div>
-+                              )}
-+                            </For>
-+                          </div>
-+                        </details>
-+                      </Show>
-+                    </section>
-+                  )
-+                }}
-+              </For>
-+            </Show>
-+          </>
-+        )}
-+      </Show>
-+    </div>
-+  )
-+}
-+
-+function Offline() {
-+  const ctx = usePlugin<typeof definition>()
-+
-+  return (
-+    <div class="rounded-lg border border-border-base bg-surface-critical-weak px-3 py-2">
-+      <div class="text-12-medium text-on-critical-base">{ctx.t("offline.title")}</div>
-+      <div class="mt-1 break-all font-mono text-11-regular text-text-weak">{ctx.t("offline.description")}</div>
-+    </div>
-+  )
-+}
-+
-+function Kpi(props: { label: string; value: JSX.Element; total?: number; detail?: string; swatch?: string }) {
-+  return (
-+    <div class="flex flex-col gap-0.5 rounded-lg border border-border-base bg-surface-raised-base px-3 py-2">
-+      <div class="flex items-center gap-1.5 text-11-regular text-text-weak">
-+        <Show when={props.swatch}>
-+          <span class="inline-block size-2 rounded-sm" style={{ background: props.swatch }} />
-+        </Show>
-+        {props.label}
-+      </div>
-+      <div class="text-16-medium text-text-strong tabular-nums">
-+        {props.value}
-+        <Show when={props.total !== undefined}>
-+          <span class="text-12-regular text-text-weak"> / {props.total}</span>
-+        </Show>
-+      </div>
-+      <Show when={props.detail}>
-+        <div class="truncate text-11-regular text-text-weaker">{props.detail}</div>
-+      </Show>
-+    </div>
-+  )
-+}
-+
-+function Legend(props: { color: string; label: string }) {
-+  return (
-+    <span class="flex items-center gap-1.5">
-+      <span class="inline-block size-2 rounded-sm" style={{ background: props.color }} />
-+      {props.label}
-+    </span>
-+  )
-+}
-+
-+function UseButton(props: { inUse: boolean; onUse: () => void }) {
-+  const ctx = usePlugin<typeof definition>()
-+
-+  return (
-+    <Button
-+      size="small"
-+      variant={props.inUse ? "ghost-muted" : "ghost"}
-+      disabled={props.inUse}
-+      onClick={() => props.onUse()}
-+    >
-+      {props.inUse ? ctx.t("inUse") : ctx.t("use")}
-+    </Button>
-+  )
-+}
-+
-+function ModelRow(props: {
-+  model: QuotaModel
-+  maxUsed: number
-+  colors: (typeof SERIES)["light"]
-+  inUse: boolean
-+  status: string
-+  onUse: () => void
-+}) {
-+  const ctx = usePlugin<typeof definition>()
-+  const used = () => props.model.tokensIn + props.model.tokensOut
-+
-+  return (
-+    <div
-+      class="flex flex-col gap-1.5 border-t border-border-weak-base px-3 py-2.5 first-of-type:border-t-0"
-+      classList={{ "bg-surface-base": props.inUse }}
-+    >
-+      <div class="flex items-center gap-2">
-+        <span
-+          class="min-w-0 flex-1 truncate text-13-medium text-text-strong"
-+          title={`${props.model.platform} / ${props.model.modelId}`}
-+        >
-+          {props.model.name}
-+        </span>
-+        <span
-+          class="flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-11-regular"
-+          classList={{
-+            "bg-surface-success-weak text-on-success-base": props.model.state === "ok",
-+            "bg-surface-warning-weak text-on-warning-base": props.model.state === "cooldown",
-+            "bg-surface-critical-weak text-on-critical-base": props.model.state === "out",
-+          }}
-+        >
-+          <StatusDot state={props.model.state} />
-+          {props.status}
-+        </span>
-+      </div>
-+
-+      <Show when={used() > 0} fallback={<div class="h-1.5 rounded-full bg-surface-base" />}>
-+        {/* A native title keeps the bar full width; the Tooltip trigger shrinks its child to fit. */}
-+        <div
-+          class="flex h-1.5 w-full gap-0.5 rounded-full bg-surface-base"
-+          role="img"
-+          title={`${ctx.t("legend.in")}: ${props.model.tokensIn.toLocaleString(ctx.locale.locale())} · ${ctx.t("legend.out")}: ${props.model.tokensOut.toLocaleString(ctx.locale.locale())}`}
-+          aria-label={`${ctx.t("legend.in")}: ${props.model.tokensIn}, ${ctx.t("legend.out")}: ${props.model.tokensOut}`}
-+        >
-+          <Show when={props.model.tokensIn > 0}>
-+            <div
-+              class="rounded-full"
-+              style={{ width: `${(props.model.tokensIn / props.maxUsed) * 100}%`, background: props.colors.in }}
-+            />
-+          </Show>
-+          <Show when={props.model.tokensOut > 0}>
-+            <div
-+              class="rounded-full"
-+              style={{ width: `${(props.model.tokensOut / props.maxUsed) * 100}%`, background: props.colors.out }}
-+            />
-+          </Show>
-+        </div>
-+      </Show>
-+
-+      <div class="flex items-center gap-2">
-+        <span class="min-w-0 flex-1 truncate text-12-regular text-text-weak tabular-nums">
-+          {props.model.requests > 0
-+            ? ctx.t("usage.figures", {
-+                in: formatTokens(props.model.tokensIn),
-+                out: formatTokens(props.model.tokensOut),
-+                ok: props.model.ok,
-+                total: props.model.requests,
-+              })
-+            : ctx.t("usage.none")}
-+        </span>
-+        <UseButton inUse={props.inUse} onUse={props.onUse} />
-+      </div>
-+
-+      <Show
-+        when={props.model.quotas.length > 0}
-+        fallback={<div class="text-11-regular text-text-weaker">{ctx.t("quota.unlimited")}</div>}
-+      >
-+        <div class="flex flex-col gap-1">
-+          <For each={props.model.quotas}>
-+            {(quota) => <Meter quota={quota} track={props.colors.track} fill={props.colors.in} />}
-+          </For>
-+        </div>
-+      </Show>
-+    </div>
-+  )
-+}
-+
-+function Meter(props: { quota: QuotaMetric; track: string; fill: string }) {
-+  const ctx = usePlugin<typeof definition>()
-+
-+  // Without a published total, a provider-reported remainder fills the bar until it reaches zero.
-+  const fraction = () => {
-+    if (props.quota.limit) return Math.max(0, Math.min(1, props.quota.remaining / props.quota.limit))
-+
-+    return props.quota.remaining > 0 ? 1 : 0
-+  }
-+
-+  const label = () => ctx.t(`metric.${props.quota.metric}.${props.quota.window}`)
-+  const empty = () => props.quota.remaining === 0
-+  // Fill carries severity: the series blue, then the theme's warning and critical status colors.
-+  const severity = () => (empty() || fraction() <= 0.1 ? "critical" : fraction() <= 0.3 ? "warning" : undefined)
-+
-+  return (
-+    <div class="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-center gap-2 text-11-regular text-text-weak">
-+      <span class="truncate">{label()}</span>
-+      <div
-+        class="h-1 overflow-hidden rounded-full"
-+        classList={{ "bg-surface-critical-weak": empty() }}
-+        style={empty() ? undefined : { background: props.track }}
-+        role="meter"
-+        aria-label={label()}
-+        aria-valuemin={0}
-+        aria-valuemax={props.quota.limit ?? undefined}
-+        aria-valuenow={props.quota.remaining}
-+      >
-+        <div
-+          class="h-full rounded-full"
-+          classList={{
-+            "bg-icon-warning-base": severity() === "warning",
-+            "bg-icon-critical-base": severity() === "critical",
-+          }}
-+          style={{ width: `${fraction() * 100}%`, background: severity() ? undefined : props.fill }}
++    <div class="flex h-full min-h-0 flex-col">
++      <div class="flex shrink-0 items-center justify-end gap-1 px-2 pb-1">
++        <Button size="small" variant="ghost" icon="refresh" aria-label={ctx.t("reload")} onClick={reload} />
++        <Button
++          size="small"
++          variant="ghost"
++          icon="square-arrow-top-right"
++          aria-label={ctx.t("openExternal")}
++          onClick={() => ctx.system.openExternal(DASHBOARD_URL)}
 +        />
 +      </div>
-+      <span
-+        class="text-right tabular-nums"
-+        classList={{ "text-on-critical-base": empty(), "text-text-strong": !empty() }}
-+      >
-+        {empty()
-+          ? ctx.t("quota.empty")
-+          : props.quota.limit
-+            ? ctx.t("quota.left", { left: formatTokens(props.quota.remaining), limit: formatTokens(props.quota.limit) })
-+            : ctx.t("quota.leftOnly", { left: formatTokens(props.quota.remaining) })}
-+        <Show when={props.quota.source === "provider"}>
-+          <span class="text-text-weaker"> · {ctx.t("quota.reported")}</span>
-+        </Show>
-+      </span>
++      <Show when={shown()}>
++        <iframe
++          src={DASHBOARD_URL}
++          title={ctx.t("frame.title")}
++          class="min-h-0 w-full flex-1 border-0 bg-background-base"
++          referrerPolicy="no-referrer"
++        />
++      </Show>
 +    </div>
 +  )
 +}
 diff --git a/packages/gui-plugins/src/freellmapi/renderer.tsx b/packages/gui-plugins/src/freellmapi/renderer.tsx
 new file mode 100644
-index 0000000..7048e35
+index 0000000..406e718
 --- /dev/null
 +++ b/packages/gui-plugins/src/freellmapi/renderer.tsx
-@@ -0,0 +1,144 @@
-+import { createMemo, For, lazy, onCleanup, Show, Suspense } from "solid-js"
-+import { Button } from "@opencode/ui/button"
-+import {
-+  Command,
-+  ComposerPill,
-+  Panel,
-+  usePanel,
-+  type ComposerPillView,
-+  type PanelTab,
-+  type Plugin,
-+} from "@opencode/plugin/gui"
+@@ -0,0 +1,72 @@
++import { lazy, onCleanup, Suspense } from "solid-js"
++import { Command, ComposerPill, Panel, type ComposerPillView, type PanelTab, type Plugin } from "@opencode/plugin/gui"
 +import { onIdle } from "@opencode/plugin/gui/builtin"
 +import type definition from "./index"
-+import { createQuota, formatTokens, models } from "./data"
-+import { StatusDot } from "./status"
 +
 +/**
-+ * FreeLLMAPI quota inside OpenCode: a pill above the composer with how many models are ready, a side tab with every
-+ * model's token use and remaining free-tier quota, and `/quota` to open it. The numbers come from the local quota
-+ * server (`freellmapi-quota-web.mjs`), which reads FreeLLMAPI's database.
++ * FreeLLMAPI inside OpenCode: a Quota pill above the composer and `/quota` open a side tab that embeds FreeLLMAPI's
++ * own dashboard on its models page, with live quota, usage and keys.
 + */
 +const setup: Plugin.Setup<typeof definition> = (ctx) => {
 +  const QuotaPanel = lazy(() => import("./panel"))
 +  onCleanup(onIdle(() => void QuotaPanel.preload()))
 +
-+  const quota = createQuota(() => !!ctx.sessions.current())
 +  const key = `${ctx.id}:main`
-+
-+  const summary = createMemo(() => {
-+    const all = models(quota.data())
-+
-+    return { all, ready: all.filter((model) => model.state === "ok").length }
-+  })
 +
 +  const tab: PanelTab = {
 +    id: "main",
@@ -1332,63 +794,12 @@ index 0000000..7048e35
 +  ctx.add(ComposerPill, {
 +    id: "quota",
 +    order: 50,
-+    show: (): ComposerPillView | undefined => {
-+      if (!quota.data() && !quota.offline()) return
-+
-+      const { all, ready } = summary()
-+      const blocked = all.length - ready
-+
-+      return {
-+        label: quota.offline() ? ctx.t("pill.offline") : ctx.t("pill.label", { ready, total: all.length }),
-+        title: ctx.t("pill.title"),
-+        icon: "status",
-+        tone: quota.offline() ? "danger" : blocked > 0 ? "warning" : "success",
-+      }
-+    },
-+    menu: (input) => (
-+      <div class="flex flex-col gap-2 p-1 min-w-64 max-w-80">
-+        <Show
-+          when={!quota.offline()}
-+          fallback={
-+            <div class="flex flex-col gap-1">
-+              <div class="text-12-medium text-text-strong">{ctx.t("offline.title")}</div>
-+              <div class="text-12-regular text-text-weak break-all">{ctx.t("offline.description")}</div>
-+            </div>
-+          }
-+        >
-+          <div class="text-12-regular text-text-weak">
-+            ↑ {formatTokens(quota.data()?.totals.tokensIn ?? 0)} · ↓ {formatTokens(quota.data()?.totals.tokensOut ?? 0)}{" "}
-+            · 24h
-+          </div>
-+          <div class="flex flex-col gap-1">
-+            <For
-+              each={summary()
-+                .all.filter((model) => model.requests > 0 || model.state !== "ok")
-+                .slice(0, 6)}
-+            >
-+              {(model) => (
-+                <div class="flex items-center gap-2 text-12-regular">
-+                  <StatusDot state={model.state} />
-+                  <span class="min-w-0 flex-1 truncate text-text-strong">{model.name}</span>
-+                  <span class="shrink-0 text-text-weak">{formatTokens(model.tokensIn + model.tokensOut)}</span>
-+                </div>
-+              )}
-+            </For>
-+          </div>
-+        </Show>
-+        <Button
-+          size="small"
-+          variant="outline"
-+          icon="layout-right"
-+          onClick={() => {
-+            input.close()
-+            ctx.layout.open(key, input.session)
-+          }}
-+        >
-+          {ctx.t("open")}
-+        </Button>
-+      </div>
-+    ),
++    show: (input): ComposerPillView => ({
++      label: ctx.t("pill.label"),
++      title: ctx.t("pill.title"),
++      icon: "status",
++      run: () => ctx.layout.open(key, input.session),
++    }),
 +  })
 +
 +  ctx.add(
@@ -1396,46 +807,22 @@ index 0000000..7048e35
 +    (): Panel => ({
 +      id: "main",
 +      region: "side",
++      // The dashboard lays out for a desktop window; give it room beside the conversation.
++      width: 760,
 +      mobile: { title: ctx.t("mobile.title"), order: 60, kind: "menu", icon: "status" },
 +      list: (input) => (input.open.includes("main") ? [tab] : []),
-+      render: (props) => {
-+        const panel = usePanel()
-+
-+        return (
-+          <div class="flex-1 min-h-0 overflow-y-auto" classList={{ "pt-2": panel.placement() !== "mobile" }}>
-+            <Suspense>
-+              <QuotaPanel quota={quota} screen={props.screen} />
-+            </Suspense>
-+          </div>
-+        )
-+      },
++      render: () => (
++        <div class="flex min-h-0 flex-1 flex-col pt-2">
++          <Suspense>
++            <QuotaPanel />
++          </Suspense>
++        </div>
++      ),
 +    }),
 +  )
 +}
 +
 +export default setup
-diff --git a/packages/gui-plugins/src/freellmapi/status.tsx b/packages/gui-plugins/src/freellmapi/status.tsx
-new file mode 100644
-index 0000000..6ec673f
---- /dev/null
-+++ b/packages/gui-plugins/src/freellmapi/status.tsx
-@@ -0,0 +1,16 @@
-+import type { QuotaModel } from "./data"
-+
-+/** A model's state as a dot in the theme's status colors; the text beside it always names the state too. */
-+export function StatusDot(props: { state: QuotaModel["state"] }) {
-+  return (
-+    <span
-+      aria-hidden="true"
-+      class="inline-block size-2 shrink-0 rounded-full"
-+      classList={{
-+        "bg-icon-success-base": props.state === "ok",
-+        "bg-icon-warning-base": props.state === "cooldown",
-+        "bg-icon-critical-base": props.state === "out",
-+      }}
-+    />
-+  )
-+}
 diff --git a/packages/gui-plugins/src/renderer.ts b/packages/gui-plugins/src/renderer.ts
 index 5c131e2..77c5c77 100644
 --- a/packages/gui-plugins/src/renderer.ts

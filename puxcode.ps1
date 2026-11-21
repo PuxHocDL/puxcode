@@ -5,7 +5,7 @@
 #
 #   .\puxcode               run (or double-click puxcode.cmd)
 #   .\puxcode -Rebuild      reinstall dependencies and rebuild OpenCode
-#   .\puxcode -Stop         stop OpenCode web and the quota server (close FreeLLMAPI's window to stop it)
+#   .\puxcode -Stop         stop OpenCode web (close FreeLLMAPI's window to stop it)
 #   .\puxcode -InstallOnly  install and configure, start nothing
 #   .\puxcode -NoBrowser    do not open the browser
 
@@ -39,7 +39,6 @@ $Skills = Join-Path $Deps 'anthropic-skills'
 $Patch = Join-Path $Root 'patches\opencode-v2.3.2.patch'
 $ConfigHome = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $env:USERPROFILE '.config' }
 $Scripts = Join-Path $ConfigHome 'opencode\scripts'
-$QuotaScript = Join-Path $Scripts 'freellmapi-quota-web.mjs'
 $PasswordFile = Join-Path $Deps 'opencode-password.txt'
 $Dashboard = 'http://localhost:5173'
 
@@ -105,14 +104,13 @@ function Show-OpenCodeTips {
   Write-Host ""
   Write-Host "  In OpenCode" -ForegroundColor White
   Write-Host "    Add folder    pill above the chat: start a session in any folder (or type /folder)"
-  Write-Host "    Quota x/y     pill above the chat: tokens and quota per model; Use switches the model"
+  Write-Host "    Quota         pill above the chat: FreeLLMAPI's dashboard beside the chat (sign in once)"
   Write-Host "    /models       pick a model           /quota   open the Quota tab"
   Write-Host "    /free-quota   quota as text          Skills and MCP tools load on their own"
 }
 
 if ($Stop) {
   Stop-PortOwner 4096 'OpenCode web'
-  Stop-PortOwner 3099 'quota server'
   exit 0
 }
 
@@ -207,22 +205,14 @@ if (Test-Port 3001) {
 }
 Invoke-Native 'Connecting OpenCode to FreeLLMAPI' { node (Join-Path $Root 'tools\connect-freellmapi.mjs') --freellmapi $FreeLLMAPI --scripts $Scripts }
 
-# ── 7. Quota server ──────────────────────────────────────────────────────────
-Write-Step 'Quota server (port 3099)'
-if (Test-Port 3099) { Write-Note 'already running' }
-else {
-  Start-Process -FilePath node -ArgumentList @("`"$QuotaScript`"", '--serve') -WindowStyle Hidden
-  Write-Note 'started in the background'
-}
-
-# ── 8. First-time setup guide ────────────────────────────────────────────────
+# ── 7. First-time setup guide ────────────────────────────────────────────────
 $status = node (Join-Path $Root 'tools\setup-status.mjs') --freellmapi $FreeLLMAPI | ConvertFrom-Json
 $setupDone = $status.account -and $status.keys -gt 0
 Show-SetupGuide $status
 Show-OpenCodeTips
 if (-not $setupDone -and -not $NoBrowser) { Start-Process $Dashboard }
 
-# ── 9. OpenCode web ──────────────────────────────────────────────────────────
+# ── 8. OpenCode web ──────────────────────────────────────────────────────────
 Write-Step 'OpenCode web (port 4096)'
 if (-not (Test-Path $PasswordFile)) {
   $bytes = New-Object byte[] 24

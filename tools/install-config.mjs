@@ -47,6 +47,14 @@ for (const [from, to] of [[path.join(ROOT, 'config', 'scripts'), SCRIPTS], [path
 log(`scripts  → ${SCRIPTS}`);
 log(`commands → ${COMMANDS}`);
 
+// Files earlier puxcode versions installed and no longer ship (the quota web server: the Quota tab
+// now embeds FreeLLMAPI's own dashboard).
+for (const stale of [path.join(COMMANDS, 'quota-web.md'), path.join(SCRIPTS, 'freellmapi-quota-web.mjs')]) {
+  if (!fs.existsSync(stale)) continue;
+  fs.rmSync(stale);
+  log(`removed  ${stale}`);
+}
+
 // 2. MCP servers, merged into opencode.json (every other key stays as it is)
 const CONFIG = path.join(OPENCODE, 'opencode.json');
 let config = { $schema: 'https://opencode.ai/config.json' };
