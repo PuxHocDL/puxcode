@@ -8,9 +8,16 @@ One command for a coding agent that runs on **free LLMs**:
   - **FreeLLMAPI**: a pill above the chat (or Ctrl+Alt+Q) that shows or hides FreeLLMAPI's own dashboard beside the conversation, with every model's quota, usage and keys.
   - **Add folder**: a pill above the chat that starts a new session in any folder you pick.
 - **A desktop shortcut** with an animated loading screen (a random Pokémon greets you) that starts FreeLLMAPI and opens the PuxCode app.
-- **Skills** (Apache-2.0, from [anthropics/skills](https://github.com/anthropics/skills)): Word, Excel, PowerPoint and PDF files, front-end design, MCP servers, web app testing, writing new skills…
+- **Ponytail & Token Optimization** (built-in OpenCode V2 plugins):
+  - **[Ponytail](https://github.com/DietrichGebert/ponytail)** (*"The best code is the code you never wrote"*): lazy senior dev ruleset injected at the active intensity (`lite`, `full`, `ultra`, `off`), cutting output tokens by ~45% and lines of code by ~53% while keeping tests and security intact. Includes `/ponytail`, `/ponytail-review`, `/ponytail-audit`, `/ponytail-debt`, `/ponytail-gain`.
+  - **Slim Context** (adapted from [openslimedit](https://github.com/ASidorenkoCode/openslimedit) & [pangkas](https://github.com/sukirman1901/pangkas)): line-range edit expansion (`oldString: "55-64"`) so the model never has to echo long code blocks when editing, plus tuned automatic background compaction and tool-output truncation.
+- **Persistent Memory Plugins & Tools**:
+  - **Project Memory (`project_memory` tool & `/memory`)**: cross-session project memory and user profile store (`~/.config/opencode/memory/memories.json`, inspired by [opencode-mem](https://github.com/tickernelz/opencode-mem) & [open-mem](https://github.com/clopca/open-mem)) with automatic secret redaction and context recall on every session.
+  - **Git Notes Memory (`git_notes_memory` tool)**: adapted from [opencode-git-memory](https://github.com/mcmunder/opencode-git-memory) — attaches and recalls technical decisions directly on Git commits (`refs/notes/opencode`) so memory travels with your branches.
+  - **Skill Management (`skill_management` tool)**: from [opencode-skill-management](https://github.com/sogeisetsu/opencode-skill-management) — list, inspect, enable or disable installed skills dynamically.
+- **36 Bundled Skills** (from [anthropics/skills](https://github.com/anthropics/skills), [obra/superpowers](https://github.com/obra/superpowers), and [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail)): Test-Driven Development (TDD), systematic debugging, brainstorming, writing & executing plans, parallel subagent dispatching, git worktrees, code review, Word, Excel, PowerPoint, PDF, front-end design, MCP servers, web app testing…
 - **MCP tools**: Playwright (drives a real browser) and Context7 (current library docs).
-- **AGENTS.md**: a working agreement that makes the agent read before it edits, verify before it claims done, and ask before anything hard to undo.
+- **AGENTS.md**: a working agreement that makes the agent read before it edits, verify before it claims done, save key discoveries to memory, and ask before anything hard to undo.
 
 ## Requirements
 
@@ -76,6 +83,13 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | `/free-models` | List the models that work right now |
 | `/free-models-sync` | Refresh the model list after adding keys |
 | `/free-quota` | Quota as text |
+| `/ponytail [lite \| full \| ultra \| off]` | Switch Ponytail lazy senior dev intensity level (default: `full`) |
+| `/ponytail-review [target]` | Deep senior-dev review of current diff/branch (bugs, security, load, missing tests, bloat) |
+| `/ponytail-audit [path]` | Whole-repo architecture, bug, security and bloat audit, ranked by priority |
+| `/ponytail-debt` | List all `shortcut:` comments across the repo as a technical debt ledger |
+| `/memory [query \| fact]` | View, search, or save persistent project memories and user preferences |
+| `/commit [args]` | Group changes and create a clean Conventional Commit |
+| `/rmslop` | Strip AI-generated code slop, dead code, and unnecessary boilerplate from recent changes |
 
 Skills and MCP tools load on their own when a task needs them.
 
@@ -128,8 +142,9 @@ launcher.vbs / launcher.ps1 desktop shortcut: loading screen, then the PuxCode a
 assets/                     PuxCode icon, Pixelify Sans font (OFL), pokimg Pokémon sprites
 patches/                    OpenCode 2.3.2 patch (FreeLLMAPI and Add folder plugins, PuxCode branding and desktop identity, Windows fixes)
 config/scripts/             model filter, quota as text
-config/commands/            /free-models, /free-quota…
-config/skills/              bundled Apache-2.0 skills (docx, pdf, pptx, xlsx, frontend-design, mcp-builder…)
+config/commands/            /free-models, /free-quota, /memory, /commit, /rmslop, /ponytail…
+config/plugins/             OpenCode V2 plugins: ponytail, slim-context, project-memory, git-memory, skill-management
+config/skills/              36 bundled skills (Ponytail, Superpowers TDD/debugging/planning/review, Anthropic Office/PDF/MCP/Web)
 config/AGENTS.md            working agreement for the agent
 tools/                      config installer, OpenCode ↔ FreeLLMAPI connection and key sync, setup status
 ```

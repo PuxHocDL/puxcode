@@ -31,11 +31,13 @@ const OPENCODE = path.join(configHome, 'opencode');
 const SCRIPTS = path.join(OPENCODE, 'scripts');
 const COMMANDS = path.join(OPENCODE, 'commands');
 const SKILLS = path.join(OPENCODE, 'skills');
+const PLUGINS = path.join(OPENCODE, 'plugins');
 const slash = (p) => p.split(path.sep).join('/');
 
 const log = (msg) => console.log(`    ${msg}`);
 fs.mkdirSync(SCRIPTS, { recursive: true });
 fs.mkdirSync(COMMANDS, { recursive: true });
+fs.mkdirSync(PLUGINS, { recursive: true });
 
 // 1. scripts + commands, with placeholders replaced by real paths
 const render = (text) => text.replaceAll('__FREELLMAPI_HOME__', slash(FREELLMAPI)).replaceAll('__SCRIPTS_DIR__', slash(SCRIPTS));
@@ -44,8 +46,36 @@ for (const [from, to] of [[path.join(ROOT, 'config', 'scripts'), SCRIPTS], [path
     fs.writeFileSync(path.join(to, name), render(fs.readFileSync(path.join(from, name), 'utf8')));
   }
 }
+// Also install ponytail slash commands into ~/.config/opencode/commands
+const ponytailCommands = path.join(ROOT, 'config', 'plugins', 'ponytail', 'commands');
+if (fs.existsSync(ponytailCommands)) {
+  for (const name of fs.readdirSync(ponytailCommands)) {
+    if (name.endsWith('.md')) {
+      fs.copyFileSync(path.join(ponytailCommands, name), path.join(COMMANDS, name));
+    }
+  }
+}
 log(`scripts  → ${SCRIPTS}`);
 log(`commands → ${COMMANDS}`);
+
+// 1b. OpenCode V2 plugins (Ponytail, Slim-Context, Project-Memory, Git-Memory, Skill-Management)
+const PLUGINS_SRC = path.join(ROOT, 'config', 'plugins');
+if (fs.existsSync(PLUGINS_SRC)) {
+  const installedPlugins = [];
+  for (const entry of fs.readdirSync(PLUGINS_SRC, { withFileTypes: true })) {
+    const src = path.join(PLUGINS_SRC, entry.name);
+    const dest = path.join(PLUGINS, entry.name);
+    if (entry.isDirectory()) {
+      fs.rmSync(dest, { recursive: true, force: true });
+      fs.cpSync(src, dest, { recursive: true });
+      installedPlugins.push(entry.name);
+    } else if (entry.isFile() && (entry.name.endsWith('.js') || entry.name.endsWith('.ts'))) {
+      fs.copyFileSync(src, dest);
+      installedPlugins.push(path.basename(entry.name, path.extname(entry.name)));
+    }
+  }
+  log(`plugins  : ${installedPlugins.join(', ')} → ${PLUGINS}`);
+}
 
 // Files earlier puxcode versions installed and no longer ship (the quota web server: the Quota tab
 // now embeds FreeLLMAPI's own dashboard).
@@ -76,14 +106,26 @@ if (config) {
   config.mcp ??= {};
   const added = Object.entries(MCP).filter(([name]) => !(name in config.mcp));
   added.forEach(([name, value]) => (config.mcp[name] = value));
-  if (added.length) {
+  let changed = added.length > 0;
+
+  // Token & memory optimization defaults (only set when user has not configured them)
+  if (!config.compaction) {
+    config.compaction = { auto: true, background: true, buffer: '20%', keep: { tokens: 12000 } };
+    changed = true;
+  }
+  if (!config.tool_output) {
+    config.tool_output = { max_lines: 1200, max_bytes: 36864 };
+    changed = true;
+  }
+
+  if (changed) {
     if (fs.existsSync(CONFIG)) fs.copyFileSync(CONFIG, `${CONFIG}.bak`);
     fs.writeFileSync(CONFIG, JSON.stringify(config, null, 2) + '\n');
   }
   log(`MCP      : ${Object.keys(MCP).join(', ')}${added.length ? '' : ' (already set)'}`);
 }
 
-// 3. skills: every skill whose LICENSE.txt is Apache 2.0
+// 3. skills: every skill in config/skills whose LICENSE.txt is Apache 2.0 or MIT
 if (SKILLS_SRC && fs.existsSync(SKILLS_SRC)) {
   const base = fs.existsSync(path.join(SKILLS_SRC, 'skills')) ? path.join(SKILLS_SRC, 'skills') : SKILLS_SRC;
   fs.mkdirSync(SKILLS, { recursive: true });
@@ -93,8 +135,9 @@ if (SKILLS_SRC && fs.existsSync(SKILLS_SRC)) {
     const src = path.join(base, name);
     const license = path.join(src, 'LICENSE.txt');
     if (!fs.existsSync(path.join(src, 'SKILL.md'))) continue;
-    if (!fs.existsSync(license) || !fs.readFileSync(license, 'utf8').includes('Apache License')) {
-      skipped.push(`${name} (no Apache license)`);
+    const licenseText = fs.existsSync(license) ? fs.readFileSync(license, 'utf8') : '';
+    if (!licenseText.includes('Apache License') && !licenseText.includes('MIT License')) {
+      skipped.push(`${name} (no Apache/MIT license)`);
       continue;
     }
     const dest = path.join(SKILLS, name);
@@ -104,7 +147,7 @@ if (SKILLS_SRC && fs.existsSync(SKILLS_SRC)) {
     }
     fs.rmSync(dest, { recursive: true, force: true });
     fs.cpSync(src, dest, { recursive: true });
-    fs.writeFileSync(path.join(dest, '.puxcode'), 'Installed by puxcode from github.com/anthropics/skills (Apache-2.0).\n');
+    fs.writeFileSync(path.join(dest, '.puxcode'), 'Installed by puxcode (Apache-2.0 / MIT).\n');
     installed.push(name);
   }
   log(`skills   : ${installed.length} → ${SKILLS}`);
@@ -112,10 +155,14 @@ if (SKILLS_SRC && fs.existsSync(SKILLS_SRC)) {
   if (skipped.length) log(`  skipped: ${skipped.join(', ')}`);
 }
 
-// 4. global AGENTS.md
+// 4. global AGENTS.md (replace only if absent or previously installed by puxcode)
 const AGENTS = path.join(OPENCODE, 'AGENTS.md');
-if (fs.existsSync(AGENTS)) log('AGENTS.md: you already have one, left as is');
-else {
-  fs.copyFileSync(path.join(ROOT, 'config', 'AGENTS.md'), AGENTS);
+const AGENTS_MARKER = path.join(OPENCODE, '.puxcode-agents');
+const bundledAgents = fs.readFileSync(path.join(ROOT, 'config', 'AGENTS.md'), 'utf8');
+if (fs.existsSync(AGENTS) && !fs.existsSync(AGENTS_MARKER) && !fs.readFileSync(AGENTS, 'utf8').startsWith('# Working agreement\n\nThese instructions apply to every project.')) {
+  log('AGENTS.md: you already have a custom one, left as is');
+} else {
+  fs.writeFileSync(AGENTS, bundledAgents);
+  fs.writeFileSync(AGENTS_MARKER, 'Installed by puxcode.\n');
   log(`AGENTS.md → ${AGENTS}`);
 }

@@ -29,7 +29,14 @@ Reply in the language the user writes in. Keep code, identifiers, commit message
 
 ## Skills and tools
 
-- Skills live in `~/.config/opencode/skills`. When a task matches a skill's description (documents, spreadsheets, slides, PDFs, front-end design, MCP servers, testing web apps, writing new skills), load the skill first and follow it.
+- Skills live in `~/.config/opencode/skills` (36 bundled skills: Ponytail lazy senior dev, TDD, systematic debugging, planning, git worktrees, code review, parallel subagents, documents, spreadsheets, slides, PDFs, front-end design, MCP servers, web app testing). When a task matches a skill's description, load the skill first and follow it.
+- **Ponytail (`ponytail` plugin)** is active by default: solve the whole problem with the smallest complete change, reuse existing helpers/stdlib/platform features before writing custom code, and never cut validation, error handling, or security. Switch intensity with `/ponytail lite|full|ultra|off`, review with `/ponytail-review`, audit with `/ponytail-audit`.
+- **Slim Context (`slim-context` plugin)**: when calling `edit`, you can pass a 1-based line range like `oldString: "55-64"` instead of repeating long code blocks to save output tokens.
+- **Persistent Memory (`project_memory` & `git_notes_memory` tools)**:
+  - Relevant project memories and user preferences are automatically recalled in your system context.
+  - When you make an important architectural decision, discover a non-obvious project convention, or solve a tricky root-cause bug, save it with `project_memory` (`mode: "add"`) so future sessions don't re-investigate from scratch.
+  - Use `git_notes_memory` (`action: "read"` or `"write"`) to inspect or attach technical context directly to Git commits (`refs/notes/opencode`).
+- **Skill Management (`skill_management` tool)**: list, inspect, enable, or disable installed skills dynamically.
 - The `playwright` MCP server drives a real browser: use it to check a web UI you changed instead of assuming it renders.
 - The `context7` MCP server returns current library documentation: use it when an API may have changed since your training data.
 

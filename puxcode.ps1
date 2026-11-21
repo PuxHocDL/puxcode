@@ -131,10 +131,13 @@ function Show-SetupGuide($Status) {
 function Show-OpenCodeTips {
   Write-Host ""
   Write-Host "  In OpenCode" -ForegroundColor White
-  Write-Host "    Add folder    pill above the chat: start a session in any folder (or type /folder)"
-  Write-Host "    Quota         pill above the chat: FreeLLMAPI's dashboard beside the chat (sign in once)"
-  Write-Host "    /models       pick a model           /quota   open the Quota tab"
-  Write-Host "    /free-quota   quota as text          Skills and MCP tools load on their own"
+  Write-Host "    Add folder        pill above the chat: start a session in any folder (or type /folder)"
+  Write-Host "    Quota             pill above the chat: FreeLLMAPI's dashboard beside the chat (sign in once)"
+  Write-Host "    /models           pick a model           /quota            open the Quota tab"
+  Write-Host "    /free-quota       quota as text          /memory           view or save persistent project memories"
+  Write-Host "    /ponytail [level] lazy senior dev mode   /ponytail-review  deep bug/security/bloat review"
+  Write-Host "    /ponytail-audit   whole-repo audit       /commit           smart conventional commit"
+  Write-Host "    /rmslop           clean AI code slop     36 skills + memory & token-saving plugins active"
 }
 
 # A PuxCode shortcut on the desktop: launcher.vbs shows a loading screen, starts everything hidden,
