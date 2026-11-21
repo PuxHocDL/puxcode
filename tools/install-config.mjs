@@ -117,6 +117,13 @@ if (config) {
     config.tool_output = { max_lines: 1200, max_bytes: 36864 };
     changed = true;
   }
+  // Keep standard tools (shell, read, edit, write, grep, glob) as direct top-level tools
+  // instead of hiding them inside experimental full_codemode (`execute`), which confuses free models.
+  config.experimental ??= {};
+  if (config.experimental.full_codemode !== false) {
+    config.experimental.full_codemode = false;
+    changed = true;
+  }
 
   if (changed) {
     if (fs.existsSync(CONFIG)) fs.copyFileSync(CONFIG, `${CONFIG}.bak`);

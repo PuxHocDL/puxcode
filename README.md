@@ -11,6 +11,7 @@ One command for a coding agent that runs on **free LLMs**:
 - **Ponytail & Token Optimization** (built-in OpenCode V2 plugins):
   - **[Ponytail](https://github.com/DietrichGebert/ponytail)** (*"The best code is the code you never wrote"*): lazy senior dev ruleset injected at the active intensity (`lite`, `full`, `ultra`, `off`), cutting output tokens by ~45% and lines of code by ~53% while keeping tests and security intact. Includes `/ponytail`, `/ponytail-review`, `/ponytail-audit`, `/ponytail-debt`, `/ponytail-gain`.
   - **Slim Context** (adapted from [openslimedit](https://github.com/ASidorenkoCode/openslimedit) & [pangkas](https://github.com/sukirman1901/pangkas)): line-range edit expansion (`oldString: "55-64"`) so the model never has to echo long code blocks when editing, plus tuned automatic background compaction and tool-output truncation.
+  - **Tool Guardrails (`tool-guardrails` plugin)**: disables experimental `full_codemode` trapping so `shell`, `read`, `edit`, `write`, `grep`, and `glob` remain direct top-level tools, automatically repairs hallucinated tool/parameter names across free models (`read_file` → `read`, `edit_file` → `edit`, `run_command` → `shell`, `filePath` → `path`, `old_string` → `oldString`), and keeps a compaction-proof tool cheat-sheet in context.
 - **Persistent Memory Plugins & Tools**:
   - **Project Memory (`project_memory` tool & `/memory`)**: cross-session project memory and user profile store (`~/.config/opencode/memory/memories.json`, inspired by [opencode-mem](https://github.com/tickernelz/opencode-mem) & [open-mem](https://github.com/clopca/open-mem)) with automatic secret redaction and context recall on every session.
   - **Git Notes Memory (`git_notes_memory` tool)**: adapted from [opencode-git-memory](https://github.com/mcmunder/opencode-git-memory) — attaches and recalls technical decisions directly on Git commits (`refs/notes/opencode`) so memory travels with your branches.
@@ -143,7 +144,7 @@ assets/                     PuxCode icon, Pixelify Sans font (OFL), pokimg Poké
 patches/                    OpenCode 2.3.2 patch (FreeLLMAPI and Add folder plugins, PuxCode branding and desktop identity, Windows fixes)
 config/scripts/             model filter, quota as text
 config/commands/            /free-models, /free-quota, /memory, /commit, /rmslop, /ponytail…
-config/plugins/             OpenCode V2 plugins: ponytail, slim-context, project-memory, git-memory, skill-management
+config/plugins/             OpenCode V2 plugins: ponytail, slim-context, tool-guardrails, project-memory, git-memory, skill-management
 config/skills/              36 bundled skills (Ponytail, Superpowers TDD/debugging/planning/review, Anthropic Office/PDF/MCP/Web)
 config/AGENTS.md            working agreement for the agent
 tools/                      config installer, OpenCode ↔ FreeLLMAPI connection and key sync, setup status

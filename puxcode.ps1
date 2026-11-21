@@ -1,4 +1,4 @@
-﻿# puxcode: FreeLLMAPI + the PuxCode desktop app (OpenCode 2.3.2 with the FreeLLMAPI and Add folder
+# puxcode: FreeLLMAPI + the PuxCode desktop app (OpenCode 2.3.2 with the FreeLLMAPI and Add folder
 # plugins) + skills + MCP.
 #
 # First run: downloads, builds and installs everything into .deps\, then opens the PuxCode app.
@@ -249,7 +249,7 @@ if (-not $Web -and ($Rebuild -or -not (Test-Path $AppExe) -or (Get-Marker $deskt
   $env:OPENCODE_CHANNEL = 'dev'
   try {
     Push-Location (Join-Path $OpenCode 'packages\cli')
-    try { Invoke-Native 'Building the OpenCode CLI' { Invoke-Bun run script/build.ts --single --skip-web-ui } } finally { Pop-Location }
+    try { Invoke-Native 'Building the OpenCode CLI' { Invoke-Bun run script/build.ts --single --baseline --skip-web-ui } } finally { Pop-Location }
     Push-Location (Join-Path $OpenCode 'packages\desktop')
     try {
       Invoke-Native 'Building the desktop app' { Invoke-Bun run script/build.ts }
