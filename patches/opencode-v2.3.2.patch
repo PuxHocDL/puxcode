@@ -3161,11 +3161,417 @@ index 0000000..615a335
 +}
 +
 +export default setup
+diff --git a/packages/gui-plugins/src/pokemon/.gitignore b/packages/gui-plugins/src/pokemon/.gitignore
+new file mode 100644
+index 0000000..5480189
+--- /dev/null
++++ b/packages/gui-plugins/src/pokemon/.gitignore
+@@ -0,0 +1,3 @@
++# Copied in at build time by puxcode (pokimg sprites, the Pixelify Sans font); never part of the patch.
++sprites/
++font/
+diff --git a/packages/gui-plugins/src/pokemon/dialog.tsx b/packages/gui-plugins/src/pokemon/dialog.tsx
+new file mode 100644
+index 0000000..e1d61bc
+--- /dev/null
++++ b/packages/gui-plugins/src/pokemon/dialog.tsx
+@@ -0,0 +1,84 @@
++import { createMemo, createSignal, For } from "solid-js"
++import { Button } from "@opencode/ui/button"
++import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
++import { usePlugin } from "@opencode/plugin/gui"
++import type definition from "./index"
++import { displayName, NAMES, randomName, SPRITES } from "./sprites"
++
++// Enough to fill the grid; typing narrows the rest.
++const LIMIT = 120
++
++/** A searchable grid of every sprite; picking one makes it the partner. */
++export function PartnerDialog(props: { current: string; onPick: (name: string) => void; onClose: () => void }) {
++  const ctx = usePlugin<typeof definition>()
++  const [query, setQuery] = createSignal("")
++
++  const matches = createMemo(() => {
++    const q = query().trim().toLowerCase().replace(/\s+/g, "-")
++
++    return q ? NAMES.filter((name) => name.includes(q)) : NAMES
++  })
++
++  const pick = (name: string) => {
++    props.onPick(name)
++    props.onClose()
++  }
++
++  return (
++    <Dialog>
++      <DialogHeader>
++        <DialogTitleGroup title={ctx.t("dialog.title")} />
++      </DialogHeader>
++      <DialogBody>
++        <div class="flex flex-col gap-3 px-3 pb-3">
++          <div class="flex items-center gap-2">
++            <input
++              value={query()}
++              onInput={(event) => setQuery(event.currentTarget.value)}
++              placeholder={ctx.t("dialog.search")}
++              aria-label={ctx.t("dialog.search")}
++              spellcheck={false}
++              class="min-w-0 flex-1 border-2 border-border-base bg-surface-base px-3 py-1.5 text-13-regular text-text-strong outline-none focus:border-border-focus"
++            />
++            <span class="shrink-0 text-12-regular text-text-weak tabular-nums">
++              {ctx.t("dialog.count", { shown: Math.min(LIMIT, matches().length), total: matches().length })}
++            </span>
++          </div>
++          <div class="grid h-96 grid-cols-6 content-start gap-1 overflow-y-auto">
++            <For each={matches().slice(0, LIMIT)}>
++              {(name) => (
++                <button
++                  type="button"
++                  title={displayName(name)}
++                  onClick={() => pick(name)}
++                  class="flex flex-col items-center gap-1 border-2 p-1.5 hover:bg-surface-raised-base"
++                  classList={{
++                    "border-border-focus bg-surface-raised-base": name === props.current,
++                    "border-transparent": name !== props.current,
++                  }}
++                >
++                  <img
++                    src={SPRITES.get(name)}
++                    alt=""
++                    loading="lazy"
++                    class="size-14 object-contain"
++                    style={{ "image-rendering": "pixelated" }}
++                  />
++                  <span class="w-full truncate text-center text-11-regular text-text-base">{displayName(name)}</span>
++                </button>
++              )}
++            </For>
++          </div>
++        </div>
++      </DialogBody>
++      <DialogFooter>
++        <Button variant="ghost" onClick={() => props.onClose()}>
++          {ctx.t("dialog.close")}
++        </Button>
++        <Button variant="contrast" icon="refresh" onClick={() => pick(randomName()!)}>
++          {ctx.t("dialog.random")}
++        </Button>
++      </DialogFooter>
++    </Dialog>
++  )
++}
+diff --git a/packages/gui-plugins/src/pokemon/i18n/en.ts b/packages/gui-plugins/src/pokemon/i18n/en.ts
+new file mode 100644
+index 0000000..f42dfc7
+--- /dev/null
++++ b/packages/gui-plugins/src/pokemon/i18n/en.ts
+@@ -0,0 +1,13 @@
++export default {
++  "pill.title": "Your partner",
++  "command.title": "Choose your partner",
++  "command.description": "Pick the pixel partner that answers beside you",
++  "command.category": "Partner",
++  "dialog.title": "Choose your partner",
++  "dialog.search": "Search by name",
++  "dialog.count": "{{shown}} of {{total}}",
++  "dialog.random": "Random",
++  "dialog.close": "Close",
++  "menu.change": "Change partner",
++  "menu.random": "Surprise me",
++}
+diff --git a/packages/gui-plugins/src/pokemon/i18n/vi.ts b/packages/gui-plugins/src/pokemon/i18n/vi.ts
+new file mode 100644
+index 0000000..db1f263
+--- /dev/null
++++ b/packages/gui-plugins/src/pokemon/i18n/vi.ts
+@@ -0,0 +1,13 @@
++export default {
++  "pill.title": "Bạn đồng hành",
++  "command.title": "Chọn bạn đồng hành",
++  "command.description": "Chọn bạn đồng hành pixel trả lời cùng bạn",
++  "command.category": "Bạn đồng hành",
++  "dialog.title": "Chọn bạn đồng hành",
++  "dialog.search": "Tìm theo tên",
++  "dialog.count": "{{shown}} / {{total}}",
++  "dialog.random": "Ngẫu nhiên",
++  "dialog.close": "Đóng",
++  "menu.change": "Đổi bạn đồng hành",
++  "menu.random": "Chọn ngẫu nhiên",
++}
+diff --git a/packages/gui-plugins/src/pokemon/index.ts b/packages/gui-plugins/src/pokemon/index.ts
+new file mode 100644
+index 0000000..c176e5b
+--- /dev/null
++++ b/packages/gui-plugins/src/pokemon/index.ts
+@@ -0,0 +1,10 @@
++import { builtinCatalog } from "@opencode/plugin/gui/builtin"
++import { Plugin } from "@opencode/plugin/gui"
++import en from "./i18n/en"
++
++export default Plugin.define({
++  i18n: builtinCatalog({
++    en,
++    vi: () => import("./i18n/vi"),
++  }),
++})
+diff --git a/packages/gui-plugins/src/pokemon/renderer.tsx b/packages/gui-plugins/src/pokemon/renderer.tsx
+new file mode 100644
+index 0000000..536b3d1
+--- /dev/null
++++ b/packages/gui-plugins/src/pokemon/renderer.tsx
+@@ -0,0 +1,101 @@
++import { createSignal, Show } from "solid-js"
++import { Button } from "@opencode/ui/button"
++import { Command, ComposerPill, createKeyed, Style, type ComposerPillView, type Plugin } from "@opencode/plugin/gui"
++import type definition from "./index"
++import { PartnerDialog } from "./dialog"
++import { DEFAULT_PARTNER, displayName, randomName, SPRITES } from "./sprites"
++import { pixelStyles } from "./style"
++
++const STORAGE_KEY = "puxcode.partner"
++
++// localStorage throws where storage is blocked; the partner then lasts only for this run.
++const readPartner = () => {
++  try {
++    const stored = localStorage.getItem(STORAGE_KEY)
++
++    return stored && SPRITES.has(stored) ? stored : DEFAULT_PARTNER
++  } catch {
++    return DEFAULT_PARTNER
++  }
++}
++
++/**
++ * The pixel theme: Pixelify Sans and hard pixel borders across the app, and a partner sprite that answers beside you
++ * and waits above the new-session wordmark. A pill above the composer and `/partner` pick another one.
++ */
++const setup: Plugin.Setup<typeof definition> = (ctx) => {
++  ctx.add(Style, pixelStyles)
++
++  // Without sprites (a build that skipped them), the pixel look still applies and the partner features stay hidden.
++  if (!DEFAULT_PARTNER) return
++
++  const [partner, setPartner] = createSignal(readPartner())
++
++  // Each partner choice: show its sprite through the stylesheet's custom property, and remember it.
++  createKeyed(partner, (name) => {
++    document.documentElement.style.setProperty("--pux-partner", `url("${SPRITES.get(name)}")`)
++
++    try {
++      localStorage.setItem(STORAGE_KEY, name)
++    } catch {
++      // Blocked storage: keep the choice for this run only.
++    }
++  })
++
++  const choose = () => {
++    ctx.dialogs.open((dialog) => (
++      <PartnerDialog current={partner()} onPick={setPartner} onClose={() => dialog.close()} />
++    ))
++  }
++
++  ctx.add(
++    Command,
++    (): Command => ({
++      id: "choose",
++      title: ctx.t("command.title"),
++      description: ctx.t("command.description"),
++      group: ctx.t("command.category"),
++      section: "general",
++      slash: { name: "partner" },
++      run: choose,
++    }),
++  )
++
++  ctx.add(ComposerPill, {
++    id: "partner",
++    order: 30,
++    show: (): ComposerPillView => ({
++      label: displayName(partner()),
++      title: ctx.t("pill.title"),
++      icon: "outline-steer",
++    }),
++    menu: (input) => (
++      <div class="flex min-w-56 flex-col items-center gap-3 p-2">
++        <Show when={SPRITES.get(partner())}>
++          {(url) => (
++            <img src={url()} alt="" class="size-24 object-contain" style={{ "image-rendering": "pixelated" }} />
++          )}
++        </Show>
++        <div class="text-14-medium text-text-strong">{displayName(partner())}</div>
++        <div class="flex w-full gap-2">
++          <Button
++            size="small"
++            variant="outline"
++            class="flex-1"
++            onClick={() => {
++              input.close()
++              choose()
++            }}
++          >
++            {ctx.t("menu.change")}
++          </Button>
++          <Button size="small" variant="ghost" icon="refresh" class="flex-1" onClick={() => setPartner(randomName()!)}>
++            {ctx.t("menu.random")}
++          </Button>
++        </div>
++      </div>
++    ),
++  })
++}
++
++export default setup
+diff --git a/packages/gui-plugins/src/pokemon/sprites.ts b/packages/gui-plugins/src/pokemon/sprites.ts
+new file mode 100644
+index 0000000..e0c4e91
+--- /dev/null
++++ b/packages/gui-plugins/src/pokemon/sprites.ts
+@@ -0,0 +1,27 @@
++/**
++ * The pixel sprites puxcode copies into `./sprites` at build time (from github.com/FuzzyGrim/pokimg, fetched on each
++ * machine, never committed). With none present, the theme still applies and partner features stay hidden.
++ */
++const files = import.meta.glob<string>("./sprites/*.png", { eager: true, query: "?no-inline", import: "default" })
++
++/** Sprite URL by lowercase species name, e.g. `pikachu`. */
++export const SPRITES = new Map(
++  Object.entries(files).map(([file, url]) => [file.slice("./sprites/".length, -".png".length), url]),
++)
++
++export const NAMES = [...SPRITES.keys()].toSorted()
++
++const STARTERS = ["pikachu", "bulbasaur", "charmander", "squirtle", "eevee"]
++
++/** The partner a new install starts with: Pikachu when present, else the first sprite. */
++export const DEFAULT_PARTNER = STARTERS.find((name) => SPRITES.has(name)) ?? NAMES[0]
++
++/** `mr-mime` → `Mr Mime`. */
++export const displayName = (name: string) =>
++  name
++    .split("-")
++    .filter(Boolean)
++    .map((word) => word[0]!.toUpperCase() + word.slice(1))
++    .join(" ")
++
++export const randomName = () => NAMES[Math.floor(Math.random() * NAMES.length)]
+diff --git a/packages/gui-plugins/src/pokemon/style.ts b/packages/gui-plugins/src/pokemon/style.ts
+new file mode 100644
+index 0000000..e648b33
+--- /dev/null
++++ b/packages/gui-plugins/src/pokemon/style.ts
+@@ -0,0 +1,107 @@
++import fontUrl from "./font/PixelifySans.ttf?url"
++
++/**
++ * The pixel look, applied app-wide through the `Style` registry: the Pixelify Sans font on the app's chrome, hard
++ * pixel borders with a drop step on the chat and composer like a handheld RPG text box, and the partner sprite (from
++ * the `--pux-partner` custom property) beside each answer and above the new-session wordmark. Colors come from theme
++ * tokens, so light and dark both work.
++ */
++export const pixelStyles = /* css */ `
++@font-face {
++  font-family: "Pux Pixel";
++  src: url("${fontUrl}") format("truetype");
++  font-weight: 400 700;
++  font-display: swap;
++}
++
++:root {
++  --pux-pixel: "Pux Pixel", ui-monospace, monospace;
++  --pux-ink: var(--text-strong);
++  --pux-step: 4px 4px 0 0 color-mix(in srgb, var(--text-strong) 22%, transparent);
++}
++
++/* Chrome in pixel type: tabs, buttons, pills, headings, menus. Message text and code keep readable fonts. */
++button,
++[role="tab"],
++[role="menuitem"],
++[data-component="composer-pill"],
++h1, h2, h3,
++[data-slot$="-title"] {
++  font-family: var(--pux-pixel);
++  letter-spacing: 0.02em;
++}
++
++/* Your messages: a white RPG text box with a hard border and a stepped shadow. */
++[data-slot="user-message-body"] {
++  border: 3px solid var(--pux-ink) !important;
++  border-radius: 0 !important;
++  box-shadow: var(--pux-step) !important;
++  image-rendering: pixelated;
++}
++
++/* The composer gets the same box. */
++[data-component="composer"] {
++  border: 3px solid var(--pux-ink) !important;
++  border-radius: 0 !important;
++  box-shadow: var(--pux-step) !important;
++}
++
++/* The partner answers: its sprite sits beside every assistant turn, bobbing gently. */
++[data-slot="session-turn-assistant-content"] {
++  position: relative;
++  padding-left: 60px;
++}
++/* Only written answers get the sprite; tool rows and thinking keep the indent so everything lines up. */
++[data-slot="session-turn-assistant-content"]:has(> [data-component="text-part"])::before {
++  content: "";
++  position: absolute;
++  left: 0;
++  top: 0;
++  width: 48px;
++  height: 48px;
++  background: var(--pux-partner) center / contain no-repeat;
++  image-rendering: pixelated;
++  animation: pux-bob 1.6s steps(4) infinite;
++}
++
++/* The partner stands above the new-session wordmark. */
++[data-slot="wordmark-box"]::after {
++  content: "";
++  position: absolute;
++  left: 50%;
++  bottom: 104%;
++  width: 96px;
++  height: 96px;
++  translate: -50% 0;
++  background: var(--pux-partner) center / contain no-repeat;
++  image-rendering: pixelated;
++  animation: pux-hop 2.4s steps(6) infinite;
++  pointer-events: none;
++}
++
++/* Square corners on the panels and menus that frame the work. */
++[role="dialog"],
++[role="menu"],
++[data-component="composer-pill"] {
++  border-radius: 0 !important;
++}
++
++@keyframes pux-bob {
++  0%, 100% { transform: translateY(0); }
++  50% { transform: translateY(-3px); }
++}
++
++@keyframes pux-hop {
++  0%, 60%, 100% { transform: translateY(0); }
++  70% { transform: translateY(-14px); }
++  80% { transform: translateY(0); }
++  88% { transform: translateY(-6px); }
++}
++
++@media (prefers-reduced-motion: reduce) {
++  [data-slot="session-turn-assistant-content"]::before,
++  [data-slot="wordmark-box"]::after {
++    animation: none;
++  }
++}
++`
 diff --git a/packages/gui-plugins/src/renderer.ts b/packages/gui-plugins/src/renderer.ts
-index 5c131e2..77c5c77 100644
+index 5c131e2..352a734 100644
 --- a/packages/gui-plugins/src/renderer.ts
 +++ b/packages/gui-plugins/src/renderer.ts
-@@ -29,6 +29,10 @@ import sources from "./sources"
+@@ -29,6 +29,12 @@ import sources from "./sources"
  import sourcesRenderer from "./sources/renderer"
  import goal from "./goal"
  import goalRenderer from "./goal/renderer"
@@ -3173,15 +3579,18 @@ index 5c131e2..77c5c77 100644
 +import freellmapiRenderer from "./freellmapi/renderer"
 +import folder from "./folder"
 +import folderRenderer from "./folder/renderer"
++import pokemon from "./pokemon"
++import pokemonRenderer from "./pokemon/renderer"
  
  // The window renders once every built-in is active, so the small renderer entries load with the app, like the
  // features they replaced. Heavy UI stays behind `lazy()` inside them.
-@@ -52,4 +56,6 @@ export const builtins = compose({
+@@ -52,4 +58,7 @@ export const builtins = compose({
    "microsoft-office": { ...microsoftOffice, windowEntry: eager(microsoftOfficeRenderer) },
    sources: { ...sources, windowEntry: eager(sourcesRenderer) },
    goal: { ...goal, windowEntry: eager(goalRenderer) },
 +  freellmapi: { ...freellmapi, windowEntry: eager(freellmapiRenderer) },
 +  folder: { ...folder, windowEntry: eager(folderRenderer) },
++  pokemon: { ...pokemon, windowEntry: eager(pokemonRenderer) },
  })
 diff --git a/packages/gui-plugins/src/updater/main.ts b/packages/gui-plugins/src/updater/main.ts
 index 8043466..9b851b8 100644
@@ -3372,7 +3781,7 @@ index ac2dd56..6027147 100644
  export const THEME_LOAD_TIMEOUT_MS = 5_000
 diff --git a/packages/ui/src/theme/themes/puxcode.json b/packages/ui/src/theme/themes/puxcode.json
 new file mode 100644
-index 0000000..2cc3bac
+index 0000000..cb2e2c1
 --- /dev/null
 +++ b/packages/ui/src/theme/themes/puxcode.json
 @@ -0,0 +1,91 @@
@@ -3382,88 +3791,88 @@ index 0000000..2cc3bac
 +  "id": "puxcode",
 +  "light": {
 +    "palette": {
-+      "neutral": "#f8f6f1",
-+      "ink": "#1f1d1a",
-+      "primary": "#d4703f",
-+      "accent": "#b85a2e",
-+      "success": "#3f7d5a",
-+      "warning": "#c8902a",
-+      "error": "#c2413a",
-+      "info": "#6b5fb5",
-+      "interactive": "#c4612f",
-+      "diffAdd": "#a9d8b0",
-+      "diffDelete": "#e9a196"
++      "neutral": "#f6f4f0",
++      "ink": "#1c1b1f",
++      "primary": "#e3350d",
++      "accent": "#b82a0a",
++      "success": "#3a9a4a",
++      "warning": "#e0a800",
++      "error": "#d1203a",
++      "info": "#3b6fd6",
++      "interactive": "#d6300c",
++      "diffAdd": "#a8dfb0",
++      "diffDelete": "#f4a3a3"
 +    },
 +    "overrides": {
-+      "text-weak": "#86817a",
-+      "syntax-comment": "#9a948b",
-+      "syntax-keyword": "#c4612f",
-+      "syntax-string": "#3f7d5a",
-+      "syntax-primitive": "#b85a2e",
-+      "syntax-variable": "#a8463b",
-+      "syntax-property": "#4f6fa3",
-+      "syntax-type": "#a8771f",
-+      "syntax-constant": "#c4612f",
-+      "syntax-operator": "#6d665e",
-+      "syntax-punctuation": "#1f1d1a",
-+      "syntax-object": "#a8463b",
-+      "markdown-heading": "#b85a2e",
-+      "markdown-text": "#1f1d1a",
-+      "markdown-link": "#c4612f",
-+      "markdown-link-text": "#4f6fa3",
-+      "markdown-code": "#3f7d5a",
-+      "markdown-block-quote": "#86817a",
-+      "markdown-emph": "#a8771f",
-+      "markdown-strong": "#b85a2e",
-+      "markdown-horizontal-rule": "#d8d2c8",
-+      "markdown-list-item": "#c4612f",
-+      "markdown-list-enumeration": "#4f6fa3",
-+      "markdown-image": "#c4612f",
-+      "markdown-image-text": "#4f6fa3",
-+      "markdown-code-block": "#1f1d1a"
++      "text-weak": "#7d7a75",
++      "syntax-comment": "#8e8a84",
++      "syntax-keyword": "#d6300c",
++      "syntax-string": "#3a9a4a",
++      "syntax-primitive": "#b82a0a",
++      "syntax-variable": "#9b3fb5",
++      "syntax-property": "#3b6fd6",
++      "syntax-type": "#b88600",
++      "syntax-constant": "#d6300c",
++      "syntax-operator": "#5f5c57",
++      "syntax-punctuation": "#1c1b1f",
++      "syntax-object": "#9b3fb5",
++      "markdown-heading": "#d6300c",
++      "markdown-text": "#1c1b1f",
++      "markdown-link": "#3b6fd6",
++      "markdown-link-text": "#3b6fd6",
++      "markdown-code": "#3a9a4a",
++      "markdown-block-quote": "#7d7a75",
++      "markdown-emph": "#b88600",
++      "markdown-strong": "#d6300c",
++      "markdown-horizontal-rule": "#d4cfc7",
++      "markdown-list-item": "#d6300c",
++      "markdown-list-enumeration": "#3b6fd6",
++      "markdown-image": "#d6300c",
++      "markdown-image-text": "#3b6fd6",
++      "markdown-code-block": "#1c1b1f"
 +    }
 +  },
 +  "dark": {
 +    "palette": {
-+      "neutral": "#24221f",
-+      "ink": "#f1ede6",
-+      "primary": "#e08355",
-+      "accent": "#eb9b72",
-+      "success": "#7cc29a",
-+      "warning": "#e2b25a",
-+      "error": "#e8695f",
-+      "info": "#a99cf0",
-+      "interactive": "#e08355",
-+      "diffAdd": "#3f6b4d",
-+      "diffDelete": "#7a3b35"
++      "neutral": "#1d1f24",
++      "ink": "#f2f2f2",
++      "primary": "#ff4b2b",
++      "accent": "#ff7a5c",
++      "success": "#5cc46a",
++      "warning": "#ffd23f",
++      "error": "#ff5c74",
++      "info": "#6b9bff",
++      "interactive": "#ff4b2b",
++      "diffAdd": "#2f5a37",
++      "diffDelete": "#6a2a2a"
 +    },
 +    "overrides": {
-+      "text-weak": "#9b958c",
-+      "syntax-comment": "#8a847b",
-+      "syntax-keyword": "#e08355",
-+      "syntax-string": "#7cc29a",
-+      "syntax-primitive": "#eb9b72",
-+      "syntax-variable": "#e8806f",
-+      "syntax-property": "#8fb2e8",
-+      "syntax-type": "#e2b25a",
-+      "syntax-constant": "#eb9b72",
-+      "syntax-operator": "#b5aea4",
-+      "syntax-punctuation": "#f1ede6",
-+      "syntax-object": "#e8806f",
-+      "markdown-heading": "#eb9b72",
-+      "markdown-text": "#f1ede6",
-+      "markdown-link": "#e08355",
-+      "markdown-link-text": "#8fb2e8",
-+      "markdown-code": "#7cc29a",
-+      "markdown-block-quote": "#9b958c",
-+      "markdown-emph": "#e2b25a",
-+      "markdown-strong": "#eb9b72",
-+      "markdown-horizontal-rule": "#45413b",
-+      "markdown-list-item": "#e08355",
-+      "markdown-list-enumeration": "#8fb2e8",
-+      "markdown-image": "#e08355",
-+      "markdown-image-text": "#8fb2e8",
-+      "markdown-code-block": "#f1ede6"
++      "text-weak": "#9a9da5",
++      "syntax-comment": "#7f838c",
++      "syntax-keyword": "#ff6a4d",
++      "syntax-string": "#5cc46a",
++      "syntax-primitive": "#ff7a5c",
++      "syntax-variable": "#d38cf0",
++      "syntax-property": "#6b9bff",
++      "syntax-type": "#ffd23f",
++      "syntax-constant": "#ff7a5c",
++      "syntax-operator": "#b9bcc4",
++      "syntax-punctuation": "#f2f2f2",
++      "syntax-object": "#d38cf0",
++      "markdown-heading": "#ff6a4d",
++      "markdown-text": "#f2f2f2",
++      "markdown-link": "#6b9bff",
++      "markdown-link-text": "#6b9bff",
++      "markdown-code": "#5cc46a",
++      "markdown-block-quote": "#9a9da5",
++      "markdown-emph": "#ffd23f",
++      "markdown-strong": "#ff6a4d",
++      "markdown-horizontal-rule": "#3a3d44",
++      "markdown-list-item": "#ff6a4d",
++      "markdown-list-enumeration": "#6b9bff",
++      "markdown-image": "#ff6a4d",
++      "markdown-image-text": "#6b9bff",
++      "markdown-code-block": "#f2f2f2"
 +    }
 +  }
 +}

@@ -7,3 +7,4 @@
 *.vbs text eol=crlf
 *.ico binary
 *.png binary
+*.ttf binary

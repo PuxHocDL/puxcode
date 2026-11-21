@@ -61,25 +61,26 @@ if ((Test-Port 3001) -and (Test-Port 5173) -and (Test-Path $AppExe)) {
             <Ellipse x:Name="Glow" Width="96" Height="96" RenderTransformOrigin="0.5,0.5" Opacity="0.35">
               <Ellipse.Fill>
                 <RadialGradientBrush>
-                  <GradientStop Color="#FFE8916A" Offset="0"/>
-                  <GradientStop Color="#00E8916A" Offset="1"/>
+                  <GradientStop Color="#FFFF8A6E" Offset="0"/>
+                  <GradientStop Color="#00FF8A6E" Offset="1"/>
                 </RadialGradientBrush>
               </Ellipse.Fill>
               <Ellipse.RenderTransform><ScaleTransform x:Name="GlowScale" ScaleX="1" ScaleY="1"/></Ellipse.RenderTransform>
             </Ellipse>
-            <Image x:Name="Logo" Width="84" Height="84" RenderTransformOrigin="0.5,0.5">
+            <Image x:Name="Logo" Width="104" Height="104" RenderTransformOrigin="0.5,0.5"
+                   RenderOptions.BitmapScalingMode="NearestNeighbor">
               <Image.RenderTransform><ScaleTransform x:Name="LogoScale" ScaleX="1" ScaleY="1"/></Image.RenderTransform>
             </Image>
           </Grid>
 
-          <TextBlock Text="PuxCode" Margin="0,10,0,0" HorizontalAlignment="Center" FontSize="40"
+          <TextBlock x:Name="Wordmark" Text="PuxCode" Margin="0,10,0,0" HorizontalAlignment="Center" FontSize="40"
                      FontFamily="Georgia" Foreground="#FF1F1D1A"/>
-          <TextBlock Text="Your coding agent, on free models" Margin="0,6,0,0" HorizontalAlignment="Center"
+          <TextBlock x:Name="Tagline" Text="A wild coding agent appeared!" Margin="0,6,0,0" HorizontalAlignment="Center"
                      FontSize="15" FontFamily="Segoe UI" Foreground="#FF8A847B"/>
 
           <Grid x:Name="Track" Width="300" Height="4" Margin="0,40,0,0" HorizontalAlignment="Center" ClipToBounds="True">
             <Border CornerRadius="2" Background="#FFEAE3D8"/>
-            <Border x:Name="Sweep" CornerRadius="2" Width="96" HorizontalAlignment="Left" Background="#FFD4703F">
+            <Border x:Name="Sweep" CornerRadius="2" Width="96" HorizontalAlignment="Left" Background="#FFE3350D">
               <Border.RenderTransform><TranslateTransform x:Name="SweepX" X="-96"/></Border.RenderTransform>
             </Border>
           </Grid>
@@ -97,7 +98,7 @@ if ((Test-Port 3001) -and (Test-Port 5173) -and (Test-Path $AppExe)) {
               </Border>
             </Button>
             <Button x:Name="RetryButton" Cursor="Hand" BorderThickness="0" Background="Transparent">
-              <Border CornerRadius="18" Padding="18,8" Background="#FFD4703F">
+              <Border CornerRadius="18" Padding="18,8" Background="#FFE3350D">
                 <TextBlock Text="Try again" FontSize="13" FontFamily="Segoe UI" Foreground="#FFFFFFFF"/>
               </Border>
             </Button>
@@ -111,10 +112,20 @@ if ((Test-Port 3001) -and (Test-Port 5173) -and (Test-Path $AppExe)) {
 
 $window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
 $ui = @{}
-foreach ($name in 'Card', 'CardScale', 'CloseButton', 'Glow', 'GlowScale', 'Logo', 'LogoScale', 'Sweep', 'SweepX', 'Status', 'Detail', 'Actions', 'LogButton', 'RetryButton') {
+foreach ($name in 'Wordmark', 'Tagline', 'Card', 'CardScale', 'CloseButton', 'Glow', 'GlowScale', 'Logo', 'LogoScale', 'Sweep', 'SweepX', 'Status', 'Detail', 'Actions', 'LogButton', 'RetryButton') {
   $ui[$name] = $window.FindName($name)
 }
-$ui.Logo.Source = New-Object System.Windows.Media.Imaging.BitmapImage (New-Object Uri (Join-Path $Root 'assets\puxcode-512.png'))
+# A random partner from the pokimg sprites puxcode fetched; the Poke Ball icon before the first install.
+$sprites = @(Get-ChildItem (Join-Path $Deps 'pokimg\images') -Filter *.png -ErrorAction SilentlyContinue)
+$spritePath = if ($sprites) { ($sprites | Get-Random).FullName } else { Join-Path $Root 'assets\puxcode-512.png' }
+$ui.Logo.Source = New-Object System.Windows.Media.Imaging.BitmapImage (New-Object Uri $spritePath)
+# Pixel type for the wordmark and tagline, loaded straight from the bundled font file.
+$fontDir = Join-Path $Root 'assets\fonts'
+if (Test-Path (Join-Path $fontDir 'PixelifySans.ttf')) {
+  $pixel = New-Object System.Windows.Media.FontFamily ((New-Object Uri ($fontDir + '\')).AbsoluteUri + '#Pixelify Sans')
+  $ui.Wordmark.FontFamily = $pixel
+  $ui.Tagline.FontFamily = $pixel
+}
 $window.Add_MouseLeftButtonDown({ $window.DragMove() })
 $ui.CloseButton.Add_Click({ $window.Close() })
 $ui.LogButton.Add_Click({ Start-Process notepad.exe $Log })
@@ -140,7 +151,7 @@ function Start-Ambient {
   Start-Loop $ui.GlowScale ([System.Windows.Media.ScaleTransform]::ScaleYProperty) 1.0 1.45 1.4
   Start-Loop $ui.Glow ([System.Windows.UIElement]::OpacityProperty) 0.25 0.55 1.4
   # The progress bar sweeps across its track and back.
-  $ui.Sweep.Background = & $brush '#FFD4703F'
+  $ui.Sweep.Background = & $brush '#FFE3350D'
   $sweep = New-Object System.Windows.Media.Animation.DoubleAnimation -96, 300, ([System.Windows.Duration]::new([TimeSpan]::FromSeconds(1.6)))
   $sweep.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
   $sweep.EasingFunction = $ease

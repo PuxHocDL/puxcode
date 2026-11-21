@@ -3,10 +3,11 @@
 One command for a coding agent that runs on **free LLMs**:
 
 - **[FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi)** pools the free tiers of dozens of providers (Gemini, Groq, Cerebras, OpenRouter…) behind one API and switches models when one runs out of quota.
-- **PuxCode**, a real Windows desktop app: [OpenCode](https://github.com/sst/opencode) Desktop 2.3.2 (Electron), rebuilt from source under its own name and icon, with two additions:
+- **PuxCode**, a real Windows desktop app: [OpenCode](https://github.com/sst/opencode) Desktop 2.3.2 (Electron), rebuilt from source under its own name and a pixel Poké Ball icon, with these additions:
+  - **Pixel partner theme**: a Pokédex color theme, pixel type on the app's chrome, chat and composer framed like a handheld RPG text box, and a partner Pokémon that answers beside you and hops above the new-session wordmark. Pick it from the partner pill or `/partner` (898 sprites).
   - **FreeLLMAPI**: a pill above the chat (or Ctrl+Alt+Q) that shows or hides FreeLLMAPI's own dashboard beside the conversation, with every model's quota, usage and keys.
   - **Add folder**: a pill above the chat that starts a new session in any folder you pick.
-- **A desktop shortcut** with a loading screen that starts FreeLLMAPI and opens the PuxCode app.
+- **A desktop shortcut** with an animated loading screen (a random Pokémon greets you) that starts FreeLLMAPI and opens the PuxCode app.
 - **Skills** (Apache-2.0, from [anthropics/skills](https://github.com/anthropics/skills)): Word, Excel, PowerPoint and PDF files, front-end design, MCP servers, web app testing, writing new skills…
 - **MCP tools**: Playwright (drives a real browser) and Context7 (current library docs).
 - **AGENTS.md**: a working agreement that makes the agent read before it edits, verify before it claims done, and ask before anything hard to undo.
@@ -69,6 +70,7 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | | |
 |---|---|
 | **Add folder** pill, or `/folder` | Start a session in any folder |
+| **Partner** pill (its name), or `/partner` | Choose the Pokémon that answers beside you, or a random one |
 | **FreeLLMAPI** pill, `/quota` or Ctrl+Alt+Q | Show or hide FreeLLMAPI's dashboard beside the chat: models, quota, usage, keys |
 | `/models` | Pick a model |
 | `/free-models` | List the models that work right now |
@@ -123,7 +125,7 @@ Close the FreeLLMAPI window and delete the `puxcode` folder. To remove the confi
 ```
 puxcode.cmd / puxcode.ps1   installer and launcher
 launcher.vbs / launcher.ps1 desktop shortcut: loading screen, then the PuxCode app window
-assets/                     PuxCode icon
+assets/                     PuxCode icon, Pixelify Sans font (OFL, with its license)
 patches/                    OpenCode 2.3.2 patch (FreeLLMAPI and Add folder plugins, PuxCode branding and desktop identity, Windows fixes)
 config/scripts/             model filter, quota as text
 config/commands/            /free-models, /free-quota…
@@ -132,6 +134,11 @@ tools/                      config installer, OpenCode ↔ FreeLLMAPI connection
 ```
 
 FreeLLMAPI, OpenCode and skills versions are pinned in `puxcode.ps1`.
+
+## Credits
+
+- Pokémon sprites come from [FuzzyGrim/pokimg](https://github.com/FuzzyGrim/pokimg). puxcode downloads them onto each machine at install time (`.deps\pokimg`); they are not part of this repository. Pokémon and the Poké Ball are trademarks of Nintendo, Game Freak and The Pokémon Company; this is a private, non-commercial fan setup.
+- [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) by the Pixelify Sans Project Authors, under the SIL Open Font License (`assets\fonts\OFL.txt`).
 
 ## Limits
 
