@@ -109,14 +109,19 @@ Write-Step "OpenCode $($Pins.OpenCodeTag)"
 $patchHash = (Get-FileHash $Patch -Algorithm SHA256).Hash
 $patchedMarker = Join-Path $OpenCode '.puxcode-patch'
 $builtMarker = Join-Path $OpenCode '.puxcode-built'
-if ((Test-Path $OpenCode) -and (Get-Marker $patchedMarker) -ne $patchHash) {
-  # Bản vá đổi (repo puxcode vừa được cập nhật): clone lại sạch rồi vá lại.
-  Write-Note 'bản vá đã đổi, tải lại OpenCode'
-  Remove-Item -Recurse -Force $OpenCode
-}
 if (-not (Test-Path (Join-Path $OpenCode '.git'))) {
-  Invoke-Native 'Clone OpenCode' { git -c core.autocrlf=false -c advice.detachedHead=false clone --depth 1 --branch $Pins.OpenCodeTag $Pins.OpenCodeRepo $OpenCode }
-  Invoke-Native 'Áp bản vá puxcode' { git -C $OpenCode apply --whitespace=nowarn $Patch }
+  # Chưa có, hoặc bị xóa dở: dọn file lẻ còn sót rồi clone vào (git clone vào được thư mục rỗng,
+  # nên một thư mục đang bị Explorer/VS Code giữ cũng không cản).
+  if (Test-Path $OpenCode) { Get-ChildItem -Force $OpenCode | Remove-Item -Recurse -Force }
+  Invoke-Native 'Clone OpenCode' { git -c advice.detachedHead=false clone --config core.autocrlf=false --depth 1 --branch $Pins.OpenCodeTag $Pins.OpenCodeRepo $OpenCode }
+}
+if ((Get-Marker $patchedMarker) -ne $patchHash) {
+  # Lần đầu, hoặc repo puxcode vừa có bản vá mới: đưa OpenCode về đúng v2.3.2 rồi vá lại.
+  # Giữ node_modules (bị .gitignore của OpenCode bỏ qua) nên không phải tải lại.
+  if (Test-Path $patchedMarker) { Write-Note 'bản vá đã đổi, áp lại' }
+  Invoke-Native 'Đưa OpenCode về bản gốc' { git -C $OpenCode -c core.autocrlf=false reset --hard --quiet }
+  Invoke-Native 'Dọn file của bản vá cũ' { git -C $OpenCode clean -fdq -e .puxcode-built }
+  Invoke-Native 'Áp bản vá puxcode' { git -C $OpenCode -c core.autocrlf=false apply --whitespace=nowarn $Patch }
   Set-Content -Path $patchedMarker -Value $patchHash -Encoding ascii
 }
 if ($Rebuild -or (Get-Marker $builtMarker) -ne $patchHash) {
