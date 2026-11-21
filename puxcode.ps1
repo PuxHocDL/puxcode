@@ -3,17 +3,21 @@
 # First run: downloads and installs everything into .deps\, then opens OpenCode in the browser.
 # Later runs: starts whatever is not running yet, then opens the browser.
 #
-#   .\puxcode               run (or double-click puxcode.cmd)
+#   .\puxcode               run (or double-click puxcode.cmd); also puts a PuxCode shortcut on the desktop
 #   .\puxcode -Rebuild      reinstall dependencies and rebuild OpenCode
-#   .\puxcode -Stop         stop OpenCode web (close FreeLLMAPI's window to stop it)
+#   .\puxcode -Stop         stop OpenCode web and FreeLLMAPI
 #   .\puxcode -InstallOnly  install and configure, start nothing
 #   .\puxcode -NoBrowser    do not open the browser
+#   .\puxcode -NoShortcut   do not create the desktop shortcut
+#   .\puxcode -Headless     what the desktop shortcut runs: no windows, FreeLLMAPI logs to .deps\freellmapi.log
 
 param(
   [switch]$Rebuild,
   [switch]$Stop,
   [switch]$NoBrowser,
-  [switch]$InstallOnly
+  [switch]$InstallOnly,
+  [switch]$NoShortcut,
+  [switch]$Headless
 )
 
 $ErrorActionPreference = 'Stop'
@@ -109,8 +113,26 @@ function Show-OpenCodeTips {
   Write-Host "    /free-quota   quota as text          Skills and MCP tools load on their own"
 }
 
+# A PuxCode shortcut on the desktop: launcher.vbs shows a loading screen, starts everything hidden,
+# then opens OpenCode in its own window.
+function New-DesktopShortcut {
+  $desktop = [Environment]::GetFolderPath('Desktop')
+  $link = Join-Path $desktop 'PuxCode.lnk'
+  $shell = New-Object -ComObject WScript.Shell
+  $shortcut = $shell.CreateShortcut($link)
+  $shortcut.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'
+  $shortcut.Arguments = "`"$(Join-Path $Root 'launcher.vbs')`""
+  $shortcut.WorkingDirectory = $Root
+  $shortcut.IconLocation = Join-Path $Root 'assets\puxcode.ico'
+  $shortcut.Description = 'PuxCode: coding agent on free LLMs'
+  $shortcut.Save()
+  return $link
+}
+
 if ($Stop) {
   Stop-PortOwner 4096 'OpenCode web'
+  Stop-PortOwner 5173 'FreeLLMAPI dashboard'
+  Stop-PortOwner 3001 'FreeLLMAPI'
   exit 0
 }
 
@@ -200,8 +222,14 @@ if (Test-Port 3001) {
   Write-Note 'already running on port 3001'
 } else {
   $dir = $FreeLLMAPI.Replace("'", "''")
-  Start-Process powershell -ArgumentList @('-NoExit', '-Command', "`$host.UI.RawUI.WindowTitle = 'FreeLLMAPI'; Set-Location -LiteralPath '$dir'; npm run dev")
-  Write-Note 'running in the "FreeLLMAPI" window (keep it open)'
+  if ($Headless) {
+    $log = (Join-Path $Deps 'freellmapi.log').Replace("'", "''")
+    Start-Process powershell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', "Set-Location -LiteralPath '$dir'; npm run dev *> '$log'")
+    Write-Note 'running in the background (log: .deps\freellmapi.log)'
+  } else {
+    Start-Process powershell -ArgumentList @('-NoExit', '-Command', "`$host.UI.RawUI.WindowTitle = 'FreeLLMAPI'; Set-Location -LiteralPath '$dir'; npm run dev")
+    Write-Note 'running in the "FreeLLMAPI" window (keep it open)'
+  }
 }
 Invoke-Native 'Connecting OpenCode to FreeLLMAPI' { node (Join-Path $Root 'tools\connect-freellmapi.mjs') --freellmapi $FreeLLMAPI --scripts $Scripts }
 
@@ -211,6 +239,11 @@ $setupDone = $status.account -and $status.keys -gt 0
 Show-SetupGuide $status
 Show-OpenCodeTips
 if (-not $setupDone -and -not $NoBrowser) { Start-Process $Dashboard }
+
+if (-not $NoShortcut -and -not $Headless) {
+  Write-Step 'Desktop shortcut'
+  Write-Note "$(New-DesktopShortcut)  (double-click it next time: loading screen, then OpenCode)"
+}
 
 # ── 8. OpenCode web ──────────────────────────────────────────────────────────
 Write-Step 'OpenCode web (port 4096)'
@@ -230,13 +263,23 @@ Write-Host "  Password     $PasswordFile" -ForegroundColor DarkGray
 Write-Host "  FreeLLMAPI   $Dashboard" -ForegroundColor DarkGray
 Write-Host ""
 
+# The shortcut's launcher opens its own app window, so a headless run never opens the browser itself.
+$openBrowser = -not $NoBrowser -and -not $Headless
+# OpenCode 2 imported auth.json once; give its credential store the key FreeLLMAPI uses now.
+$syncArgs = @("`"$(Join-Path $Root 'tools\sync-opencode-credential.mjs')`"", '--password-file', "`"$PasswordFile`"")
+
 if (Test-Port 4096) {
   Write-Note 'OpenCode web is already running'
-  if (-not $NoBrowser) { Start-Process $url }
+  Invoke-Native 'Syncing the FreeLLMAPI key into OpenCode' { node (Join-Path $Root 'tools\sync-opencode-credential.mjs') --password-file $PasswordFile }
+  if ($openBrowser) { Start-Process $url }
   exit 0
 }
 
-if (-not $NoBrowser) {
+# Waits for the server below, then fixes a stale key; runs on its own so the server can stay in the foreground.
+Start-Process -FilePath node -ArgumentList $syncArgs -WindowStyle Hidden `
+  -RedirectStandardOutput (Join-Path $Deps 'credential-sync.log') -RedirectStandardError (Join-Path $Deps 'credential-sync.err.log')
+
+if ($openBrowser) {
   # Open the browser, already signed in, once the server is up.
   $wait = "for (`$i = 0; `$i -lt 180; `$i++) { if (Get-NetTCPConnection -LocalPort 4096 -State Listen -ErrorAction SilentlyContinue) { Start-Process '$url'; break }; Start-Sleep 1 }"
   Start-Process powershell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', $wait)

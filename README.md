@@ -3,9 +3,10 @@
 One command for a coding agent that runs on **free LLMs**:
 
 - **[FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi)** pools the free tiers of dozens of providers (Gemini, Groq, Cerebras, OpenRouter…) behind one API and switches models when one runs out of quota.
-- **[OpenCode](https://github.com/sst/opencode) web 2.3.2** is the agent, in your browser, with two puxcode additions:
-  - **Quota**: a pill above the chat that opens FreeLLMAPI's own dashboard in a tab beside the conversation, with every model's quota, usage and keys.
+- **[OpenCode](https://github.com/sst/opencode) web 2.3.2**, rebranded PuxCode, is the agent, with two additions:
+  - **FreeLLMAPI**: a pill above the chat (or Ctrl+Alt+Q) that shows or hides FreeLLMAPI's own dashboard beside the conversation, with every model's quota, usage and keys.
   - **Add folder**: a pill above the chat that starts a new session in any folder you pick.
+- **A desktop shortcut** with a loading screen that starts everything and opens PuxCode in its own window.
 - **Skills** (Apache-2.0, from [anthropics/skills](https://github.com/anthropics/skills)): Word, Excel, PowerPoint and PDF files, front-end design, MCP servers, web app testing, writing new skills…
 - **MCP tools**: Playwright (drives a real browser) and Context7 (current library docs).
 - **AGENTS.md**: a working agreement that makes the agent read before it edits, verify before it claims done, and ask before anything hard to undo.
@@ -34,9 +35,14 @@ The first run installs everything into `.deps\`, then:
 1. opens a **FreeLLMAPI** window (keep it open),
 2. connects OpenCode to FreeLLMAPI,
 3. prints a **setup checklist** and opens the FreeLLMAPI dashboard,
-4. opens **OpenCode** in your browser, already signed in.
+4. puts a **PuxCode** shortcut on your desktop,
+5. opens **PuxCode** in your browser, already signed in.
 
-Later, run `.\puxcode` again: it starts whatever is not running and opens the browser.
+### Every day after that: the desktop shortcut
+
+Double-click **PuxCode** on your desktop. A loading screen shows each step (updates, FreeLLMAPI, models, OpenCode) while everything starts in the background, then PuxCode opens in its own app window. If PuxCode is already running, the window opens at once. If something fails, the loading screen shows the error with **Open log** and **Try again**.
+
+Everything the shortcut starts runs hidden. Stop it with `.\puxcode -Stop`.
 
 ## First-time setup
 
@@ -61,7 +67,7 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | | |
 |---|---|
 | **Add folder** pill, or `/folder` | Start a session in any folder |
-| **Quota** pill, or `/quota` | FreeLLMAPI's dashboard beside the chat: models, quota, usage, keys |
+| **FreeLLMAPI** pill, `/quota` or Ctrl+Alt+Q | Show or hide FreeLLMAPI's dashboard beside the chat: models, quota, usage, keys |
 | `/models` | Pick a model |
 | `/free-models` | List the models that work right now |
 | `/free-models-sync` | Refresh the model list after adding keys |
@@ -72,10 +78,12 @@ Skills and MCP tools load on their own when a task needs them.
 ## Options
 
 ```powershell
-.\puxcode -Stop         # stop OpenCode web
+.\puxcode -Stop         # stop OpenCode web and FreeLLMAPI
 .\puxcode -Rebuild      # reinstall dependencies and rebuild OpenCode
 .\puxcode -InstallOnly  # install and configure, start nothing
 .\puxcode -NoBrowser    # do not open the browser
+.\puxcode -NoShortcut   # do not create the desktop shortcut
+.\puxcode -Headless     # what the shortcut runs: nothing visible, logs in .deps\
 ```
 
 ## Ports and files
@@ -92,8 +100,10 @@ Everything listens on your machine only. OpenCode's configuration lives in `%USE
 
 - **"Port 3001 is taken by another FreeLLMAPI"**: another FreeLLMAPI copy is running. Close its window and run `.\puxcode` again.
 - **The OpenCode page asks for a password**: paste the one in `.deps\opencode-password.txt`, or run `.\puxcode` again to open the signed-in link.
-- **The Quota tab asks you to sign in**: it keeps its own sign-in, separate from a browser tab on the dashboard. Sign in once with your FreeLLMAPI account.
-- **The Quota tab is blank**: FreeLLMAPI is not running. Run `.\puxcode` again.
+- **The FreeLLMAPI tab asks you to sign in**: it keeps its own sign-in, separate from a browser tab on the dashboard. Sign in once with your FreeLLMAPI account.
+- **The FreeLLMAPI tab is blank**: FreeLLMAPI is not running. Start PuxCode again.
+- **"Invalid API key" in a chat**: OpenCode holds an old FreeLLMAPI key. Starting PuxCode fixes it on its own (`tools\sync-opencode-credential.mjs`), so start it again.
+- **The shortcut's loading screen shows an error**: click **Open log**, or read `.deps\puxcode.log` and `.deps\freellmapi.log`.
 
 ## Uninstall
 
@@ -107,11 +117,13 @@ Close the FreeLLMAPI window and delete the `puxcode` folder. To remove the confi
 
 ```
 puxcode.cmd / puxcode.ps1   installer and launcher
-patches/                    OpenCode 2.3.2 patch (Quota and Add folder plugins, two Windows fixes)
+launcher.vbs / launcher.ps1 desktop shortcut: loading screen, then the PuxCode app window
+assets/                     PuxCode icon
+patches/                    OpenCode 2.3.2 patch (FreeLLMAPI and Add folder plugins, PuxCode branding, Windows fixes)
 config/scripts/             model filter, quota as text
 config/commands/            /free-models, /free-quota…
 config/AGENTS.md            working agreement for the agent
-tools/                      config installer, OpenCode ↔ FreeLLMAPI connection, setup status
+tools/                      config installer, OpenCode ↔ FreeLLMAPI connection and key sync, setup status
 ```
 
 FreeLLMAPI, OpenCode and skills versions are pinned in `puxcode.ps1`.
