@@ -1,6 +1,6 @@
 ---
-description: Đồng bộ /models với các model FreeLLMAPI đang dùng được
+description: Sync /models with the FreeLLMAPI models that work right now
 ---
-Dưới đây là output của script đồng bộ danh sách model FreeLLMAPI vào opencode.json. In lại NGUYÊN VĂN trong một code block, rồi nhắc người dùng khởi động lại OpenCode để /models nhận danh sách mới.
+Below is the output of the script that syncs FreeLLMAPI's model list into opencode.json. Print it VERBATIM in one code block, then remind the user to restart OpenCode so /models picks up the new list.
 
 !`node "__SCRIPTS_DIR__/freellmapi-models.mjs" --sync`

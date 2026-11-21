@@ -1,12 +1,13 @@
-﻿# puxcode: FreeLLMAPI + OpenCode web 2.3.2 (có plugin Quota và Thêm thư mục) + skills + MCP.
+﻿# puxcode: FreeLLMAPI + OpenCode web 2.3.2 (Quota and Add folder plugins) + skills + MCP.
 #
-# Lần đầu: tải và cài mọi thứ vào .deps\ rồi mở OpenCode trong trình duyệt.
-# Các lần sau: chỉ bật lại những gì chưa chạy rồi mở trình duyệt.
+# First run: downloads and installs everything into .deps\, then opens OpenCode in the browser.
+# Later runs: starts whatever is not running yet, then opens the browser.
 #
-#   .\puxcode            chạy (hoặc bấm đúp puxcode.cmd)
-#   .\puxcode -Rebuild   cài lại dependency và build lại OpenCode
-#   .\puxcode -Stop      tắt server quota và OpenCode (FreeLLMAPI tắt bằng cách đóng cửa sổ của nó)
-#   .\puxcode -InstallOnly  chỉ cài và cấu hình, không bật gì
+#   .\puxcode               run (or double-click puxcode.cmd)
+#   .\puxcode -Rebuild      reinstall dependencies and rebuild OpenCode
+#   .\puxcode -Stop         stop OpenCode web and the quota server (close FreeLLMAPI's window to stop it)
+#   .\puxcode -InstallOnly  install and configure, start nothing
+#   .\puxcode -NoBrowser    do not open the browser
 
 param(
   [switch]$Rebuild,
@@ -16,13 +17,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-# Tiếng Việt in ra console đúng dấu (PowerShell 5.1 mặc định dùng bảng mã ANSI).
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Deps = Join-Path $Root '.deps'
 
-# Phiên bản ghim cố định, để mọi người chạy cùng một thứ.
+# Pinned versions, so everyone runs the same thing.
 $Pins = @{
   FreeLLMAPIRepo = 'https://github.com/tashfeenahmed/freellmapi.git'
   FreeLLMAPIRef  = '7ad9097f'
@@ -41,6 +41,7 @@ $ConfigHome = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Pat
 $Scripts = Join-Path $ConfigHome 'opencode\scripts'
 $QuotaScript = Join-Path $Scripts 'freellmapi-quota-web.mjs'
 $PasswordFile = Join-Path $Deps 'opencode-password.txt'
+$Dashboard = 'http://localhost:5173'
 
 function Write-Step($text) { Write-Host ""; Write-Host "==> $text" -ForegroundColor Cyan }
 function Write-Note($text) { Write-Host "    $text" -ForegroundColor DarkGray }
@@ -48,7 +49,7 @@ function Write-Note($text) { Write-Host "    $text" -ForegroundColor DarkGray }
 function Invoke-Native {
   param([string]$Description, [scriptblock]$Command)
   & $Command
-  if ($LASTEXITCODE -ne 0) { throw "$Description thất bại (mã $LASTEXITCODE)." }
+  if ($LASTEXITCODE -ne 0) { throw "$Description failed (exit code $LASTEXITCODE)." }
 }
 
 function Test-Port([int]$Port) {
@@ -59,32 +60,76 @@ function Stop-PortOwner([int]$Port, [string]$Name) {
   $owners = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique
   foreach ($id in $owners) {
     Stop-Process -Id $id -Force -Confirm:$false -ErrorAction SilentlyContinue
-    Write-Note "đã tắt $Name (PID $id)"
+    Write-Note "stopped $Name (PID $id)"
   }
 }
 
 function Get-Marker([string]$Path) { if (Test-Path $Path) { return (Get-Content -Raw $Path).Trim() } return '' }
 
+function Write-Check([bool]$Done, [string]$Title) {
+  if ($Done) { Write-Host "  [x] $Title" -ForegroundColor Green } else { Write-Host "  [ ] $Title" -ForegroundColor Yellow }
+}
+
+# The first-time setup checklist: what is done, what is left, and where to do it.
+function Show-SetupGuide($Status) {
+  $hasKeys = $Status.keys -gt 0
+  Write-Host ""
+  Write-Host "  Setup checklist" -ForegroundColor White
+  Write-Check $true '1. Install FreeLLMAPI and OpenCode'
+
+  Write-Check $Status.account '2. Create your FreeLLMAPI admin account'
+  if (-not $Status.account) {
+    Write-Host "         Open $Dashboard and choose a username and password."
+  }
+
+  $keysTitle = if ($hasKeys) { "3. Add free provider keys ($($Status.keys): $($Status.platforms -join ', '))" } else { '3. Add free provider keys' }
+  Write-Check $hasKeys $keysTitle
+  if (-not $hasKeys) {
+    Write-Host "         In the dashboard, open the Keys page and paste a key from each provider."
+    Write-Host "         Each one is free and takes about a minute:"
+    Write-Host "           Google AI Studio  https://aistudio.google.com/apikey     strong models, large daily quota"
+    Write-Host "           Groq              https://console.groq.com/keys          very fast"
+    Write-Host "           Cerebras          https://cloud.cerebras.ai              fast, generous limits"
+    Write-Host "           OpenRouter        https://openrouter.ai/settings/keys    many free models"
+  }
+
+  Write-Check $hasKeys '4. Load the new models into OpenCode'
+  if (-not $hasKeys) {
+    Write-Host "         After adding keys, run .\puxcode again. It picks up every new model."
+    Write-Host ""
+    Write-Host "  Until then OpenCode works, but only with a few slow no-key models." -ForegroundColor DarkGray
+  }
+}
+
+function Show-OpenCodeTips {
+  Write-Host ""
+  Write-Host "  In OpenCode" -ForegroundColor White
+  Write-Host "    Add folder    pill above the chat: start a session in any folder (or type /folder)"
+  Write-Host "    Quota x/y     pill above the chat: tokens and quota per model; Use switches the model"
+  Write-Host "    /models       pick a model           /quota   open the Quota tab"
+  Write-Host "    /free-quota   quota as text          Skills and MCP tools load on their own"
+}
+
 if ($Stop) {
   Stop-PortOwner 4096 'OpenCode web'
-  Stop-PortOwner 3099 'server quota'
+  Stop-PortOwner 3099 'quota server'
   exit 0
 }
 
 Write-Host "puxcode" -ForegroundColor Green
 
-# ── 1. Công cụ cần có ────────────────────────────────────────────────────────
-Write-Step 'Kiểm tra git, Node.js, bun'
+# ── 1. Required tools ────────────────────────────────────────────────────────
+Write-Step 'Checking git, Node.js and bun'
 foreach ($tool in 'git', 'node', 'npm') {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-    throw "Chưa có '$tool'. Cài Git (https://git-scm.com) và Node.js 22 LTS (https://nodejs.org) rồi chạy lại."
+    throw "'$tool' is missing. Install Git (https://git-scm.com) and Node.js 22 LTS (https://nodejs.org), then run puxcode again."
   }
 }
 $nodeMajor = [int]((node -v).TrimStart('v').Split('.')[0])
-if ($nodeMajor -lt 20 -or $nodeMajor -gt 24) { throw "Cần Node.js 20 đến 24 (máy đang có $(node -v))." }
+if ($nodeMajor -lt 20 -or $nodeMajor -gt 24) { throw "Node.js 20 to 24 is required (this machine has $(node -v))." }
 if (-not (Get-Command bun -ErrorAction SilentlyContinue)) {
-  Write-Note "chưa có bun, cài bun@$($Pins.Bun) qua npm"
-  Invoke-Native 'Cài bun' { npm install -g "bun@$($Pins.Bun)" }
+  Write-Note "bun is missing, installing bun@$($Pins.Bun) with npm"
+  Invoke-Native 'Installing bun' { npm install -g "bun@$($Pins.Bun)" }
 }
 Write-Note "node $(node -v) · bun $(bun --version) · $(git --version)"
 New-Item -ItemType Directory -Force $Deps | Out-Null
@@ -92,36 +137,36 @@ New-Item -ItemType Directory -Force $Deps | Out-Null
 # ── 2. FreeLLMAPI ────────────────────────────────────────────────────────────
 Write-Step 'FreeLLMAPI'
 if (-not (Test-Path (Join-Path $FreeLLMAPI '.git'))) {
-  Invoke-Native 'Clone FreeLLMAPI' { git clone --filter=blob:none $Pins.FreeLLMAPIRepo $FreeLLMAPI }
-  Invoke-Native 'Checkout FreeLLMAPI' { git -C $FreeLLMAPI -c advice.detachedHead=false checkout $Pins.FreeLLMAPIRef }
+  Invoke-Native 'Cloning FreeLLMAPI' { git clone --filter=blob:none $Pins.FreeLLMAPIRepo $FreeLLMAPI }
+  Invoke-Native 'Checking out FreeLLMAPI' { git -C $FreeLLMAPI -c advice.detachedHead=false checkout $Pins.FreeLLMAPIRef }
 }
 if ($Rebuild -or -not (Test-Path (Join-Path $FreeLLMAPI 'node_modules'))) {
   Push-Location $FreeLLMAPI
   try {
     Invoke-Native 'npm install (FreeLLMAPI)' { npm install --no-audit --no-fund }
-    Invoke-Native 'Build CLI FreeLLMAPI' { npm run build -w cli }
+    Invoke-Native 'Building the FreeLLMAPI CLI' { npm run build -w cli }
   } finally { Pop-Location }
 }
-Write-Note 'đã cài'
+Write-Note 'installed'
 
-# ── 3. OpenCode 2.3.2 + bản vá puxcode ──────────────────────────────────────
+# ── 3. OpenCode 2.3.2 + the puxcode patch ────────────────────────────────────
 Write-Step "OpenCode $($Pins.OpenCodeTag)"
 $patchHash = (Get-FileHash $Patch -Algorithm SHA256).Hash
 $patchedMarker = Join-Path $OpenCode '.puxcode-patch'
 $builtMarker = Join-Path $OpenCode '.puxcode-built'
 if (-not (Test-Path (Join-Path $OpenCode '.git'))) {
-  # Chưa có, hoặc bị xóa dở: dọn file lẻ còn sót rồi clone vào (git clone vào được thư mục rỗng,
-  # nên một thư mục đang bị Explorer/VS Code giữ cũng không cản).
+  # Missing, or half deleted: clear stray files and clone into it (git clones into an empty
+  # folder, so a folder Explorer or an editor still holds open does not get in the way).
   if (Test-Path $OpenCode) { Get-ChildItem -Force $OpenCode | Remove-Item -Recurse -Force }
-  Invoke-Native 'Clone OpenCode' { git -c advice.detachedHead=false clone --config core.autocrlf=false --depth 1 --branch $Pins.OpenCodeTag $Pins.OpenCodeRepo $OpenCode }
+  Invoke-Native 'Cloning OpenCode' { git -c advice.detachedHead=false clone --config core.autocrlf=false --depth 1 --branch $Pins.OpenCodeTag $Pins.OpenCodeRepo $OpenCode }
 }
 if ((Get-Marker $patchedMarker) -ne $patchHash) {
-  # Lần đầu, hoặc repo puxcode vừa có bản vá mới: đưa OpenCode về đúng v2.3.2 rồi vá lại.
-  # Giữ node_modules (bị .gitignore của OpenCode bỏ qua) nên không phải tải lại.
-  if (Test-Path $patchedMarker) { Write-Note 'bản vá đã đổi, áp lại' }
-  Invoke-Native 'Đưa OpenCode về bản gốc' { git -C $OpenCode -c core.autocrlf=false reset --hard --quiet }
-  Invoke-Native 'Dọn file của bản vá cũ' { git -C $OpenCode clean -fdq -e .puxcode-built }
-  Invoke-Native 'Áp bản vá puxcode' { git -C $OpenCode -c core.autocrlf=false apply --whitespace=nowarn $Patch }
+  # First run, or the puxcode repo brought a new patch: return OpenCode to v2.3.2 and patch again.
+  # node_modules survives (OpenCode's .gitignore covers it), so nothing is downloaded twice.
+  if (Test-Path $patchedMarker) { Write-Note 'the patch changed, applying it again' }
+  Invoke-Native 'Resetting OpenCode' { git -C $OpenCode -c core.autocrlf=false reset --hard --quiet }
+  Invoke-Native "Removing the old patch's files" { git -C $OpenCode clean -fdq -e .puxcode-built }
+  Invoke-Native 'Applying the puxcode patch' { git -C $OpenCode -c core.autocrlf=false apply --whitespace=nowarn $Patch }
   Set-Content -Path $patchedMarker -Value $patchHash -Encoding ascii
 }
 if ($Rebuild -or (Get-Marker $builtMarker) -ne $patchHash) {
@@ -129,49 +174,56 @@ if ($Rebuild -or (Get-Marker $builtMarker) -ne $patchHash) {
   try {
     Invoke-Native 'bun install (OpenCode)' { bun install }
     Push-Location (Join-Path $OpenCode 'packages\app')
-    try { Invoke-Native 'Build giao diện web OpenCode' { bun run build } } finally { Pop-Location }
+    try { Invoke-Native 'Building the OpenCode web app' { bun run build } } finally { Pop-Location }
   } finally { Pop-Location }
   Set-Content -Path $builtMarker -Value $patchHash -Encoding ascii
 }
-Write-Note 'đã cài'
+Write-Note 'installed'
 
-# ── 4. Skills (Apache-2.0) ──────────────────────────────────────────────────
-Write-Step 'Skills từ github.com/anthropics/skills'
+# ── 4. Skills (Apache-2.0) ───────────────────────────────────────────────────
+Write-Step 'Skills from github.com/anthropics/skills'
 if (-not (Test-Path (Join-Path $Skills '.git'))) {
-  Invoke-Native 'Clone skills' { git clone --filter=blob:none $Pins.SkillsRepo $Skills }
+  Invoke-Native 'Cloning skills' { git clone --filter=blob:none $Pins.SkillsRepo $Skills }
 }
-Invoke-Native 'Checkout skills' { git -C $Skills -c advice.detachedHead=false checkout --quiet $Pins.SkillsRef }
+Invoke-Native 'Checking out skills' { git -C $Skills -c advice.detachedHead=false checkout --quiet $Pins.SkillsRef }
 
-# ── 5. Cấu hình OpenCode: scripts, lệnh, MCP, skills, AGENTS.md ─────────────
-Write-Step 'Cấu hình OpenCode'
-Invoke-Native 'Cài cấu hình' { node (Join-Path $Root 'tools\install-config.mjs') --freellmapi $FreeLLMAPI --skills $Skills }
+# ── 5. OpenCode configuration: scripts, commands, MCP, skills, AGENTS.md ─────
+Write-Step 'Configuring OpenCode'
+Invoke-Native 'Installing the configuration' { node (Join-Path $Root 'tools\install-config.mjs') --freellmapi $FreeLLMAPI --skills $Skills }
 
 if ($InstallOnly) {
-  Write-Step 'Đã cài xong (-InstallOnly: không bật dịch vụ)'
+  Write-Step 'Installed (-InstallOnly: nothing started)'
   exit 0
 }
 
-# ── 6. Bật FreeLLMAPI và nối với OpenCode ───────────────────────────────────
-Write-Step 'Bật FreeLLMAPI'
+# ── 6. Start FreeLLMAPI and connect OpenCode to it ───────────────────────────
+Write-Step 'Starting FreeLLMAPI'
 if (Test-Port 3001) {
-  Write-Note 'đang chạy sẵn ở cổng 3001'
+  Write-Note 'already running on port 3001'
 } else {
   $dir = $FreeLLMAPI.Replace("'", "''")
   Start-Process powershell -ArgumentList @('-NoExit', '-Command', "`$host.UI.RawUI.WindowTitle = 'FreeLLMAPI'; Set-Location -LiteralPath '$dir'; npm run dev")
-  Write-Note 'mở trong cửa sổ "FreeLLMAPI" (giữ cửa sổ đó mở)'
+  Write-Note 'running in the "FreeLLMAPI" window (keep it open)'
 }
-Invoke-Native 'Nối OpenCode với FreeLLMAPI' { node (Join-Path $Root 'tools\connect-freellmapi.mjs') --freellmapi $FreeLLMAPI --scripts $Scripts }
+Invoke-Native 'Connecting OpenCode to FreeLLMAPI' { node (Join-Path $Root 'tools\connect-freellmapi.mjs') --freellmapi $FreeLLMAPI --scripts $Scripts }
 
-# ── 7. Server quota ─────────────────────────────────────────────────────────
-Write-Step 'Server quota (cổng 3099)'
-if (Test-Port 3099) { Write-Note 'đang chạy sẵn' }
+# ── 7. Quota server ──────────────────────────────────────────────────────────
+Write-Step 'Quota server (port 3099)'
+if (Test-Port 3099) { Write-Note 'already running' }
 else {
   Start-Process -FilePath node -ArgumentList @("`"$QuotaScript`"", '--serve') -WindowStyle Hidden
-  Write-Note 'đã bật (chạy nền)'
+  Write-Note 'started in the background'
 }
 
-# ── 8. OpenCode web ─────────────────────────────────────────────────────────
-Write-Step 'OpenCode web (cổng 4096)'
+# ── 8. First-time setup guide ────────────────────────────────────────────────
+$status = node (Join-Path $Root 'tools\setup-status.mjs') --freellmapi $FreeLLMAPI | ConvertFrom-Json
+$setupDone = $status.account -and $status.keys -gt 0
+Show-SetupGuide $status
+Show-OpenCodeTips
+if (-not $setupDone -and -not $NoBrowser) { Start-Process $Dashboard }
+
+# ── 9. OpenCode web ──────────────────────────────────────────────────────────
+Write-Step 'OpenCode web (port 4096)'
 if (-not (Test-Path $PasswordFile)) {
   $bytes = New-Object byte[] 24
   [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
@@ -183,24 +235,24 @@ $token = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("opencode:$pas
 $url = "http://127.0.0.1:4096/?auth_token=$([Uri]::EscapeDataString($token))"
 
 Write-Host ""
-Write-Host "  OpenCode:    http://127.0.0.1:4096" -ForegroundColor Green
-Write-Host "  Mật khẩu:    $PasswordFile" -ForegroundColor DarkGray
-Write-Host "  FreeLLMAPI:  http://localhost:5173  (thêm key Gemini/Groq/Cerebras... để có model mạnh)" -ForegroundColor DarkGray
+Write-Host "  OpenCode     http://127.0.0.1:4096" -ForegroundColor Green
+Write-Host "  Password     $PasswordFile" -ForegroundColor DarkGray
+Write-Host "  FreeLLMAPI   $Dashboard" -ForegroundColor DarkGray
 Write-Host ""
 
 if (Test-Port 4096) {
-  Write-Note 'OpenCode web đang chạy sẵn'
+  Write-Note 'OpenCode web is already running'
   if (-not $NoBrowser) { Start-Process $url }
   exit 0
 }
 
 if (-not $NoBrowser) {
-  # Mở trình duyệt (đã đăng nhập sẵn) khi server lên.
+  # Open the browser, already signed in, once the server is up.
   $wait = "for (`$i = 0; `$i -lt 180; `$i++) { if (Get-NetTCPConnection -LocalPort 4096 -State Listen -ErrorAction SilentlyContinue) { Start-Process '$url'; break }; Start-Sleep 1 }"
   Start-Process powershell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', $wait)
 }
 
-Write-Note 'giữ cửa sổ này mở; đóng nó (hoặc Ctrl+C) để tắt OpenCode web'
+Write-Note 'keep this window open; close it (or press Ctrl+C) to stop OpenCode web'
 $env:OPENCODE_PASSWORD = $password
 Set-Location $OpenCode
 bun run --cwd packages/cli src/index.ts serve --hostname 127.0.0.1 --port 4096

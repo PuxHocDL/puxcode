@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-// Liệt kê các model FreeLLMAPI đang dùng được, và (với --sync) ghi lại
-// danh sách model của provider "freellmapi" trong opencode.json để
-// picker /models của OpenCode chỉ hiện những model đang sống.
+// Lists the FreeLLMAPI models that work right now and, with --sync, rewrites the
+// "freellmapi" provider's model list in opencode.json so the OpenCode /models
+// picker only offers live models.
 //
-//   node freellmapi-models.mjs          # in bảng model đang dùng được
-//   node freellmapi-models.mjs --all    # in cả model chưa dùng được + lý do
-//   node freellmapi-models.mjs --sync   # in bảng + cập nhật opencode.json
+//   node freellmapi-models.mjs          # table of usable models
+//   node freellmapi-models.mjs --all    # also unusable models, with the reason
+//   node freellmapi-models.mjs --sync   # table + update opencode.json
 //
-// Key được đọc từ auth.json của OpenCode (do `freellmapi setup-opencode` ghi),
-// hoặc từ biến môi trường FREELLMAPI_API_KEY nếu có.
+// The key comes from OpenCode's auth.json (written by `freellmapi setup-opencode`),
+// or from the FREELLMAPI_API_KEY environment variable when set.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -35,9 +35,9 @@ function fail(msg) {
 
 // --- base URL + key -------------------------------------------------------
 let config;
-try { config = readJson(CONFIG_PATH); } catch { fail(`Không đọc được ${CONFIG_PATH}`); }
+try { config = readJson(CONFIG_PATH); } catch { fail(`Cannot read ${CONFIG_PATH}`); }
 const provider = config.provider?.freellmapi;
-if (!provider) fail('opencode.json chưa có provider "freellmapi". Chạy setup-opencode trước.');
+if (!provider) fail('opencode.json has no "freellmapi" provider. Run setup-opencode first.');
 const baseURL = (process.env.FREELLMAPI_URL ? `${process.env.FREELLMAPI_URL.replace(/\/+$/, '')}/v1` : null)
   || provider.options?.baseURL || 'http://localhost:3001/v1';
 
@@ -45,7 +45,7 @@ let apiKey = process.env.FREELLMAPI_API_KEY?.trim();
 if (!apiKey) {
   try { apiKey = readJson(AUTH_PATH).freellmapi?.key; } catch { /* handled below */ }
 }
-if (!apiKey) fail(`Không tìm thấy unified key trong ${AUTH_PATH} hoặc FREELLMAPI_API_KEY.`);
+if (!apiKey) fail(`No unified key in ${AUTH_PATH} or FREELLMAPI_API_KEY.`);
 
 // --- fetch ----------------------------------------------------------------
 let models;
@@ -54,17 +54,17 @@ try {
     headers: { Authorization: `Bearer ${apiKey}` },
     signal: AbortSignal.timeout(15000),
   });
-  if (res.status === 401) fail('Server từ chối key (401). Key có thể đã bị đổi: chạy lại setup-opencode.');
-  if (!res.ok) fail(`Server trả về HTTP ${res.status}.`);
+  if (res.status === 401) fail('The server rejected the key (401). It may have changed: run setup-opencode again.');
+  if (!res.ok) fail(`The server returned HTTP ${res.status}.`);
   models = (await res.json()).data ?? [];
 } catch (err) {
   if (err?.name === 'TimeoutError' || err?.cause?.code === 'ECONNREFUSED' || err instanceof TypeError) {
-    fail(`Không kết nối được ${baseURL}. Server FreeLLMAPI đã chạy chưa? (cd freellmapi; npm run dev)`);
+    fail(`Cannot reach ${baseURL}. Is FreeLLMAPI running? (run puxcode)`);
   }
   throw err;
 }
 
-// Model ảo của router luôn đứng đầu, phần còn lại xếp theo context giảm dần.
+// The router's virtual models come first, the rest by context window, largest first.
 const VIRTUAL = ['auto', 'fusion', 'claude-opus-4-5', 'claude-sonnet-4-5', 'claude-haiku-4-5'];
 const rank = m => {
   const v = VIRTUAL.indexOf(m.id);
@@ -82,9 +82,9 @@ const current = typeof config.model === 'string' && config.model.startsWith('fre
 const rows = shown.map((m, i) => ({
   '#': String(i + 1),
   ' ': m.id === current ? '★' : '',
-  'Model (dùng trong /models)': `freellmapi/${m.id}`,
+  'Model (as in /models)': `freellmapi/${m.id}`,
   'Context': fmtCtx(m.context_window),
-  ...(SHOW_ALL ? { 'Trạng thái': m.available ? 'OK' : (m.unavailable_reason ?? 'unavailable') } : {}),
+  ...(SHOW_ALL ? { 'Status': m.available ? 'OK' : (m.unavailable_reason ?? 'unavailable') } : {}),
 }));
 
 const cols = rows.length ? Object.keys(rows[0]) : [];
@@ -93,7 +93,7 @@ const widths = Object.fromEntries(cols.map(c => [c, width(c)]));
 const line = (l, m, r) => l + cols.map(c => '─'.repeat(widths[c] + 2)).join(m) + r;
 const fmtRow = r => '│' + cols.map(c => ` ${r[c].padEnd(widths[c])} `).join('│') + '│';
 
-console.log(`FreeLLMAPI @ ${baseURL}  ·  ${available.length}/${models.length} model đang dùng được`);
+console.log(`FreeLLMAPI @ ${baseURL}  ·  ${available.length}/${models.length} models usable`);
 if (rows.length) {
   console.log(line('┌', '┬', '┐'));
   console.log(fmtRow(Object.fromEntries(cols.map(c => [c, c]))));
@@ -101,7 +101,7 @@ if (rows.length) {
   rows.forEach(r => console.log(fmtRow(r)));
   console.log(line('└', '┴', '┘'));
 }
-if (current) console.log(`★ = model mặc định hiện tại (freellmapi/${current})`);
+if (current) console.log(`★ = current default model (freellmapi/${current})`);
 
 if (!SHOW_ALL) {
   const reasons = {};
@@ -110,7 +110,7 @@ if (!SHOW_ALL) {
     reasons[k] = (reasons[k] ?? 0) + 1;
   }
   const summary = Object.entries(reasons).map(([k, n]) => `${n} ${k}`).join(', ');
-  if (summary) console.log(`Chưa dùng được: ${summary}  (xem chi tiết: --all; no_key = cần thêm provider key)`);
+  if (summary) console.log(`Unusable: ${summary}  (details: --all; no_key = needs a provider key)`);
 }
 
 // --- sync opencode.json ---------------------------------------------------
@@ -121,12 +121,12 @@ if (SYNC) {
     limit: { context: m.context_window ?? 32768, output: outputLimit },
   }]));
   if (current && !provider.models[current]) {
-    console.log(`! Model mặc định freellmapi/${current} không còn khả dụng → chuyển về freellmapi/auto`);
+    console.log(`! Default model freellmapi/${current} is no longer usable → switched to freellmapi/auto`);
     config.model = 'freellmapi/auto';
   }
   const backup = `${CONFIG_PATH}.bak`;
   fs.copyFileSync(CONFIG_PATH, backup);
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2) + '\n');
-  console.log(`✓ Đã cập nhật ${available.length} model vào ${CONFIG_PATH} (backup: ${backup})`);
-  console.log('  Khởi động lại OpenCode để /models nhận danh sách mới.');
+  console.log(`✓ Wrote ${available.length} models to ${CONFIG_PATH} (backup: ${backup})`);
+  console.log('  Restart OpenCode so /models picks up the new list.');
 }

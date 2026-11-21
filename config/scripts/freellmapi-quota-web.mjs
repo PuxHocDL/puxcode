@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Trang web xem quota FreeLLMAPI: http://127.0.0.1:3099
+// FreeLLMAPI quota web page and data server: http://127.0.0.1:3099
 //
-//   node freellmapi-quota-web.mjs          # bật server (nếu chưa chạy) + mở trình duyệt, rồi thoát
-//   node freellmapi-quota-web.mjs --serve  # chạy server ở foreground
-//   node freellmapi-quota-web.mjs --stop   # tắt server
+//   node freellmapi-quota-web.mjs          # start the server (if needed), open the browser, exit
+//   node freellmapi-quota-web.mjs --serve  # run the server in the foreground
+//   node freellmapi-quota-web.mjs --stop   # stop the server
 //
-// Port đổi được bằng FREELLMAPI_QUOTA_PORT. Chỉ nghe trên 127.0.0.1.
+// Change the port with FREELLMAPI_QUOTA_PORT. Listens on 127.0.0.1 only.
 
 import http from 'node:http';
 import { spawn } from 'node:child_process';
@@ -34,8 +34,8 @@ function openBrowser(url) {
 const mode = process.argv.includes('--serve') ? 'serve' : process.argv.includes('--stop') ? 'stop' : 'open';
 
 if (mode === 'stop') {
-  try { await fetch(`${URL_}shutdown`, { method: 'POST', signal: AbortSignal.timeout(1500) }); } catch { /* đã tắt */ }
-  console.log('Đã tắt trang quota.');
+  try { await fetch(`${URL_}shutdown`, { method: 'POST', signal: AbortSignal.timeout(1500) }); } catch { /* already stopped */ }
+  console.log('Quota server stopped.');
   process.exit(0);
 }
 
@@ -50,7 +50,7 @@ if (mode === 'open') {
 }
 
 const server = http.createServer((req, res) => {
-  // Chặn DNS rebinding: chỉ phục vụ khi Host đúng là địa chỉ local của mình.
+  // Blocks DNS rebinding: serve only when Host is this local address.
   const host = (req.headers.host || '').toLowerCase();
   if (host !== `${HOST}:${PORT}` && host !== `localhost:${PORT}`) {
     res.writeHead(403).end('forbidden');
@@ -59,7 +59,7 @@ const server = http.createServer((req, res) => {
   if (req.url === '/health') { res.writeHead(200, { 'content-type': 'text/plain' }).end(MARK); return; }
   if (req.url === '/shutdown' && req.method === 'POST') { res.writeHead(200).end('bye'); server.close(); setTimeout(() => process.exit(0), 50); return; }
   if (req.url === '/data.json') {
-    // Cho các trang local khác (vd. OpenCode web) đọc dữ liệu; trang ngoài internet thì không.
+    // Lets other local pages (e.g. OpenCode web) read the data; pages on the internet cannot.
     const origin = req.headers.origin;
     const cors = origin && /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(origin) ? { 'access-control-allow-origin': origin, vary: 'Origin' } : {};
     try {
@@ -84,7 +84,7 @@ server.listen(PORT, HOST, () => console.log(`Quota FreeLLMAPI: ${URL_}`));
 
 // ─────────────────────────────────────────────────────────────────────────────
 const PAGE = /* html */ `<!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -211,23 +211,23 @@ td.n, th.n { text-align: right; }
 <div class="wrap">
   <header>
     <h1>FreeLLMAPI Quota</h1>
-    <span class="updated" id="updated">Đang tải…</span>
+    <span class="updated" id="updated">Loading…</span>
   </header>
 
   <div class="kpis" id="kpis"></div>
 
   <div class="controls">
-    <input type="search" id="q" placeholder="Lọc theo model hoặc provider…" aria-label="Lọc">
-    <label class="toggle"><input type="checkbox" id="showIdle"> Hiện cả model chưa dùng</label>
-    <div class="seg" role="group" aria-label="Kiểu xem">
-      <button type="button" data-view="cards" aria-pressed="true">Thẻ</button>
-      <button type="button" data-view="table" aria-pressed="false">Bảng</button>
+    <input type="search" id="q" placeholder="Filter models or providers…" aria-label="Filter">
+    <label class="toggle"><input type="checkbox" id="showIdle"> Show unused models</label>
+    <div class="seg" role="group" aria-label="View">
+      <button type="button" data-view="cards" aria-pressed="true">Cards</button>
+      <button type="button" data-view="table" aria-pressed="false">Table</button>
     </div>
   </div>
 
   <div class="legend" id="legend">
-    <span><i class="swatch" style="background:var(--series-in)"></i>Token vào</span>
-    <span><i class="swatch" style="background:var(--series-out)"></i>Token ra</span>
+    <span><i class="swatch" style="background:var(--series-in)"></i>Tokens in</span>
+    <span><i class="swatch" style="background:var(--series-out)"></i>Tokens out</span>
   </div>
   <div id="list"></div>
 </div>
@@ -255,15 +255,15 @@ const fmt = v => {
 };
 const dur = ms => {
   const m = Math.max(1, Math.round(ms / 60000));
-  return m >= 60 ? Math.floor(m / 60) + ' giờ ' + String(m % 60).padStart(2, '0') + ' phút' : m + ' phút';
+  return m >= 60 ? Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm' : m + 'm';
 };
-const METRIC = { 'tokens/day': 'Token / ngày', 'tokens/minute': 'Token / phút', 'requests/day': 'Request / ngày', 'requests/minute': 'Request / phút' };
+const METRIC = { 'tokens/day': 'Tokens / day', 'tokens/minute': 'Tokens / minute', 'requests/day': 'Requests / day', 'requests/minute': 'Requests / minute' };
 const isIdle = m => m.requests === 0 && m.state === 'ok';
 
 function chip(m) {
-  if (m.state === 'cooldown') return '<span class="chip cooldown">◐ Nghỉ ' + esc(dur(m.cooldownUntil - Date.now())) + '</span>';
-  if (m.state === 'out') return '<span class="chip out">✕ Hết quota</span>';
-  return '<span class="chip ok">● Sẵn sàng</span>';
+  if (m.state === 'cooldown') return '<span class="chip cooldown">◐ Resting ' + esc(dur(m.cooldownUntil - Date.now())) + '</span>';
+  if (m.state === 'out') return '<span class="chip out">✕ Out of quota</span>';
+  return '<span class="chip ok">● Ready</span>';
 }
 
 function meter(q) {
@@ -271,13 +271,13 @@ function meter(q) {
   if (!q.limit) {
     return '<div class="meter' + (q.remaining === 0 ? ' crit is-empty' : '') + '"><span>' + label + '</span>' +
       '<div class="track" aria-hidden="true"><div class="fill" style="width:' + (q.remaining === 0 ? 0 : 100) + '%"></div></div>' +
-      '<span class="num">' + (q.remaining === 0 ? 'Hết' : fmt(q.remaining) + ' còn') + ' <small>(provider báo)</small></span></div>';
+      '<span class="num">' + (q.remaining === 0 ? 'Exhausted' : fmt(q.remaining) + ' left') + ' <small>(reported by provider)</small></span></div>';
   }
   const frac = Math.max(0, Math.min(1, q.remaining / q.limit));
   const cls = (q.remaining === 0 ? ' crit is-empty' : frac <= 0.1 ? ' crit' : frac <= 0.3 ? ' warn' : '');
   return '<div class="meter' + cls + '" role="meter" aria-valuemin="0" aria-valuemax="' + q.limit + '" aria-valuenow="' + q.remaining + '" aria-label="' + label + '">' +
     '<span>' + label + '</span><div class="track"><div class="fill" style="width:' + (frac * 100).toFixed(1) + '%"></div></div>' +
-    '<span class="num">' + fmt(q.remaining) + ' <small>/ ' + fmt(q.limit) + ' còn</small></span></div>';
+    '<span class="num">' + fmt(q.remaining) + ' <small>/ ' + fmt(q.limit) + ' left</small></span></div>';
 }
 
 function filtered() {
@@ -292,10 +292,10 @@ function renderKpis(d) {
   const ready = all.filter(m => m.state === 'ok').length;
   const resting = all.length - ready;
   $('#kpis').innerHTML =
-    '<div class="kpi"><div class="label"><i class="swatch" style="background:var(--series-in)"></i>Token vào · 24h</div><div class="value">' + fmt(d.totals.tokensIn) + '</div><div class="sub">prompt + ngữ cảnh gửi đi</div></div>' +
-    '<div class="kpi"><div class="label"><i class="swatch" style="background:var(--series-out)"></i>Token ra · 24h</div><div class="value">' + fmt(d.totals.tokensOut) + '</div><div class="sub">model trả về</div></div>' +
-    '<div class="kpi"><div class="label">Request · 24h</div><div class="value">' + d.totals.ok + '<span style="font-size:15px;color:var(--text-muted)"> / ' + d.totals.requests + '</span></div><div class="sub">thành công / tổng</div></div>' +
-    '<div class="kpi"><div class="label">Model sẵn sàng</div><div class="value">' + ready + '<span style="font-size:15px;color:var(--text-muted)"> / ' + all.length + '</span></div><div class="sub">' + (resting ? resting + ' đang nghỉ hoặc hết quota' : 'không model nào bị khóa') + '</div></div>';
+    '<div class="kpi"><div class="label"><i class="swatch" style="background:var(--series-in)"></i>Tokens in · 24h</div><div class="value">' + fmt(d.totals.tokensIn) + '</div><div class="sub">prompts + context sent</div></div>' +
+    '<div class="kpi"><div class="label"><i class="swatch" style="background:var(--series-out)"></i>Tokens out · 24h</div><div class="value">' + fmt(d.totals.tokensOut) + '</div><div class="sub">model replies</div></div>' +
+    '<div class="kpi"><div class="label">Request · 24h</div><div class="value">' + d.totals.ok + '<span style="font-size:15px;color:var(--text-muted)"> / ' + d.totals.requests + '</span></div><div class="sub">succeeded / total</div></div>' +
+    '<div class="kpi"><div class="label">Models ready</div><div class="value">' + ready + '<span style="font-size:15px;color:var(--text-muted)"> / ' + all.length + '</span></div><div class="sub">' + (resting ? resting + ' resting or out of quota' : 'none blocked') + '</div></div>';
 }
 
 function renderCards(providers) {
@@ -306,28 +306,28 @@ function renderCards(providers) {
     const shown = state.showIdle || state.q ? p.models : p.models.filter(m => !isIdle(m));
     const idle = p.models.filter(m => !shown.includes(m));
     const ready = p.models.filter(m => m.state === 'ok').length;
-    html += '<section class="provider"><h2><span>' + esc(p.platform) + '</span><span class="meta">' + ready + '/' + p.models.length + ' sẵn sàng</span></h2>';
+    html += '<section class="provider"><h2><span>' + esc(p.platform) + '</span><span class="meta">' + ready + '/' + p.models.length + ' ready</span></h2>';
     for (const m of shown) {
       const used = m.tokensIn + m.tokensOut;
       const wIn = (m.tokensIn / maxUsed) * 100, wOut = (m.tokensOut / maxUsed) * 100;
       const bar = used
         ? '<div class="usage-hit" data-tip="' + esc(JSON.stringify({ n: m.name, i: m.tokensIn, o: m.tokensOut, r: m.requests, k: m.ok, mo: m.monthTokens })) + '">' +
-          '<div class="usage" aria-label="' + esc(m.name + ': ' + m.tokensIn + ' token vào, ' + m.tokensOut + ' token ra') + '">' +
+          '<div class="usage" aria-label="' + esc(m.name + ': ' + m.tokensIn + ' tokens in, ' + m.tokensOut + ' tokens out') + '">' +
           (m.tokensIn ? '<div class="seg-in" style="width:' + wIn.toFixed(2) + '%"></div>' : '') +
           (m.tokensOut ? '<div class="seg-out" style="width:' + wOut.toFixed(2) + '%"></div>' : '') + '</div></div>'
-        : '<div class="usage" aria-label="Chưa dùng"></div>';
+        : '<div class="usage" aria-label="Unused"></div>';
       const figs = m.requests
-        ? '<b>' + fmt(m.tokensIn) + '</b> vào · <b>' + fmt(m.tokensOut) + '</b> ra · ' + m.ok + '/' + m.requests + ' request thành công'
-        : 'Chưa dùng trong 24h';
+        ? '<b>' + fmt(m.tokensIn) + '</b> in · <b>' + fmt(m.tokensOut) + '</b> out · ' + m.ok + '/' + m.requests + ' requests ok'
+        : 'Unused in the last 24h';
       html += '<div class="row"><div class="name" title="' + esc(m.platform + ' / ' + m.modelId) + '">' + esc(m.name) + '</div>' +
         '<div class="bar-col">' + bar + '<div class="figs">' + figs + '</div></div>' + chip(m);
       html += m.quotas.length
         ? '<div class="quotas">' + m.quotas.map(meter).join('') + '</div>'
-        : '<div class="unlimited">Provider không công bố giới hạn</div>';
+        : '<div class="unlimited">No published limit</div>';
       html += '</div>';
     }
     if (idle.length) {
-      html += '<details class="idle"><summary>' + idle.length + ' model chưa dùng, vẫn sẵn sàng</summary><div class="names">' +
+      html += '<details class="idle"><summary>' + idle.length + ' unused models, still ready</summary><div class="names">' +
         idle.map(m => '<span>' + esc(m.name) + '</span>').join('') + '</div></details>';
     }
     html += '</section>';
@@ -338,10 +338,10 @@ function renderCards(providers) {
 function renderTable(providers) {
   const rows = providers.flatMap(p => p.models).filter(m => state.showIdle || state.q || !isIdle(m));
   const qtxt = m => m.quotas.length
-    ? m.quotas.map(q => (METRIC[q.metric + '/' + q.window] || q.metric) + ': ' + (q.limit ? fmt(q.remaining) + '/' + fmt(q.limit) : (q.remaining === 0 ? 'hết' : fmt(q.remaining)))).join(' · ')
-    : 'không công bố';
-  const st = m => m.state === 'cooldown' ? 'Nghỉ ' + dur(m.cooldownUntil - Date.now()) : m.state === 'out' ? 'Hết quota' : 'Sẵn sàng';
-  return '<div class="table-wrap"><table><thead><tr><th>Model</th><th>Provider</th><th class="n">Vào</th><th class="n">Ra</th><th class="n">Request</th><th class="n">Tháng này</th><th>Trạng thái</th><th>Hạn mức còn</th></tr></thead><tbody>' +
+    ? m.quotas.map(q => (METRIC[q.metric + '/' + q.window] || q.metric) + ': ' + (q.limit ? fmt(q.remaining) + '/' + fmt(q.limit) : (q.remaining === 0 ? 'exhausted' : fmt(q.remaining)))).join(' · ')
+    : 'no published limit';
+  const st = m => m.state === 'cooldown' ? 'Resting ' + dur(m.cooldownUntil - Date.now()) : m.state === 'out' ? 'Out of quota' : 'Ready';
+  return '<div class="table-wrap"><table><thead><tr><th>Model</th><th>Provider</th><th class="n">In</th><th class="n">Out</th><th class="n">Request</th><th class="n">This month</th><th>Status</th><th>Quota left</th></tr></thead><tbody>' +
     rows.map(m => '<tr><td>' + esc(m.name) + '</td><td>' + esc(m.platform) + '</td><td class="n">' + fmt(m.tokensIn) + '</td><td class="n">' + fmt(m.tokensOut) +
       '</td><td class="n">' + m.ok + '/' + m.requests + '</td><td class="n">' + fmt(m.monthTokens) + '</td><td>' + st(m) + '</td><td>' + esc(qtxt(m)) + '</td></tr>').join('') +
     '</tbody></table></div>';
@@ -352,7 +352,7 @@ function render() {
   renderKpis(state.data);
   const providers = filtered();
   $('#legend').style.display = state.view === 'cards' ? '' : 'none';
-  $('#list').innerHTML = !providers.length ? '<div class="empty">Không có model nào khớp.</div>'
+  $('#list').innerHTML = !providers.length ? '<div class="empty">No model matches.</div>'
     : state.view === 'table' ? renderTable(providers) : renderCards(providers);
   document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
   $('#showIdle').checked = state.showIdle;
@@ -364,10 +364,10 @@ async function load() {
     const d = await r.json();
     if (d.error) throw new Error(d.error);
     state.data = d;
-    $('#updated').textContent = 'Cập nhật ' + new Date(d.generatedAt).toLocaleTimeString('vi-VN') + ' · tự làm mới mỗi 15 giây';
+    $('#updated').textContent = 'Updated ' + new Date(d.generatedAt).toLocaleTimeString() + ' · refreshes every 15s';
     render();
   } catch (e) {
-    $('#updated').textContent = 'Lỗi tải dữ liệu';
+    $('#updated').textContent = 'Failed to load data';
     if (!state.data) $('#list').innerHTML = '<div class="error">' + esc(e.message || e) + '</div>';
   }
 }
@@ -379,10 +379,10 @@ document.addEventListener('pointermove', e => {
   if (!el) { tip.style.display = 'none'; return; }
   const t = JSON.parse(el.dataset.tip);
   tip.innerHTML = '<div class="t">' + esc(t.n) + '</div>' +
-    '<div class="r"><span><i class="swatch" style="background:var(--series-in)"></i> Vào</span><b>' + t.i.toLocaleString('vi-VN') + '</b></div>' +
-    '<div class="r"><span><i class="swatch" style="background:var(--series-out)"></i> Ra</span><b>' + t.o.toLocaleString('vi-VN') + '</b></div>' +
+    '<div class="r"><span><i class="swatch" style="background:var(--series-in)"></i> In</span><b>' + t.i.toLocaleString() + '</b></div>' +
+    '<div class="r"><span><i class="swatch" style="background:var(--series-out)"></i> Out</span><b>' + t.o.toLocaleString() + '</b></div>' +
     '<div class="r"><span>Request</span><b>' + t.k + '/' + t.r + '</b></div>' +
-    '<div class="r"><span>Tháng này</span><b>' + t.mo.toLocaleString('vi-VN') + '</b></div>';
+    '<div class="r"><span>This month</span><b>' + t.mo.toLocaleString() + '</b></div>';
   tip.style.display = 'block';
   const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8);
   const y = Math.min(e.clientY + 14, innerHeight - tip.offsetHeight - 8);

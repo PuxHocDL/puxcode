@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-// Cài phần cấu hình OpenCode của puxcode vào máy người dùng:
-//   - scripts quota/model vào ~/.config/opencode/scripts (điền đường dẫn thật)
-//   - lệnh /free-models, /free-quota, ... vào ~/.config/opencode/commands
-//   - MCP (Playwright, Context7) gộp vào ~/.config/opencode/opencode.json
-//   - skills Apache-2.0 từ anthropics/skills vào ~/.config/opencode/skills
-//   - AGENTS.md hướng dẫn làm việc (chỉ khi người dùng chưa có)
+// Installs puxcode's OpenCode configuration on this machine:
+//   - quota and model scripts into ~/.config/opencode/scripts (real paths filled in)
+//   - /free-models, /free-quota, ... into ~/.config/opencode/commands
+//   - MCP servers (Playwright, Context7) merged into ~/.config/opencode/opencode.json
+//   - Apache-2.0 skills from anthropics/skills into ~/.config/opencode/skills
+//   - a working-agreement AGENTS.md (only when the user has none)
 //
-//   node install-config.mjs --freellmapi <thư mục freellmapi> --skills <bản clone anthropics/skills>
+//   node install-config.mjs --freellmapi <freellmapi dir> --skills <anthropics/skills clone>
 //
-// Không ghi đè cấu hình người dùng tự viết: opencode.json được gộp từng khóa, skill
-// chỉ thay khi thư mục đó do puxcode cài (có file .puxcode), AGENTS.md chỉ tạo khi chưa có.
+// Never overwrites what the user wrote: opencode.json is merged key by key, a skill is
+// replaced only when puxcode installed it (it holds a .puxcode file), AGENTS.md only when absent.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -33,36 +33,36 @@ const COMMANDS = path.join(OPENCODE, 'commands');
 const SKILLS = path.join(OPENCODE, 'skills');
 const slash = (p) => p.split(path.sep).join('/');
 
-const log = (msg) => console.log(`  ${msg}`);
+const log = (msg) => console.log(`    ${msg}`);
 fs.mkdirSync(SCRIPTS, { recursive: true });
 fs.mkdirSync(COMMANDS, { recursive: true });
 
-// 1. scripts + commands, với placeholder thay bằng đường dẫn thật
+// 1. scripts + commands, with placeholders replaced by real paths
 const render = (text) => text.replaceAll('__FREELLMAPI_HOME__', slash(FREELLMAPI)).replaceAll('__SCRIPTS_DIR__', slash(SCRIPTS));
 for (const [from, to] of [[path.join(ROOT, 'config', 'scripts'), SCRIPTS], [path.join(ROOT, 'config', 'commands'), COMMANDS]]) {
   for (const name of fs.readdirSync(from)) {
     fs.writeFileSync(path.join(to, name), render(fs.readFileSync(path.join(from, name), 'utf8')));
   }
 }
-log(`scripts → ${SCRIPTS}`);
+log(`scripts  → ${SCRIPTS}`);
 log(`commands → ${COMMANDS}`);
 
-// 2. MCP servers, gộp vào opencode.json (giữ nguyên mọi khóa khác)
+// 2. MCP servers, merged into opencode.json (every other key stays as it is)
 const CONFIG = path.join(OPENCODE, 'opencode.json');
 let config = { $schema: 'https://opencode.ai/config.json' };
 if (fs.existsSync(CONFIG)) {
   try {
     config = JSON.parse(fs.readFileSync(CONFIG, 'utf8').replace(/^﻿/, ''));
   } catch {
-    console.error(`  ✗ ${CONFIG} không phải JSON hợp lệ, bỏ qua bước MCP (sửa file rồi chạy lại puxcode).`);
+    console.error(`    ✗ ${CONFIG} is not valid JSON; skipping MCP (fix the file and run puxcode again).`);
     config = undefined;
   }
 }
 if (config) {
   const MCP = {
-    // Điều khiển trình duyệt (mở trang, bấm, chụp ảnh). Dùng Edge vì Windows luôn có sẵn.
+    // Drives a real browser (open pages, click, screenshot). Edge ships with every Windows.
     playwright: { type: 'local', command: ['npx', '-y', '@playwright/mcp@0.0.86', '--browser', 'msedge'] },
-    // Tra tài liệu thư viện mới nhất.
+    // Current documentation for libraries.
     context7: { type: 'remote', url: 'https://mcp.context7.com/mcp' },
   };
   config.mcp ??= {};
@@ -72,10 +72,10 @@ if (config) {
     if (fs.existsSync(CONFIG)) fs.copyFileSync(CONFIG, `${CONFIG}.bak`);
     fs.writeFileSync(CONFIG, JSON.stringify(config, null, 2) + '\n');
   }
-  log(`MCP: ${Object.keys(MCP).join(', ')}${added.length ? '' : ' (đã có sẵn)'}`);
+  log(`MCP      : ${Object.keys(MCP).join(', ')}${added.length ? '' : ' (already set)'}`);
 }
 
-// 3. skills: mọi skill có LICENSE Apache 2.0
+// 3. skills: every skill whose LICENSE.txt is Apache 2.0
 if (SKILLS_SRC) {
   const base = path.join(SKILLS_SRC, 'skills');
   fs.mkdirSync(SKILLS, { recursive: true });
@@ -86,27 +86,27 @@ if (SKILLS_SRC) {
     const license = path.join(src, 'LICENSE.txt');
     if (!fs.existsSync(path.join(src, 'SKILL.md'))) continue;
     if (!fs.existsSync(license) || !fs.readFileSync(license, 'utf8').includes('Apache License')) {
-      skipped.push(name);
+      skipped.push(`${name} (no Apache license)`);
       continue;
     }
     const dest = path.join(SKILLS, name);
     if (fs.existsSync(dest) && !fs.existsSync(path.join(dest, '.puxcode'))) {
-      skipped.push(`${name} (bạn đã có bản riêng)`);
+      skipped.push(`${name} (you have your own copy)`);
       continue;
     }
     fs.rmSync(dest, { recursive: true, force: true });
     fs.cpSync(src, dest, { recursive: true });
-    fs.writeFileSync(path.join(dest, '.puxcode'), 'Cài bởi puxcode từ github.com/anthropics/skills (Apache-2.0).\n');
+    fs.writeFileSync(path.join(dest, '.puxcode'), 'Installed by puxcode from github.com/anthropics/skills (Apache-2.0).\n');
     installed.push(name);
   }
-  log(`skills (${installed.length}) → ${SKILLS}`);
-  log(`  ${installed.join(', ')}`);
-  if (skipped.length) log(`  bỏ qua: ${skipped.join(', ')}`);
+  log(`skills   : ${installed.length} → ${SKILLS}`);
+  log(`           ${installed.join(', ')}`);
+  if (skipped.length) log(`  skipped: ${skipped.join(', ')}`);
 }
 
-// 4. AGENTS.md toàn cục
+// 4. global AGENTS.md
 const AGENTS = path.join(OPENCODE, 'AGENTS.md');
-if (fs.existsSync(AGENTS)) log('AGENTS.md: đã có, giữ nguyên');
+if (fs.existsSync(AGENTS)) log('AGENTS.md: you already have one, left as is');
 else {
   fs.copyFileSync(path.join(ROOT, 'config', 'AGENTS.md'), AGENTS);
   log(`AGENTS.md → ${AGENTS}`);

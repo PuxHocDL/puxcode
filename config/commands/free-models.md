@@ -1,6 +1,6 @@
 ---
-description: Bảng model FreeLLMAPI đang dùng được
+description: Table of the FreeLLMAPI models that work right now
 ---
-Dưới đây là output của script liệt kê model FreeLLMAPI. Hãy in lại NGUYÊN VĂN bảng này trong một code block (không tóm tắt, không thêm bớt dòng), rồi thêm đúng 1 dòng: "Đổi model: gõ /models rồi chọn tên ở cột Model."
+Below is the output of the script that lists FreeLLMAPI models. Print this table VERBATIM in one code block (no summary, no added or removed rows), then add exactly one line: "To switch: type /models and pick a name from the Model column."
 
 !`node "__SCRIPTS_DIR__/freellmapi-models.mjs" $ARGUMENTS`

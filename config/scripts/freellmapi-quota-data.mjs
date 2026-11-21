@@ -1,8 +1,8 @@
-// Đọc quota FreeLLMAPI từ DB local (chỉ đọc). Dùng chung cho bản terminal
-// (freellmapi-quota.mjs) và bản web (freellmapi-quota-web.mjs).
+// Reads FreeLLMAPI quota from its local database (read-only). Shared by the terminal
+// view (freellmapi-quota.mjs) and the web server (freellmapi-quota-web.mjs).
 //
-// Free tier giới hạn TỔNG token (in + out). in/out là lượng đã dùng trong
-// 24h trượt, giống cách router của FreeLLMAPI đếm.
+// Free tiers cap TOTAL tokens (in + out). In/out are what was used over a sliding
+// 24 hours, the way FreeLLMAPI's router counts.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,12 +16,12 @@ const DAY = 24 * 60 * MINUTE;
 
 let Database;
 function openDb() {
-  if (!fs.existsSync(DB_PATH)) throw new Error(`Không thấy DB tại ${DB_PATH} (đặt FREELLMAPI_HOME).`);
+  if (!fs.existsSync(DB_PATH)) throw new Error(`No database at ${DB_PATH} (set FREELLMAPI_HOME).`);
   if (!Database) {
     try {
       Database = createRequire(path.join(FREELLMAPI_HOME, 'server', 'package.json'))('better-sqlite3');
     } catch {
-      throw new Error(`Không load được better-sqlite3 từ ${FREELLMAPI_HOME} (đã npm install chưa?).`);
+      throw new Error(`Cannot load better-sqlite3 from ${FREELLMAPI_HOME} (did npm install run?).`);
     }
   }
   const db = new Database(DB_PATH, { readonly: true, fileMustExist: true });
@@ -29,7 +29,7 @@ function openDb() {
   return db;
 }
 
-// Tên model giống /v1/models (stripProviderSuffix + slugifyGroupLabel của server).
+// Model names as /v1/models lists them (the server's stripProviderSuffix + slugifyGroupLabel).
 function stripSuffix(name) {
   let s = (name ?? '').trim(), prev;
   do { prev = s; s = s.replace(/\s*\([^()]*\)\s*$/, '').trim().replace(/\s+free$/i, '').trim(); } while (s !== prev && s);
@@ -54,7 +54,7 @@ export function collectQuota() {
     const K = (p, m) => `${p}\u0000${m}`;
     const mapBy = rows => new Map(rows.map(r => [K(r.platform, r.model_id), r]));
 
-    // Cùng quy tắc với server: model dùng được khi bật và provider có key đang bật.
+    // The server's rule: a model is usable when it is enabled and its provider has an enabled key.
     const models = db.prepare(`
       SELECT m.platform, m.model_id, m.display_name, m.rpm_limit, m.rpd_limit, m.tpm_limit, m.tpd_limit
       FROM models m
@@ -81,7 +81,7 @@ export function collectQuota() {
       SELECT platform, model_id, MAX(expires_at_ms) AS until FROM rate_limit_cooldowns
       WHERE expires_at_ms > ? GROUP BY platform, model_id`).all(now));
 
-    // Số liệu provider tự báo (header / body lỗi), theo pool "platform::model".
+    // What providers reported themselves (headers, error bodies), per "platform::model" pool.
     const reported = new Map();
     for (const r of db.prepare(`SELECT quota_pool_key, metric, limit_value, remaining_value FROM provider_quota_state`).all()) {
       if (r.remaining_value !== null) reported.set(`${r.quota_pool_key}\u0000${r.metric}`, r);
@@ -92,7 +92,7 @@ export function collectQuota() {
     for (const m of models) {
       const key = K(m.platform, m.model_id);
       const name = slug(stripSuffix(m.display_name));
-      if (seen.has(`${m.platform}/${name}`)) continue; // gộp bản trùng tên trong cùng provider
+      if (seen.has(`${m.platform}/${name}`)) continue; // fold same-named rows within a provider
       seen.add(`${m.platform}/${name}`);
 
       const u = io.get(key) ?? {};
@@ -111,7 +111,7 @@ export function collectQuota() {
       add('requests', 'day', m.rpd_limit, r.req_day, repReq);
       add('requests', 'minute', m.rpm_limit, r.req_min);
 
-      // Hết quota khi một hạn mức theo NGÀY về 0 (hạn mức theo phút tự hồi trong 60s).
+      // Out of quota when a DAILY limit reaches 0 (per-minute limits refill within 60s).
       const out = quotas.some(q => q.window === 'day' && q.remaining === 0);
       const cd = cooldown.get(key)?.until ?? null;
 
@@ -120,7 +120,7 @@ export function collectQuota() {
         tokensIn: u.tin ?? 0, tokensOut: u.tout ?? 0, requests: u.n ?? 0, ok: u.ok ?? 0,
         monthTokens: monthly.get(key)?.tokens ?? 0,
         state: cd ? 'cooldown' : out ? 'out' : 'ok', cooldownUntil: cd,
-        // Khi hạn mức ngày đã hết, hạn mức theo phút không còn ý nghĩa: bỏ đi cho đỡ rối.
+        // Once a daily limit is exhausted, per-minute limits say nothing useful: drop them.
         quotas: out || cd ? quotas.filter(q => q.window === 'day') : quotas,
       };
       if (!byProvider.has(m.platform)) byProvider.set(m.platform, []);

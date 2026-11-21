@@ -1,6 +1,6 @@
 ---
-description: Quota FreeLLMAPI theo model (thêm "all" hoặc tên model để lọc)
+description: FreeLLMAPI quota per model (add "all" or a model name to filter)
 ---
-Trả lời bằng ĐÚNG một code block chứa nguyên văn output bên dưới. Không viết gì trước hay sau code block. Không tóm tắt, không nhận xét, không khuyên.
+Reply with EXACTLY one code block containing the output below, verbatim. Write nothing before or after it. No summary, no comments, no advice.
 
 !`node "__SCRIPTS_DIR__/freellmapi-quota.mjs" --no-color $ARGUMENTS`
