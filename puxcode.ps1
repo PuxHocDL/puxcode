@@ -37,18 +37,13 @@ $Pins = @{
   FreeLLMAPIRef  = '7ad9097f'
   OpenCodeRepo   = 'https://github.com/sst/opencode.git'
   OpenCodeTag    = 'v2.3.2'
-  SkillsRepo     = 'https://github.com/anthropics/skills.git'
-  SkillsRef      = 'e4bb5d960d87126ff3b3a8af1a104b7db67560ba'
-  # Pixel sprites for the partner theme, fetched on each machine and never committed to this repo.
-  PokimgRepo     = 'https://github.com/FuzzyGrim/pokimg.git'
-  PokimgRef      = 'bf78483021ae23398ad62f0558fc0d4a3f7f58ba'
   Bun            = '1.4.4'
 }
 
 $FreeLLMAPI = Join-Path $Deps 'freellmapi'
 $OpenCode = Join-Path $Deps 'opencode'
-$Skills = Join-Path $Deps 'anthropic-skills'
-$Pokimg = Join-Path $Deps 'pokimg'
+$Skills = Join-Path $Root 'config\skills'
+$Pokimg = Join-Path $Root 'assets\pokimg'
 $Patch = Join-Path $Root 'patches\opencode-v2.3.2.patch'
 $ConfigHome = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $env:USERPROFILE '.config' }
 $Scripts = Join-Path $ConfigHome 'opencode\scripts'
@@ -227,11 +222,6 @@ if ((Get-Marker $patchedMarker) -ne $patchHash) {
 }
 
 # The partner theme's sprites (pokimg) and pixel font, copied into the pokemon plugin before it is built.
-# They stay out of the patch and this repo; the plugin's .gitignore keeps git clean from removing them.
-if (-not (Test-Path (Join-Path $Pokimg '.git'))) {
-  Invoke-Native 'Cloning pokimg sprites' { git clone --filter=blob:none $Pins.PokimgRepo $Pokimg }
-}
-Invoke-Native 'Checking out pokimg' { git -C $Pokimg -c advice.detachedHead=false checkout --quiet $Pins.PokimgRef }
 $pokemonPlugin = Join-Path $OpenCode 'packages\gui-plugins\src\pokemon'
 foreach ($folder in 'sprites', 'font') { New-Item -ItemType Directory -Force (Join-Path $pokemonPlugin $folder) | Out-Null }
 Copy-Item (Join-Path $Pokimg 'images\*.png') (Join-Path $pokemonPlugin 'sprites') -Force
@@ -274,14 +264,7 @@ if (-not $Web -and ($Rebuild -or -not (Test-Path $AppExe) -or (Get-Marker $deskt
   Write-Note $AppExe
 }
 
-# ── 4. Skills (Apache-2.0) ───────────────────────────────────────────────────
-Write-Step 'Skills from github.com/anthropics/skills'
-if (-not (Test-Path (Join-Path $Skills '.git'))) {
-  Invoke-Native 'Cloning skills' { git clone --filter=blob:none $Pins.SkillsRepo $Skills }
-}
-Invoke-Native 'Checking out skills' { git -C $Skills -c advice.detachedHead=false checkout --quiet $Pins.SkillsRef }
-
-# ── 5. OpenCode configuration: scripts, commands, MCP, skills, AGENTS.md ─────
+# ── 4. OpenCode configuration: scripts, commands, MCP, skills, AGENTS.md ─────
 Write-Step 'Configuring OpenCode'
 Invoke-Native 'Installing the configuration' { node (Join-Path $Root 'tools\install-config.mjs') --freellmapi $FreeLLMAPI --skills $Skills }
 

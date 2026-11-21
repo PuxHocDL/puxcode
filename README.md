@@ -125,19 +125,20 @@ Close the FreeLLMAPI window and delete the `puxcode` folder. To remove the confi
 ```
 puxcode.cmd / puxcode.ps1   installer and launcher
 launcher.vbs / launcher.ps1 desktop shortcut: loading screen, then the PuxCode app window
-assets/                     PuxCode icon, Pixelify Sans font (OFL, with its license)
+assets/                     PuxCode icon, Pixelify Sans font (OFL), pokimg Pokémon sprites
 patches/                    OpenCode 2.3.2 patch (FreeLLMAPI and Add folder plugins, PuxCode branding and desktop identity, Windows fixes)
 config/scripts/             model filter, quota as text
 config/commands/            /free-models, /free-quota…
+config/skills/              bundled Apache-2.0 skills (docx, pdf, pptx, xlsx, frontend-design, mcp-builder…)
 config/AGENTS.md            working agreement for the agent
 tools/                      config installer, OpenCode ↔ FreeLLMAPI connection and key sync, setup status
 ```
 
-FreeLLMAPI, OpenCode and skills versions are pinned in `puxcode.ps1`.
+FreeLLMAPI and OpenCode versions are pinned in `puxcode.ps1`.
 
 ## Credits
 
-- Pokémon sprites come from [FuzzyGrim/pokimg](https://github.com/FuzzyGrim/pokimg). puxcode downloads them onto each machine at install time (`.deps\pokimg`); they are not part of this repository. Pokémon and the Poké Ball are trademarks of Nintendo, Game Freak and The Pokémon Company; this is a private, non-commercial fan setup.
+- Pokémon sprites come from [FuzzyGrim/pokimg](https://github.com/FuzzyGrim/pokimg) (`assets\pokimg`). Pokémon and the Poké Ball are trademarks of Nintendo, Game Freak and The Pokémon Company; this is a private, non-commercial fan setup.
 - [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) by the Pixelify Sans Project Authors, under the SIL Open Font License (`assets\fonts\OFL.txt`).
 
 ## Limits

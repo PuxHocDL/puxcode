@@ -115,8 +115,8 @@ $ui = @{}
 foreach ($name in 'Wordmark', 'Tagline', 'Card', 'CardScale', 'CloseButton', 'Glow', 'GlowScale', 'Logo', 'LogoScale', 'Sweep', 'SweepX', 'Status', 'Detail', 'Actions', 'LogButton', 'RetryButton') {
   $ui[$name] = $window.FindName($name)
 }
-# A random partner from the pokimg sprites puxcode fetched; the Poke Ball icon before the first install.
-$sprites = @(Get-ChildItem (Join-Path $Deps 'pokimg\images') -Filter *.png -ErrorAction SilentlyContinue)
+# A random partner from the bundled pokimg sprites; falls back to the Poke Ball icon.
+$sprites = @(Get-ChildItem (Join-Path $Root 'assets\pokimg\images') -Filter *.png -ErrorAction SilentlyContinue)
 $spritePath = if ($sprites) { ($sprites | Get-Random).FullName } else { Join-Path $Root 'assets\puxcode-512.png' }
 $ui.Logo.Source = New-Object System.Windows.Media.Imaging.BitmapImage (New-Object Uri $spritePath)
 # Pixel type for the wordmark and tagline, loaded straight from the bundled font file.

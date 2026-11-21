@@ -24,7 +24,7 @@ const arg = (name) => {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FREELLMAPI = path.resolve(arg('--freellmapi') ?? path.join(ROOT, '.deps', 'freellmapi'));
-const SKILLS_SRC = arg('--skills') && path.resolve(arg('--skills'));
+const SKILLS_SRC = path.resolve(arg('--skills') ?? path.join(ROOT, 'config', 'skills'));
 
 const configHome = process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), '.config');
 const OPENCODE = path.join(configHome, 'opencode');
@@ -84,8 +84,8 @@ if (config) {
 }
 
 // 3. skills: every skill whose LICENSE.txt is Apache 2.0
-if (SKILLS_SRC) {
-  const base = path.join(SKILLS_SRC, 'skills');
+if (SKILLS_SRC && fs.existsSync(SKILLS_SRC)) {
+  const base = fs.existsSync(path.join(SKILLS_SRC, 'skills')) ? path.join(SKILLS_SRC, 'skills') : SKILLS_SRC;
   fs.mkdirSync(SKILLS, { recursive: true });
   const installed = [];
   const skipped = [];
