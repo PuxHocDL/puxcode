@@ -2264,6 +2264,94 @@ index 99fbce2..da0d443 100644
      </Show>
    )
  }
+diff --git a/packages/app/src/shell/titlebar/titlebar.tsx b/packages/app/src/shell/titlebar/titlebar.tsx
+index 86eab87..b9b3b9d 100644
+--- a/packages/app/src/shell/titlebar/titlebar.tsx
++++ b/packages/app/src/shell/titlebar/titlebar.tsx
+@@ -7,6 +7,7 @@ import { IconButton } from "@opencode/ui/icon-button"
+ import { Icon } from "@opencode/ui/icon"
+ import { Keybind } from "@opencode/ui/keybind"
+ import { Tooltip } from "@opencode/ui/tooltip"
++import { useTheme } from "@opencode/ui/theme/context"
+ 
+ import { useLayout } from "@/shell/state/layout"
+ import { usePlatform } from "@/runtime/platform/platform"
+@@ -175,6 +176,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+   const path = () => `${location.pathname}${location.search}${location.hash}`
+ 
+   const titlebarItems = useTitlebarItems()
++  const theme = useTheme()
+   const hideVerticalTitlebar = createMemo(() => !!props.verticalTabs && !windows())
+   const actionInSidebarHeader = () => !windows() && !macTrafficLights()
+ 
+@@ -456,6 +458,59 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+               </Show>
+             )
+ 
++            // PuxCode: a light/dark toggle beside Search, drawn like it. The Appearance plugin's command
++            // (appearance.toggle-scheme) carries the keybind; Settings › Appearance keeps the full choice.
++            const themeButton = () => {
++              const vi = () => language.locale() === "vi"
++              const label = () =>
++                theme.mode() === "dark"
++                  ? vi() ? "Chuyển sang chế độ sáng" : "Switch to light mode"
++                  : vi() ? "Chuyển sang chế độ tối" : "Switch to dark mode"
++
++              return (
++                <Tooltip
++                  placement="bottom"
++                  value={
++                    <>
++                      {label()}
++                      <Keybind keys={command.keybindParts("appearance.toggle-scheme")} variant="neutral" />
++                    </>
++                  }
++                  class="shrink-0"
++                >
++                  <IconButton
++                    type="button"
++                    variant="ghost-muted"
++                    size="large"
++                    class="!w-9 shrink-0"
++                    icon={
++                      <svg data-slot="icon-svg" viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true">
++                        <Show
++                          when={theme.mode() === "dark"}
++                          fallback={
++                            <path
++                              d="M13.5 9.6A5.5 5.5 0 0 1 6.4 2.5a5.5 5.5 0 1 0 7.1 7.1Z"
++                              stroke="currentColor"
++                              stroke-linejoin="round"
++                            />
++                          }
++                        >
++                          <circle cx="8" cy="8" r="2.75" stroke="currentColor" />
++                          <path
++                            d="M8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9"
++                            stroke="currentColor"
++                            stroke-linecap="round"
++                          />
++                        </Show>
++                      </svg>
++                    }
++                    onClick={() => theme.setColorScheme(theme.mode() === "dark" ? "light" : "dark")}
++                    aria-label={label()}
++                  />
++                </Tooltip>
++              )
++            }
++
+             const newSessionButton = () => (
+               <RecentlyClosedTabsMenu vertical onNewTab={openNewTab} keybind={command.keybindParts("tab.new")} />
+             )
+@@ -653,6 +708,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+                   <div class="-me-0.5 flex shrink-0 items-center gap-0.5">
+                     {homeButton()}
+                     {searchButton()}
++                    {themeButton()}
+                   </div>
+                 </Show>
+ 
 diff --git a/packages/cli/src/app-assets.ts b/packages/cli/src/app-assets.ts
 index ef4c926..a72c178 100644
 --- a/packages/cli/src/app-assets.ts
@@ -2645,6 +2733,709 @@ index 7997267..8048180 100644
    beta: "ai.opencode.desktop.beta",
    prod: "ai.opencode.desktop",
  }
+diff --git a/packages/gui-plugins/src/appearance/i18n/en.ts b/packages/gui-plugins/src/appearance/i18n/en.ts
+new file mode 100644
+index 0000000..12423be
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/i18n/en.ts
+@@ -0,0 +1,5 @@
++export default {
++  "command.title": "Toggle light / dark mode",
++  "command.description": "Switch the color scheme; the theme stays the same",
++  "command.category": "Appearance",
++}
+diff --git a/packages/gui-plugins/src/appearance/i18n/vi.ts b/packages/gui-plugins/src/appearance/i18n/vi.ts
+new file mode 100644
+index 0000000..4932b61
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/i18n/vi.ts
+@@ -0,0 +1,5 @@
++export default {
++  "command.title": "Chuyển chế độ sáng / tối",
++  "command.description": "Đổi chế độ màu; giữ nguyên theme đang dùng",
++  "command.category": "Giao diện",
++}
+diff --git a/packages/gui-plugins/src/appearance/index.ts b/packages/gui-plugins/src/appearance/index.ts
+new file mode 100644
+index 0000000..c176e5b
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/index.ts
+@@ -0,0 +1,10 @@
++import { builtinCatalog } from "@opencode/plugin/gui/builtin"
++import { Plugin } from "@opencode/plugin/gui"
++import en from "./i18n/en"
++
++export default Plugin.define({
++  i18n: builtinCatalog({
++    en,
++    vi: () => import("./i18n/vi"),
++  }),
++})
+diff --git a/packages/gui-plugins/src/appearance/renderer.tsx b/packages/gui-plugins/src/appearance/renderer.tsx
+new file mode 100644
+index 0000000..489f127
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/renderer.tsx
+@@ -0,0 +1,44 @@
++import { Command, Theme, type Plugin } from "@opencode/plugin/gui"
++import type definition from "./index"
++
++// Every theme file in ./themes, listed in Settings › Appearance › Theme beside the app's own.
++const themes = Object.values(import.meta.glob<Theme>("./themes/*.json", { eager: true, import: "default" }))
++
++// The theme context's storage key (packages/ui/src/theme/context.tsx). It already follows this key's `storage` events
++// (other windows changing it), so dispatching one here switches the scheme the same way Settings › Appearance does.
++const COLOR_SCHEME_KEY = "opencode-color-scheme"
++
++/**
++ * Appearance extras: more color themes, and a light/dark toggle command (Ctrl+Alt+T) that the titlebar's sun/moon
++ * button shows the keybind of.
++ */
++const setup: Plugin.Setup<typeof definition> = (ctx) => {
++  for (const theme of themes) ctx.add(Theme, theme)
++
++  const toggle = () => {
++    const next = ctx.appearance.mode() === "dark" ? "light" : "dark"
++
++    try {
++      localStorage.setItem(COLOR_SCHEME_KEY, next)
++    } catch {
++      // Blocked storage: the event below still switches the scheme for this run.
++    }
++    window.dispatchEvent(new StorageEvent("storage", { key: COLOR_SCHEME_KEY, newValue: next }))
++  }
++
++  ctx.add(
++    Command,
++    (): Command => ({
++      id: "toggle-scheme",
++      title: ctx.t("command.title"),
++      description: ctx.t("command.description"),
++      keywords: "theme dark light mode sáng tối",
++      group: ctx.t("command.category"),
++      section: "general",
++      bind: "mod+alt+t",
++      run: toggle,
++    }),
++  )
++}
++
++export default setup
+diff --git a/packages/gui-plugins/src/appearance/themes/amber-crt.json b/packages/gui-plugins/src/appearance/themes/amber-crt.json
+new file mode 100644
+index 0000000..e451025
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/themes/amber-crt.json
+@@ -0,0 +1,35 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "Amber CRT",
++  "id": "amber-crt",
++  "light": {
++    "palette": {
++      "neutral": "#fbf3e2",
++      "ink": "#2e2010",
++      "primary": "#c26a00",
++      "accent": "#9a5200",
++      "success": "#5f8a1f",
++      "warning": "#d18e00",
++      "error": "#c2381c",
++      "info": "#3c74a8",
++      "interactive": "#b36000",
++      "diffAdd": "#d8e8b0",
++      "diffDelete": "#f2c0a8"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#120d06",
++      "ink": "#ffcf7a",
++      "primary": "#ffb000",
++      "accent": "#ff9a1f",
++      "success": "#b8d65a",
++      "warning": "#ffd84a",
++      "error": "#ff6a3d",
++      "info": "#7fb8e6",
++      "interactive": "#ffb000",
++      "diffAdd": "#3a3a12",
++      "diffDelete": "#4f2312"
++    }
++  }
++}
+diff --git a/packages/gui-plugins/src/appearance/themes/cherry-cola.json b/packages/gui-plugins/src/appearance/themes/cherry-cola.json
+new file mode 100644
+index 0000000..b7e86fc
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/themes/cherry-cola.json
+@@ -0,0 +1,35 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "Cherry Cola",
++  "id": "cherry-cola",
++  "light": {
++    "palette": {
++      "neutral": "#fbf0ef",
++      "ink": "#331a1c",
++      "primary": "#b3202f",
++      "accent": "#7a2f2a",
++      "success": "#3f8a5a",
++      "warning": "#c48a1a",
++      "error": "#d02040",
++      "info": "#4a6ab0",
++      "interactive": "#a51c2a",
++      "diffAdd": "#c8e4d0",
++      "diffDelete": "#f6b8c0"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#1a0f10",
++      "ink": "#f5e0e0",
++      "primary": "#ff4d5e",
++      "accent": "#d98a6a",
++      "success": "#7fcf9a",
++      "warning": "#ffc56a",
++      "error": "#ff5c74",
++      "info": "#8aa8ff",
++      "interactive": "#ff4d5e",
++      "diffAdd": "#24402c",
++      "diffDelete": "#5c1a22"
++    }
++  }
++}
+diff --git a/packages/gui-plugins/src/appearance/themes/deep-sea.json b/packages/gui-plugins/src/appearance/themes/deep-sea.json
+new file mode 100644
+index 0000000..93fe405
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/themes/deep-sea.json
+@@ -0,0 +1,35 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "Deep Sea",
++  "id": "deep-sea",
++  "light": {
++    "palette": {
++      "neutral": "#eef5f8",
++      "ink": "#102633",
++      "primary": "#0a7ea4",
++      "accent": "#0f5c8a",
++      "success": "#1f9a76",
++      "warning": "#c48a10",
++      "error": "#cc3d4d",
++      "info": "#4a5fd1",
++      "interactive": "#0a73a0",
++      "diffAdd": "#b5e3d4",
++      "diffDelete": "#f2bcc3"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#0b1620",
++      "ink": "#d6ecf5",
++      "primary": "#3ac7e8",
++      "accent": "#5fb3ff",
++      "success": "#4fd6a8",
++      "warning": "#ffcc5c",
++      "error": "#ff6b7d",
++      "info": "#8a9cff",
++      "interactive": "#3ac7e8",
++      "diffAdd": "#14443a",
++      "diffDelete": "#4e1f2a"
++    }
++  }
++}
+diff --git a/packages/gui-plugins/src/appearance/themes/forest-camp.json b/packages/gui-plugins/src/appearance/themes/forest-camp.json
+new file mode 100644
+index 0000000..1c873d1
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/themes/forest-camp.json
+@@ -0,0 +1,35 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "Forest Camp",
++  "id": "forest-camp",
++  "light": {
++    "palette": {
++      "neutral": "#eef2ea",
++      "ink": "#1d2a20",
++      "primary": "#2f6b4a",
++      "accent": "#a0572a",
++      "success": "#3a8a4a",
++      "warning": "#c0801a",
++      "error": "#b8402f",
++      "info": "#3a6a8a",
++      "interactive": "#2a5f42",
++      "diffAdd": "#c4e2c8",
++      "diffDelete": "#f0c4b0"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#111a14",
++      "ink": "#dfeadf",
++      "primary": "#6fbf8a",
++      "accent": "#e8955a",
++      "success": "#8fd69a",
++      "warning": "#f0c060",
++      "error": "#f07a5f",
++      "info": "#7fb0d0",
++      "interactive": "#6fbf8a",
++      "diffAdd": "#1f3f2a",
++      "diffDelete": "#4f2418"
++    }
++  }
++}
+diff --git a/packages/gui-plugins/src/appearance/themes/glacier.json b/packages/gui-plugins/src/appearance/themes/glacier.json
+new file mode 100644
+index 0000000..be0798e
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/themes/glacier.json
+@@ -0,0 +1,35 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "Glacier",
++  "id": "glacier",
++  "light": {
++    "palette": {
++      "neutral": "#f2f8fb",
++      "ink": "#13252f",
++      "primary": "#2a8ab8",
++      "accent": "#5a7a9a",
++      "success": "#2f9a8a",
++      "warning": "#c08a20",
++      "error": "#c84a5a",
++      "info": "#3a5fd0",
++      "interactive": "#2380b0",
++      "diffAdd": "#c0e8e2",
++      "diffDelete": "#f2c4cc"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#0d161c",
++      "ink": "#e2f2f8",
++      "primary": "#7fd4f5",
++      "accent": "#a8c4dc",
++      "success": "#6fe0c8",
++      "warning": "#f2d27a",
++      "error": "#ff8a9a",
++      "info": "#9ab0ff",
++      "interactive": "#7fd4f5",
++      "diffAdd": "#163c38",
++      "diffDelete": "#4a2028"
++    }
++  }
++}
+diff --git a/packages/gui-plugins/src/appearance/themes/lavender-dusk.json b/packages/gui-plugins/src/appearance/themes/lavender-dusk.json
+new file mode 100644
+index 0000000..aa5d92c
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/themes/lavender-dusk.json
+@@ -0,0 +1,35 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "Lavender Dusk",
++  "id": "lavender-dusk",
++  "light": {
++    "palette": {
++      "neutral": "#f4f1fa",
++      "ink": "#2a2440",
++      "primary": "#7a52d6",
++      "accent": "#5a3fb0",
++      "success": "#3a9a6a",
++      "warning": "#c48a1a",
++      "error": "#cf3f5f",
++      "info": "#3f7fd6",
++      "interactive": "#6f48cc",
++      "diffAdd": "#c2e6d0",
++      "diffDelete": "#f2bfcc"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#17141f",
++      "ink": "#ebe4fa",
++      "primary": "#b49bff",
++      "accent": "#d0a8ff",
++      "success": "#78d6a6",
++      "warning": "#f5cf7a",
++      "error": "#ff7a95",
++      "info": "#7fb2ff",
++      "interactive": "#b49bff",
++      "diffAdd": "#243f34",
++      "diffDelete": "#4d2433"
++    }
++  }
++}
+diff --git a/packages/gui-plugins/src/appearance/themes/matcha.json b/packages/gui-plugins/src/appearance/themes/matcha.json
+new file mode 100644
+index 0000000..27d5b40
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/themes/matcha.json
+@@ -0,0 +1,35 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "Matcha",
++  "id": "matcha",
++  "light": {
++    "palette": {
++      "neutral": "#f1f4ea",
++      "ink": "#24301f",
++      "primary": "#5f8a3a",
++      "accent": "#7a6a3a",
++      "success": "#3f9a5a",
++      "warning": "#c08a1a",
++      "error": "#c4473a",
++      "info": "#4f7fb0",
++      "interactive": "#557f32",
++      "diffAdd": "#cfe6b8",
++      "diffDelete": "#f0c0b0"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#161b13",
++      "ink": "#e2ecd4",
++      "primary": "#a3c77a",
++      "accent": "#d9c38a",
++      "success": "#7fcf8a",
++      "warning": "#e8c56a",
++      "error": "#ef7a6a",
++      "info": "#8ab4e0",
++      "interactive": "#a3c77a",
++      "diffAdd": "#2a4422",
++      "diffDelete": "#53261f"
++    }
++  }
++}
+diff --git a/packages/gui-plugins/src/appearance/themes/midnight-ink.json b/packages/gui-plugins/src/appearance/themes/midnight-ink.json
+new file mode 100644
+index 0000000..61dc101
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/themes/midnight-ink.json
+@@ -0,0 +1,35 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "Midnight Ink",
++  "id": "midnight-ink",
++  "light": {
++    "palette": {
++      "neutral": "#f2f3f8",
++      "ink": "#151a33",
++      "primary": "#2f3f9a",
++      "accent": "#b38a1a",
++      "success": "#2f8a5a",
++      "warning": "#c08a10",
++      "error": "#c03a4a",
++      "info": "#2f6fc0",
++      "interactive": "#2a3a90",
++      "diffAdd": "#c4e4d0",
++      "diffDelete": "#f0c0c8"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#0c0f1f",
++      "ink": "#e4e7f5",
++      "primary": "#e3b341",
++      "accent": "#7f9cf5",
++      "success": "#6fd3a0",
++      "warning": "#f5c542",
++      "error": "#ff6b81",
++      "info": "#6fa8ff",
++      "interactive": "#e3b341",
++      "diffAdd": "#16362c",
++      "diffDelete": "#4a1c28"
++    }
++  }
++}
+diff --git a/packages/gui-plugins/src/appearance/themes/mocha-latte.json b/packages/gui-plugins/src/appearance/themes/mocha-latte.json
+new file mode 100644
+index 0000000..b9c57c2
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/themes/mocha-latte.json
+@@ -0,0 +1,35 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "Mocha Latte",
++  "id": "mocha-latte",
++  "light": {
++    "palette": {
++      "neutral": "#f6efe7",
++      "ink": "#33241a",
++      "primary": "#8a5a3b",
++      "accent": "#b07a4a",
++      "success": "#5c8a4a",
++      "warning": "#c48a2a",
++      "error": "#b8443a",
++      "info": "#4a7a9a",
++      "interactive": "#7d4f32",
++      "diffAdd": "#d6e6c0",
++      "diffDelete": "#f0c4b4"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#1c1511",
++      "ink": "#efe2d4",
++      "primary": "#d4a373",
++      "accent": "#e6c29a",
++      "success": "#9cc58a",
++      "warning": "#f0c674",
++      "error": "#ef7f6a",
++      "info": "#8fb8d0",
++      "interactive": "#d4a373",
++      "diffAdd": "#33402a",
++      "diffDelete": "#542a20"
++    }
++  }
++}
+diff --git a/packages/gui-plugins/src/appearance/themes/paper-ink.json b/packages/gui-plugins/src/appearance/themes/paper-ink.json
+new file mode 100644
+index 0000000..7a4b650
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/themes/paper-ink.json
+@@ -0,0 +1,35 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "Paper & Ink",
++  "id": "paper-ink",
++  "light": {
++    "palette": {
++      "neutral": "#fbfaf6",
++      "ink": "#111111",
++      "primary": "#222222",
++      "accent": "#555555",
++      "success": "#2f7a3a",
++      "warning": "#9a6a00",
++      "error": "#b3261e",
++      "info": "#1f4fa0",
++      "interactive": "#111111",
++      "diffAdd": "#cde8cf",
++      "diffDelete": "#f2c6c2"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#0e0e0e",
++      "ink": "#f0efe9",
++      "primary": "#e8e6df",
++      "accent": "#a8a6a0",
++      "success": "#7fc98a",
++      "warning": "#e0b84a",
++      "error": "#ff6b5f",
++      "info": "#7fa8ff",
++      "interactive": "#f0efe9",
++      "diffAdd": "#1f3a24",
++      "diffDelete": "#4a1e1a"
++    }
++  }
++}
+diff --git a/packages/gui-plugins/src/appearance/themes/peach-fuzz.json b/packages/gui-plugins/src/appearance/themes/peach-fuzz.json
+new file mode 100644
+index 0000000..2bf1e13
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/themes/peach-fuzz.json
+@@ -0,0 +1,35 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "Peach Fuzz",
++  "id": "peach-fuzz",
++  "light": {
++    "palette": {
++      "neutral": "#fff4ee",
++      "ink": "#3a2620",
++      "primary": "#e07a5f",
++      "accent": "#c0563f",
++      "success": "#4f9a7a",
++      "warning": "#d8962a",
++      "error": "#d0404a",
++      "info": "#5a7ad0",
++      "interactive": "#d06a50",
++      "diffAdd": "#c8e8d6",
++      "diffDelete": "#f8c0c0"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#1f1715",
++      "ink": "#fbe6dc",
++      "primary": "#ffab91",
++      "accent": "#ff8a65",
++      "success": "#80d0b0",
++      "warning": "#ffd180",
++      "error": "#ff7a85",
++      "info": "#9ab0ff",
++      "interactive": "#ffab91",
++      "diffAdd": "#24443a",
++      "diffDelete": "#5a2628"
++    }
++  }
++}
+diff --git a/packages/gui-plugins/src/appearance/themes/pixel-moss.json b/packages/gui-plugins/src/appearance/themes/pixel-moss.json
+new file mode 100644
+index 0000000..bb7f280
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/themes/pixel-moss.json
+@@ -0,0 +1,35 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "Pixel Moss",
++  "id": "pixel-moss",
++  "light": {
++    "palette": {
++      "neutral": "#e3ecc8",
++      "ink": "#1f2d17",
++      "primary": "#4f7a28",
++      "accent": "#306230",
++      "success": "#3f8a3a",
++      "warning": "#b58a12",
++      "error": "#b8402f",
++      "info": "#2f6f6a",
++      "interactive": "#3e6b1f",
++      "diffAdd": "#bfe0a0",
++      "diffDelete": "#efb8a8"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#141c10",
++      "ink": "#d8e8b0",
++      "primary": "#9bbc0f",
++      "accent": "#8bac0f",
++      "success": "#7fcf5a",
++      "warning": "#e8c547",
++      "error": "#ef6f5a",
++      "info": "#6fc7b8",
++      "interactive": "#a8cc22",
++      "diffAdd": "#2c4a1c",
++      "diffDelete": "#5a2a22"
++    }
++  }
++}
+diff --git a/packages/gui-plugins/src/appearance/themes/sakura.json b/packages/gui-plugins/src/appearance/themes/sakura.json
+new file mode 100644
+index 0000000..7a2d292
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/themes/sakura.json
+@@ -0,0 +1,35 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "Sakura",
++  "id": "sakura",
++  "light": {
++    "palette": {
++      "neutral": "#fbf1f3",
++      "ink": "#3a2530",
++      "primary": "#d6457a",
++      "accent": "#a8326a",
++      "success": "#3f9a6e",
++      "warning": "#c98a1b",
++      "error": "#d0304a",
++      "info": "#6a6fd6",
++      "interactive": "#c93a70",
++      "diffAdd": "#bfe6cf",
++      "diffDelete": "#f6b8c6"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#201820",
++      "ink": "#f6e4ea",
++      "primary": "#ff8fb8",
++      "accent": "#f5a3c7",
++      "success": "#7ad6a2",
++      "warning": "#ffd27a",
++      "error": "#ff6f8a",
++      "info": "#a5a8ff",
++      "interactive": "#ff8fb8",
++      "diffAdd": "#24493a",
++      "diffDelete": "#5c2638"
++    }
++  }
++}
+diff --git a/packages/gui-plugins/src/appearance/themes/slate-mint.json b/packages/gui-plugins/src/appearance/themes/slate-mint.json
+new file mode 100644
+index 0000000..ac70345
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/themes/slate-mint.json
+@@ -0,0 +1,35 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "Slate Mint",
++  "id": "slate-mint",
++  "light": {
++    "palette": {
++      "neutral": "#f3f6f6",
++      "ink": "#1c2427",
++      "primary": "#1f9a7a",
++      "accent": "#4a6470",
++      "success": "#2f9a5a",
++      "warning": "#c08a1a",
++      "error": "#c8404a",
++      "info": "#3a6ac0",
++      "interactive": "#178a6c",
++      "diffAdd": "#c0e8d8",
++      "diffDelete": "#f2c4c4"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#14191c",
++      "ink": "#e1e9ec",
++      "primary": "#5fe0b8",
++      "accent": "#8fa8b4",
++      "success": "#7fd68a",
++      "warning": "#f0c674",
++      "error": "#ff7a80",
++      "info": "#7fa8ff",
++      "interactive": "#5fe0b8",
++      "diffAdd": "#1c4034",
++      "diffDelete": "#4a2226"
++    }
++  }
++}
+diff --git a/packages/gui-plugins/src/appearance/themes/sunset-arcade.json b/packages/gui-plugins/src/appearance/themes/sunset-arcade.json
+new file mode 100644
+index 0000000..a68f474
+--- /dev/null
++++ b/packages/gui-plugins/src/appearance/themes/sunset-arcade.json
+@@ -0,0 +1,35 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "Sunset Arcade",
++  "id": "sunset-arcade",
++  "light": {
++    "palette": {
++      "neutral": "#fff3ea",
++      "ink": "#2e1a2e",
++      "primary": "#e0563a",
++      "accent": "#9a3aa0",
++      "success": "#3a9a6a",
++      "warning": "#d0901a",
++      "error": "#d0304a",
++      "info": "#5a5ad0",
++      "interactive": "#d04a30",
++      "diffAdd": "#c8e8d4",
++      "diffDelete": "#f6bcc4"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#1a1020",
++      "ink": "#fbe4ef",
++      "primary": "#ff7a45",
++      "accent": "#ff5fa8",
++      "success": "#5fe0a0",
++      "warning": "#ffd25f",
++      "error": "#ff4f6a",
++      "info": "#8a7aff",
++      "interactive": "#ff7a45",
++      "diffAdd": "#1f4434",
++      "diffDelete": "#5a1a30"
++    }
++  }
++}
 diff --git a/packages/gui-plugins/src/folder/dialog.tsx b/packages/gui-plugins/src/folder/dialog.tsx
 new file mode 100644
 index 0000000..900b40b
@@ -3456,10 +4247,10 @@ index 0000000..e0c4e91
 +export const randomName = () => NAMES[Math.floor(Math.random() * NAMES.length)]
 diff --git a/packages/gui-plugins/src/pokemon/style.ts b/packages/gui-plugins/src/pokemon/style.ts
 new file mode 100644
-index 0000000..feeb4de
+index 0000000..4b6375d
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/style.ts
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,124 @@
 +import fontUrl from "./font/PixelifySans.ttf?url"
 +
 +/**
@@ -3499,6 +4290,15 @@ index 0000000..feeb4de
 +  border-radius: 0 !important;
 +  box-shadow: var(--pux-step) !important;
 +  image-rendering: pixelated;
++}
++
++/*
++ * The bubble inside the box paints the background and has rounded corners of its own (10px, tightened where a run of
++ * messages meets), so its corners showed round inside the square border. Square it, and the action chevron's fade.
++ */
++[data-slot="user-message-body"] [data-slot="user-message-text"],
++[data-slot="user-message-body"] [data-slot="user-message-menu"] {
++  border-radius: 0 !important;
 +}
 +
 +/* The composer gets the same box. */
@@ -3576,10 +4376,10 @@ index 0000000..feeb4de
 +}
 +`
 diff --git a/packages/gui-plugins/src/renderer.ts b/packages/gui-plugins/src/renderer.ts
-index 5c131e2..352a734 100644
+index 5c131e2..9580dd1 100644
 --- a/packages/gui-plugins/src/renderer.ts
 +++ b/packages/gui-plugins/src/renderer.ts
-@@ -29,6 +29,12 @@ import sources from "./sources"
+@@ -29,6 +29,14 @@ import sources from "./sources"
  import sourcesRenderer from "./sources/renderer"
  import goal from "./goal"
  import goalRenderer from "./goal/renderer"
@@ -3589,16 +4389,19 @@ index 5c131e2..352a734 100644
 +import folderRenderer from "./folder/renderer"
 +import pokemon from "./pokemon"
 +import pokemonRenderer from "./pokemon/renderer"
++import appearance from "./appearance"
++import appearanceRenderer from "./appearance/renderer"
  
  // The window renders once every built-in is active, so the small renderer entries load with the app, like the
  // features they replaced. Heavy UI stays behind `lazy()` inside them.
-@@ -52,4 +58,7 @@ export const builtins = compose({
+@@ -52,4 +60,8 @@ export const builtins = compose({
    "microsoft-office": { ...microsoftOffice, windowEntry: eager(microsoftOfficeRenderer) },
    sources: { ...sources, windowEntry: eager(sourcesRenderer) },
    goal: { ...goal, windowEntry: eager(goalRenderer) },
 +  freellmapi: { ...freellmapi, windowEntry: eager(freellmapiRenderer) },
 +  folder: { ...folder, windowEntry: eager(folderRenderer) },
 +  pokemon: { ...pokemon, windowEntry: eager(pokemonRenderer) },
++  appearance: { ...appearance, windowEntry: eager(appearanceRenderer) },
  })
 diff --git a/packages/gui-plugins/src/updater/main.ts b/packages/gui-plugins/src/updater/main.ts
 index 8043466..9b851b8 100644
