@@ -6,6 +6,8 @@ One command for a coding agent that runs on **free LLMs**:
 - **PuxCode**, a real Windows desktop app: [OpenCode](https://github.com/sst/opencode) Desktop 2.3.2 (Electron), rebuilt from source under its own name and a pixel Poké Ball icon, with these additions:
   - **Pixel partner theme**: a Pokédex color theme, pixel type on the app's chrome, chat and composer framed like a handheld RPG text box, and a partner Pokémon that answers beside you and hops above the new-session wordmark. Pick it from the partner pill or `/partner` (898 sprites).
   - **FreeLLMAPI**: a pill above the chat (or Ctrl+Alt+Q) that shows or hides FreeLLMAPI's own dashboard beside the conversation, with every model's quota, usage and keys.
+  - **Pets**: up to 8 small Pokémon you pick walk along the top of the chat box beside the pills, hop, nap, dance and say things in speech bubbles. Click one for a random reaction (three quick clicks make it cross), right-click to let it go; the **Pets** pill, `/pets` or Ctrl+Alt+Z add, remove or hide them.
+  - **Appearance**: a sun/moon button beside Search (Ctrl+Alt+T) toggles light and dark, and 15 extra color themes sit in Settings › Appearance.
   - **Add folder**: a pill above the chat that starts a new session in any folder you pick.
 - **A desktop shortcut** with an animated loading screen (a random Pokémon greets you) that starts FreeLLMAPI and opens the PuxCode app.
 - **Ponytail & Token Optimization** (built-in OpenCode V2 plugins):
@@ -80,6 +82,8 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | **Add folder** pill, or `/folder` | Start a session in any folder |
 | **Partner** pill (its name), or `/partner` | Choose the Pokémon that answers beside you, or a random one |
 | **FreeLLMAPI** pill, `/quota` or Ctrl+Alt+Q | Show or hide FreeLLMAPI's dashboard beside the chat: models, quota, usage, keys |
+| **Pets** pill, `/pets` or Ctrl+Alt+Z | Add, remove or hide the pets on the chat box, or pick random ones |
+| Sun/moon button beside Search, or Ctrl+Alt+T | Toggle light and dark mode |
 | `/models` | Pick a model |
 | `/free-models` | List the models that work right now |
 | `/free-models-sync` | Refresh the model list after adding keys |

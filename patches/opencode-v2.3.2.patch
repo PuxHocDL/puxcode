@@ -4301,10 +4301,10 @@ index 0000000..5480189
 +font/
 diff --git a/packages/gui-plugins/src/pokemon/dialog.tsx b/packages/gui-plugins/src/pokemon/dialog.tsx
 new file mode 100644
-index 0000000..e1d61bc
+index 0000000..9b462e8
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/dialog.tsx
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,112 @@
 +import { createMemo, createSignal, For } from "solid-js"
 +import { Button } from "@opencode/ui/button"
 +import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
@@ -4314,9 +4314,21 @@ index 0000000..e1d61bc
 +
 +// Enough to fill the grid; typing narrows the rest.
 +const LIMIT = 120
++// Literal class names, so Tailwind sees them.
++const COLUMNS = { 6: "grid-cols-6", 8: "grid-cols-8" } as const
 +
-+/** A searchable grid of every sprite; picking one makes it the partner. */
-+export function PartnerDialog(props: { current: string; onPick: (name: string) => void; onClose: () => void }) {
++/**
++ * A search box over a grid of every sprite; clicking one picks it. It fills the height its parent gives (`class`)
++ * and the grid scrolls inside. With `adding`, hovering a sprite shows a + on it.
++ */
++export function SpriteGrid(props: {
++  current?: string
++  onPick: (name: string) => void
++  disabled?: boolean
++  adding?: boolean
++  columns?: keyof typeof COLUMNS
++  class?: string
++}) {
 +  const ctx = usePlugin<typeof definition>()
 +  const [query, setQuery] = createSignal("")
 +
@@ -4326,56 +4338,72 @@ index 0000000..e1d61bc
 +    return q ? NAMES.filter((name) => name.includes(q)) : NAMES
 +  })
 +
++  return (
++    <div class={`flex min-h-0 flex-col gap-3 ${props.class ?? "flex-1"}`}>
++      <div class="flex shrink-0 items-center gap-2">
++        <input
++          value={query()}
++          onInput={(event) => setQuery(event.currentTarget.value)}
++          placeholder={ctx.t("dialog.search")}
++          aria-label={ctx.t("dialog.search")}
++          spellcheck={false}
++          class="min-w-0 flex-1 border-2 border-border-base bg-surface-base px-3 py-1.5 text-13-regular text-text-strong outline-none focus:border-border-focus"
++        />
++        <span class="shrink-0 text-12-regular text-text-weak tabular-nums">
++          {ctx.t("dialog.count", { shown: Math.min(LIMIT, matches().length), total: matches().length })}
++        </span>
++      </div>
++      <div
++        data-slot="pux-sprite-grid"
++        data-adding={props.adding ? "" : undefined}
++        class={`grid min-h-0 flex-1 content-start gap-1 overflow-y-auto pe-1 ${COLUMNS[props.columns ?? 6]}`}
++      >
++        <For each={matches().slice(0, LIMIT)}>
++          {(name) => (
++            <button
++              type="button"
++              title={displayName(name)}
++              disabled={props.disabled}
++              onClick={() => props.onPick(name)}
++              class="relative flex flex-col items-center gap-1 border-2 p-1.5 hover:bg-surface-raised-base disabled:cursor-not-allowed disabled:opacity-40"
++              classList={{
++                "border-border-focus bg-surface-raised-base": name === props.current,
++                "border-transparent": name !== props.current,
++              }}
++            >
++              <img
++                src={SPRITES.get(name)}
++                alt=""
++                loading="lazy"
++                class="size-14 object-contain"
++                style={{ "image-rendering": "pixelated" }}
++              />
++              <span class="w-full truncate text-center text-11-regular text-text-base">{displayName(name)}</span>
++            </button>
++          )}
++        </For>
++      </div>
++    </div>
++  )
++}
++
++/** A searchable grid of every sprite; picking one makes it the partner. */
++export function PartnerDialog(props: { current: string; onPick: (name: string) => void; onClose: () => void }) {
++  const ctx = usePlugin<typeof definition>()
++
 +  const pick = (name: string) => {
 +    props.onPick(name)
 +    props.onClose()
 +  }
 +
 +  return (
-+    <Dialog>
++    <Dialog size="large">
 +      <DialogHeader>
 +        <DialogTitleGroup title={ctx.t("dialog.title")} />
 +      </DialogHeader>
 +      <DialogBody>
-+        <div class="flex flex-col gap-3 px-3 pb-3">
-+          <div class="flex items-center gap-2">
-+            <input
-+              value={query()}
-+              onInput={(event) => setQuery(event.currentTarget.value)}
-+              placeholder={ctx.t("dialog.search")}
-+              aria-label={ctx.t("dialog.search")}
-+              spellcheck={false}
-+              class="min-w-0 flex-1 border-2 border-border-base bg-surface-base px-3 py-1.5 text-13-regular text-text-strong outline-none focus:border-border-focus"
-+            />
-+            <span class="shrink-0 text-12-regular text-text-weak tabular-nums">
-+              {ctx.t("dialog.count", { shown: Math.min(LIMIT, matches().length), total: matches().length })}
-+            </span>
-+          </div>
-+          <div class="grid h-96 grid-cols-6 content-start gap-1 overflow-y-auto">
-+            <For each={matches().slice(0, LIMIT)}>
-+              {(name) => (
-+                <button
-+                  type="button"
-+                  title={displayName(name)}
-+                  onClick={() => pick(name)}
-+                  class="flex flex-col items-center gap-1 border-2 p-1.5 hover:bg-surface-raised-base"
-+                  classList={{
-+                    "border-border-focus bg-surface-raised-base": name === props.current,
-+                    "border-transparent": name !== props.current,
-+                  }}
-+                >
-+                  <img
-+                    src={SPRITES.get(name)}
-+                    alt=""
-+                    loading="lazy"
-+                    class="size-14 object-contain"
-+                    style={{ "image-rendering": "pixelated" }}
-+                  />
-+                  <span class="w-full truncate text-center text-11-regular text-text-base">{displayName(name)}</span>
-+                </button>
-+              )}
-+            </For>
-+          </div>
++        <div class="flex min-h-0 flex-1 flex-col px-4 pb-1">
++          <SpriteGrid current={props.current} onPick={pick} columns={8} />
 +        </div>
 +      </DialogBody>
 +      <DialogFooter>
@@ -4391,10 +4419,10 @@ index 0000000..e1d61bc
 +}
 diff --git a/packages/gui-plugins/src/pokemon/i18n/en.ts b/packages/gui-plugins/src/pokemon/i18n/en.ts
 new file mode 100644
-index 0000000..f42dfc7
+index 0000000..d16bfaa
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/i18n/en.ts
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,29 @@
 +export default {
 +  "pill.title": "Your partner",
 +  "command.title": "Choose your partner",
@@ -4406,14 +4434,30 @@ index 0000000..f42dfc7
 +  "dialog.random": "Random",
 +  "dialog.close": "Close",
 +  "menu.change": "Change partner",
-+  "menu.random": "Surprise me",
++  "menu.random": "Random",
++  "pets.title": "Your pets",
++  "pets.count": "{{count}} / {{max}} pets on the chat box",
++  "pets.shown": "Showing",
++  "pets.hidden": "Hidden",
++  "pets.empty": "No pets yet. Pick one below.",
++  "pets.remove": "Let {{name}} go",
++  "pets.add": "Add a pet",
++  "pets.full": "Full ({{max}} pets). Let one go to add another.",
++  "pets.clear": "Let them all go",
++  "pets.random": "Random pets",
++  "pets.command.title": "Pets on the chat box",
++  "pets.command.description": "Add, remove or hide the pixel pets walking on top of the chat box",
++  "walkers.petTitle": "{{name}}: click to play, right-click to let go",
++  "pill.pets": "Pets · {{count}}",
++  "pill.petsEmpty": "Add pets",
++  "pill.petsTitle": "Pets on the chat box: add, remove or hide them",
 +}
 diff --git a/packages/gui-plugins/src/pokemon/i18n/vi.ts b/packages/gui-plugins/src/pokemon/i18n/vi.ts
 new file mode 100644
-index 0000000..db1f263
+index 0000000..03c42d0
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/i18n/vi.ts
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,29 @@
 +export default {
 +  "pill.title": "Bạn đồng hành",
 +  "command.title": "Chọn bạn đồng hành",
@@ -4425,7 +4469,23 @@ index 0000000..db1f263
 +  "dialog.random": "Ngẫu nhiên",
 +  "dialog.close": "Đóng",
 +  "menu.change": "Đổi bạn đồng hành",
-+  "menu.random": "Chọn ngẫu nhiên",
++  "menu.random": "Ngẫu nhiên",
++  "pets.title": "Thú cưng của bạn",
++  "pets.count": "{{count}} / {{max}} con trên ô chat",
++  "pets.shown": "Đang hiện",
++  "pets.hidden": "Đang ẩn",
++  "pets.empty": "Chưa có con nào. Chọn một con ở dưới.",
++  "pets.remove": "Thả {{name}} đi",
++  "pets.add": "Thêm một con",
++  "pets.full": "Đã đủ {{max}} con. Thả bớt một con để thêm.",
++  "pets.clear": "Thả hết",
++  "pets.random": "Chọn ngẫu nhiên",
++  "pets.command.title": "Thú cưng trên ô chat",
++  "pets.command.description": "Thêm, xoá hoặc ẩn các con pixel đi dạo trên ô chat",
++  "walkers.petTitle": "{{name}}: bấm để chơi, chuột phải để thả đi",
++  "pill.pets": "Thú cưng · {{count}}",
++  "pill.petsEmpty": "Thêm thú cưng",
++  "pill.petsTitle": "Thú cưng trên ô chat: thêm, xoá hoặc ẩn",
 +}
 diff --git a/packages/gui-plugins/src/pokemon/index.ts b/packages/gui-plugins/src/pokemon/index.ts
 new file mode 100644
@@ -4443,23 +4503,446 @@ index 0000000..c176e5b
 +    vi: () => import("./i18n/vi"),
 +  }),
 +})
+diff --git a/packages/gui-plugins/src/pokemon/pen.ts b/packages/gui-plugins/src/pokemon/pen.ts
+new file mode 100644
+index 0000000..a88d225
+--- /dev/null
++++ b/packages/gui-plugins/src/pokemon/pen.ts
+@@ -0,0 +1,328 @@
++import { createEffect, createSignal, onCleanup, untrack } from "solid-js"
++import { createStore, produce, reconcile, unwrap } from "solid-js/store"
++import { NAMES, readPartner, SPRITES } from "./sprites"
++
++/** How many pets walk on the chat box; more crowd its top edge. */
++export const PETS_MAX = 8
++// Kept from the first version, so pets picked then stay.
++const PETS_KEY = "puxcode.zoo"
++const SHOWN_KEY = "puxcode.zoo.chat"
++
++// localStorage throws where storage is blocked; the pets then last only for this run.
++const read = (key: string) => {
++  try {
++    return localStorage.getItem(key)
++  } catch {
++    return null
++  }
++}
++
++const write = (key: string, value: string) => {
++  try {
++    localStorage.setItem(key, value)
++  } catch {
++    // Blocked storage: keep it for this run only.
++  }
++}
++
++const readPets = (): string[] => {
++  try {
++    const stored: unknown = JSON.parse(read(PETS_KEY) ?? "null")
++
++    if (Array.isArray(stored))
++      return stored.filter((n): n is string => typeof n === "string" && SPRITES.has(n)).slice(0, PETS_MAX)
++  } catch {
++    // Unreadable: start over with the partner.
++  }
++  const partner = readPartner()
++
++  return partner ? [partner] : []
++}
++
++/** The pets on the chat box, by sprite name, in order; remembered. */
++const [petNames, setPetNamesSignal] = createSignal<readonly string[]>(readPets())
++export { petNames }
++export const setPetNames = (names: readonly string[]) => {
++  const next = names.slice(0, PETS_MAX)
++  setPetNamesSignal(next)
++  write(PETS_KEY, JSON.stringify(next))
++}
++export const addPet = (name: string) => setPetNames([...petNames(), name])
++export const removePetAt = (index: number) => setPetNames(petNames().filter((_, i) => i !== index))
++
++/** Whether the pets show on the chat box. On unless turned off. */
++const [petsShown, setPetsShownSignal] = createSignal(read(SHOWN_KEY) !== "off")
++export { petsShown }
++export const setPetsShown = (on: boolean) => {
++  setPetsShownSignal(on)
++  write(SHOWN_KEY, on ? "on" : "off")
++}
++
++/** Only Settings › Appearance › Reduce motion: On keeps the pets standing still. */
++export const motionOff = () => document.documentElement.dataset.motionSetting === "on"
++
++export const pick = <T>(items: readonly T[]) => items[Math.floor(Math.random() * items.length)]!
++
++/** A fresh random set of pets, as many as now (at least three). */
++export const randomizePets = () =>
++  setPetNames(Array.from({ length: Math.min(Math.max(3, petNames().length), PETS_MAX) }, () => pick(NAMES)))
++
++const SAYINGS = ["♥", "!", "?", "♪", "zZ", "…", "★", "^^"]
++
++/** What a pet does when clicked; one is picked at random, and three quick clicks make it cross. */
++type Action = "none" | "spin" | "dance" | "shake" | "sleep" | "dash" | "squash"
++
++/** Squash and stretch, frame by frame (played last to first), as [scaleX, scaleY] from the feet. */
++const SQUASH: readonly (readonly [number, number])[] = [
++  [1, 1],
++  [1.05, 0.95],
++  [1.1, 1.1],
++  [0.9, 1.2],
++  [1.3, 0.7],
++]
++
++export interface Pet {
++  readonly id: number
++  readonly name: string
++  x: number
++  /** 1 faces and walks right, -1 left. */
++  dir: 1 | -1
++  mode: "walk" | "idle"
++  /** When the current mode ends (performance.now()). */
++  until: number
++  /** Frames left of a hop, counted down through the hop table. */
++  hop: number
++  /** Height above the ground this frame. */
++  lift: number
++  /** A sideways offset this frame, for shaking. */
++  jitter: number
++  /** [scaleX, scaleY] this frame, for squash and stretch. */
++  scale: readonly [number, number]
++  action: Action
++  actionFrames: number
++  bubble?: string
++  bubbleUntil: number
++  /** Recent clicks, for spotting three quick ones. */
++  clicks: number[]
++  /** Placed on the ground yet; a pet that arrives while its ground has no width waits for one. */
++  placed: boolean
++}
++
++/**
++ * A pen of wandering pets, moved frame by frame (FRAME_MS) like pixel sprites: each one walks, stops, turns, hops
++ * now and then and says something in a bubble, and reacts when clicked. `names` decides who is in it, in order;
++ * `width` is the ground's.
++ */
++export function createPen(input: {
++  readonly names: () => readonly string[]
++  readonly width: () => number
++  /** Sprite size on the ground, in CSS pixels. */
++  readonly size: number
++  /** Pixels walked per frame. */
++  readonly step: number
++  /** A hop, frame by frame, as heights above the ground. */
++  readonly hop: readonly number[]
++  /** How likely a pet starts talking on a frame. */
++  readonly chatter?: number
++}) {
++  const FRAME_MS = 100
++  let nextId = 0
++  const [pets, setPets] = createStore<Pet[]>([])
++  const unit = Math.max(1, Math.round(input.size / 16))
++
++  const make = (name: string): Pet => {
++    const w = input.width()
++
++    return {
++      id: nextId++,
++      name,
++      x: Math.random() * Math.max(0, w - input.size),
++      dir: Math.random() < 0.5 ? 1 : -1,
++      mode: "idle",
++      until: performance.now() + Math.random() * 1500,
++      hop: 0,
++      lift: 0,
++      jitter: 0,
++      scale: [1, 1],
++      action: "none",
++      actionFrames: 0,
++      bubbleUntil: 0,
++      clicks: [],
++      placed: w > 0,
++    }
++  }
++
++  // Keep the pets that are still listed (in list order, with their place on the ground); add the new ones.
++  createEffect(() => {
++    const names = input.names()
++
++    untrack(() => {
++      // Raw objects, read without tracking: this effect follows the names only, not every frame's moves.
++      const left = [...unwrap(pets)]
++      const next = names.map((name) => {
++        const at = left.findIndex((p) => p.name === name)
++
++        return at >= 0 ? left.splice(at, 1)[0]! : make(name)
++      })
++      setPets(reconcile(next, { key: "id" }))
++    })
++  })
++
++  const say = (pet: Pet, text: string, now: number, ms = 1800) => {
++    pet.bubble = text
++    pet.bubbleUntil = now + ms
++  }
++
++  const act = (pet: Pet, action: Action, frames: number) => {
++    pet.action = action
++    pet.actionFrames = frames
++  }
++
++  /** A click: one of many reactions, or a cross dash away after three quick clicks. */
++  const poke = (id: number) =>
++    setPets(
++      (p) => p.id === id,
++      produce((pet) => {
++        const now = performance.now()
++        pet.clicks = [...pet.clicks.filter((t) => now - t < 1500), now]
++        pet.hop = 0
++        pet.jitter = 0
++        pet.scale = [1, 1]
++
++        if (pet.clicks.length >= 3) {
++          pet.clicks = []
++          say(pet, pick(["><", "!!", "#!"]), now)
++          pet.dir = Math.random() < 0.5 ? 1 : -1
++          act(pet, "dash", 14)
++          pet.hop = input.hop.length
++
++          return
++        }
++
++        const reaction = pick(["hop", "love", "spin", "dance", "shake", "sleep", "dash", "squash", "wave"] as const)
++
++        if (reaction === "hop") {
++          pet.hop = input.hop.length
++          say(pet, pick(["!", "^^", "♪"]), now)
++        } else if (reaction === "love") {
++          pet.hop = input.hop.length
++          say(pet, pick(["♥", "♥♥", "<3"]), now)
++        } else if (reaction === "spin") {
++          act(pet, "spin", 8)
++          say(pet, "~", now)
++        } else if (reaction === "dance") {
++          act(pet, "dance", 16)
++          say(pet, pick(["♪", "♪♫", "~♪"]), now, 1600)
++        } else if (reaction === "shake") {
++          act(pet, "shake", 8)
++          say(pet, pick(["?!", "!?", ";;"]), now)
++        } else if (reaction === "sleep") {
++          act(pet, "sleep", 35)
++          pet.mode = "idle"
++          pet.until = now + 3500
++          say(pet, "zZ", now, 3400)
++        } else if (reaction === "dash") {
++          pet.dir = pet.dir === 1 ? -1 : 1
++          act(pet, "dash", 10)
++          say(pet, "!!", now, 1200)
++        } else if (reaction === "squash") {
++          act(pet, "squash", SQUASH.length)
++          say(pet, "★", now)
++        } else {
++          // A wave: turn to face the other way and back, twice.
++          act(pet, "spin", 4)
++          say(pet, pick(["hi!", "yo!", "o/"]), now)
++        }
++      }),
++    )
++
++  const frame = () => {
++    const w = input.width()
++
++    // No ground on screen: nothing to draw.
++    if (!w) return
++    const now = performance.now()
++    const still = motionOff()
++    const max = Math.max(0, w - input.size)
++
++    setPets(
++      produce((list) => {
++        for (const pet of list) {
++          if (!pet.placed) {
++            pet.x = Math.random() * max
++            pet.placed = true
++          }
++
++          if (now > pet.until && pet.action !== "sleep") {
++            pet.mode = Math.random() < 0.6 ? "walk" : "idle"
++
++            if (Math.random() < 0.35) pet.dir = pet.dir === 1 ? -1 : 1
++            pet.until = now + 1200 + Math.random() * 3600
++
++            if (pet.mode === "idle" && Math.random() < 0.25) pet.hop = input.hop.length
++          }
++
++          const walking = pet.mode === "walk" && pet.action === "none"
++          const dashing = pet.action === "dash"
++
++          if (!still && (walking || dashing)) {
++            pet.x += pet.dir * (dashing ? input.step * 4 : input.step)
++
++            if (pet.x <= 0) {
++              pet.x = 0
++              pet.dir = 1
++            } else if (pet.x >= max) {
++              pet.x = max
++              pet.dir = -1
++            }
++          }
++          pet.x = Math.min(pet.x, max)
++
++          if (still) {
++            pet.hop = 0
++            pet.lift = 0
++            pet.jitter = 0
++            pet.scale = [1, 1]
++            pet.action = "none"
++            pet.actionFrames = 0
++          } else {
++            if (pet.actionFrames > 0) {
++              pet.actionFrames -= 1
++              const n = pet.actionFrames
++
++              if (pet.action === "spin") pet.dir = pet.dir === 1 ? -1 : 1
++              else if (pet.action === "dance") {
++                if (n % 2 === 0) pet.dir = pet.dir === 1 ? -1 : 1
++                pet.lift = n % 4 < 2 ? 2 * unit : 0
++              } else if (pet.action === "shake") pet.jitter = n % 2 === 0 ? unit : -unit
++              else if (pet.action === "squash") pet.scale = SQUASH[n] ?? [1, 1]
++
++              if (n === 0) {
++                pet.action = "none"
++                pet.jitter = 0
++                pet.scale = [1, 1]
++              }
++            }
++
++            if (pet.hop > 0) {
++              pet.hop -= 1
++              pet.lift = input.hop[input.hop.length - 1 - pet.hop]!
++            } else if (pet.action !== "dance") {
++              // A two-frame waddle while walking.
++              pet.lift = (walking || dashing) && Math.floor(now / (FRAME_MS * 2)) % 2 === 0 ? unit : 0
++            }
++          }
++
++          if (pet.bubble && now > pet.bubbleUntil) pet.bubble = undefined
++          else if (!pet.bubble && pet.action === "none" && Math.random() < (input.chatter ?? 0.003))
++            say(pet, pick(SAYINGS), now)
++        }
++      }),
++    )
++  }
++
++  const timer = setInterval(frame, FRAME_MS)
++  onCleanup(() => clearInterval(timer))
++
++  return { pets, poke }
++}
+diff --git a/packages/gui-plugins/src/pokemon/pets-dialog.tsx b/packages/gui-plugins/src/pokemon/pets-dialog.tsx
+new file mode 100644
+index 0000000..030367c
+--- /dev/null
++++ b/packages/gui-plugins/src/pokemon/pets-dialog.tsx
+@@ -0,0 +1,79 @@
++import { For, Show } from "solid-js"
++import { Button } from "@opencode/ui/button"
++import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
++import { usePlugin } from "@opencode/plugin/gui"
++import type definition from "./index"
++import { SpriteGrid } from "./dialog"
++import { addPet, petNames, PETS_MAX, petsShown, randomizePets, removePetAt, setPetNames, setPetsShown } from "./pen"
++import { displayName, SPRITES } from "./sprites"
++
++/**
++ * The pets on the chat box, in a large dialog so nothing is cut off: who is there now (a row of up to eight small
++ * cards, each with a ×), then a search and a grid that takes the rest of the height and scrolls inside.
++ */
++export function PetsDialog(props: { onClose: () => void }) {
++  const ctx = usePlugin<typeof definition>()
++  const full = () => petNames().length >= PETS_MAX
++
++  return (
++    <Dialog size="large">
++      <DialogHeader>
++        <DialogTitleGroup title={ctx.t("pets.title")} />
++      </DialogHeader>
++      <DialogBody>
++        <div class="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-1">
++          <div class="flex shrink-0 items-center justify-between gap-2">
++            <span data-slot="pux-pets-count" class="text-13-medium text-text-strong">
++              {ctx.t("pets.count", { count: petNames().length, max: PETS_MAX })}
++            </span>
++            <Button
++              size="small"
++              variant="outline"
++              icon={petsShown() ? "eye" : "outline-eye-slash"}
++              aria-pressed={petsShown()}
++              onClick={() => setPetsShown(!petsShown())}
++            >
++              {ctx.t(petsShown() ? "pets.shown" : "pets.hidden")}
++            </Button>
++          </div>
++
++          <div data-slot="pux-pets-list">
++            <Show when={petNames().length > 0} fallback={<div data-slot="pux-pets-empty">{ctx.t("pets.empty")}</div>}>
++              <For each={petNames()}>
++                {(name, index) => (
++                  <div data-slot="pux-pets-item" title={displayName(name)}>
++                    <img src={SPRITES.get(name)} alt="" style={{ "image-rendering": "pixelated" }} />
++                    <span>{displayName(name)}</span>
++                    <button
++                      type="button"
++                      data-slot="pux-pets-remove"
++                      aria-label={ctx.t("pets.remove", { name: displayName(name) })}
++                      title={ctx.t("pets.remove", { name: displayName(name) })}
++                      onClick={() => removePetAt(index())}
++                    />
++                  </div>
++                )}
++              </For>
++            </Show>
++          </div>
++
++          <span class="shrink-0 text-13-medium text-text-strong">
++            {full() ? ctx.t("pets.full", { max: PETS_MAX }) : ctx.t("pets.add")}
++          </span>
++          <SpriteGrid onPick={addPet} disabled={full()} adding columns={8} />
++        </div>
++      </DialogBody>
++      <DialogFooter>
++        <Button variant="ghost" icon="trash" disabled={petNames().length === 0} onClick={() => setPetNames([])}>
++          {ctx.t("pets.clear")}
++        </Button>
++        <Button variant="ghost" icon="refresh" onClick={randomizePets}>
++          {ctx.t("pets.random")}
++        </Button>
++        <Button variant="contrast" onClick={() => props.onClose()}>
++          {ctx.t("dialog.close")}
++        </Button>
++      </DialogFooter>
++    </Dialog>
++  )
++}
 diff --git a/packages/gui-plugins/src/pokemon/renderer.tsx b/packages/gui-plugins/src/pokemon/renderer.tsx
 new file mode 100644
-index 0000000..28bb682
+index 0000000..b73b357
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/renderer.tsx
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,126 @@
 +import { createSignal, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
-+import { Command, ComposerPill, createKeyed, Style, type ComposerPillView, type Plugin } from "@opencode/plugin/gui"
++import { Command, ComposerPill, createKeyed, Slot, Style, type ComposerPillView, type Plugin } from "@opencode/plugin/gui"
 +import type definition from "./index"
 +import { PartnerDialog } from "./dialog"
++import { petNames } from "./pen"
++import { PetsDialog } from "./pets-dialog"
 +import { DEFAULT_PARTNER, displayName, PARTNER_KEY, randomName, readPartner, SPRITES } from "./sprites"
 +import { pixelStyles } from "./style"
++import { ChatWalkers } from "./walkers"
 +
 +/**
 + * The pixel theme: Pixelify Sans and hard pixel borders across the app, and a partner sprite that answers beside you
-+ * and waits above the new-session wordmark. A pill above the composer and `/partner` pick another one.
++ * and waits above the new-session wordmark. A pill above the composer and `/partner` pick another one. Pets you pick
++ * walk on top of the chat box; its + button, `/pets` or the pill's menu manage them.
 + */
 +const setup: Plugin.Setup<typeof definition> = (ctx) => {
 +  ctx.add(Style, pixelStyles)
@@ -4534,6 +5017,40 @@ index 0000000..28bb682
 +      </div>
 +    ),
 +  })
++
++  // The pets on the chat box: the Pets pill, `/pets` or Ctrl+Alt+Z open the dialog to add, remove or hide them.
++  const openPets = () => {
++    ctx.dialogs.open((dialog) => <PetsDialog onClose={() => dialog.close()} />)
++  }
++
++  // A pill in the row with the others, so the pets have a button that looks like the rest.
++  ctx.add(ComposerPill, {
++    id: "pets",
++    order: 60,
++    show: (): ComposerPillView => ({
++      label: petNames().length > 0 ? ctx.t("pill.pets", { count: petNames().length }) : ctx.t("pill.petsEmpty"),
++      title: ctx.t("pill.petsTitle"),
++      icon: "plus",
++      run: openPets,
++    }),
++  })
++
++  ctx.add(
++    Command,
++    (): Command => ({
++      id: "pets",
++      title: ctx.t("pets.command.title"),
++      description: ctx.t("pets.command.description"),
++      group: ctx.t("command.category"),
++      section: "general",
++      slash: { name: "pets" },
++      bind: "mod+alt+z",
++      run: openPets,
++    }),
++  )
++
++  // The pets walking on top of the chat box (rendered through a portal, so the strip takes no room).
++  ctx.add(Slot, { at: "window.bottom", render: () => <ChatWalkers /> })
 +}
 +
 +export default setup
@@ -4607,10 +5124,10 @@ index 0000000..3beb290
 +export const randomName = () => NAMES[Math.floor(Math.random() * NAMES.length)]
 diff --git a/packages/gui-plugins/src/pokemon/style.ts b/packages/gui-plugins/src/pokemon/style.ts
 new file mode 100644
-index 0000000..18774bb
+index 0000000..80a1886
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/style.ts
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,373 @@
 +import fontUrl from "./font/PixelifySans.ttf?url"
 +
 +/**
@@ -4637,7 +5154,7 @@ index 0000000..18774bb
 +button,
 +[role="tab"],
 +[role="menuitem"],
-+[data-component="composer-pill"],
++[data-composer-pill],
 +h1, h2, h3,
 +[data-slot$="-title"] {
 +  font-family: var(--pux-pixel);
@@ -4714,7 +5231,7 @@ index 0000000..18774bb
 +/* Square corners on the panels and menus that frame the work. */
 +[role="dialog"],
 +[role="menu"],
-+[data-component="composer-pill"] {
++[data-composer-pill] {
 +  border-radius: 0 !important;
 +}
 +
@@ -4781,6 +5298,169 @@ index 0000000..18774bb
 +  letter-spacing: 0.04em;
 +}
 +
++/* Pets on the chat box's top edge: a fixed layer that passes clicks through, except on the pets. */
++[data-slot="pux-walkers"] {
++  position: fixed;
++  z-index: 20;
++  pointer-events: none;
++}
++[data-slot="pux-walker"] {
++  position: absolute;
++  left: 0;
++  bottom: 0;
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  width: 32px;
++  padding: 0;
++  border: 0;
++  background: none;
++  cursor: pointer;
++  pointer-events: auto;
++  will-change: transform;
++
++  /* Sprites come cropped to their pixels (trim.ts), so bottom-aligned they all stand on the same line. */
++  img {
++    width: 32px;
++    height: 32px;
++    object-fit: contain;
++    object-position: 50% 100%;
++    image-rendering: pixelated;
++    transform-origin: 50% 100%;
++    user-select: none;
++  }
++}
++/* A small pixel speech bubble with a square tail, above a pet's head. */
++[data-slot="pux-pet-bubble"] {
++  position: absolute;
++  bottom: 100%;
++  margin-bottom: 2px;
++  min-width: 18px;
++  padding: 0 3px;
++  border: 2px solid var(--pux-ink);
++  background: var(--v2-background-bg-base, #fff);
++  box-shadow: 2px 2px 0 0 color-mix(in srgb, var(--text-strong) 22%, transparent);
++  font-family: var(--pux-pixel);
++  font-size: 11px;
++  line-height: 13px;
++  color: var(--pux-ink);
++  white-space: nowrap;
++  text-align: center;
++
++  &::after {
++    content: "";
++    position: absolute;
++    top: 100%;
++    left: 50%;
++    width: 4px;
++    height: 4px;
++    translate: -50% 0;
++    background: var(--pux-ink);
++  }
++}
++
++/* The pets dialog: the current pets as one row of small pixel cards (scrolling sideways if it overflows), each with a
++   remove button in its corner. The row keeps its height, so the picker below does not jump as pets come and go. */
++[data-slot="pux-pets-count"] {
++  font-family: var(--pux-pixel);
++  letter-spacing: 0.04em;
++}
++[data-slot="pux-pets-list"] {
++  display: flex;
++  gap: 10px;
++  min-height: 84px;
++  padding: 8px 8px 6px 0;
++  overflow-x: auto;
++  overflow-y: hidden;
++}
++[data-slot="pux-pets-empty"] {
++  display: flex;
++  flex: 1;
++  align-items: center;
++  justify-content: center;
++  border: 2px dashed color-mix(in srgb, var(--pux-ink) 40%, transparent);
++  font-size: 13px;
++  color: var(--text-weak);
++}
++[data-slot="pux-pets-item"] {
++  position: relative;
++  display: flex;
++  flex: none;
++  flex-direction: column;
++  align-items: center;
++  width: 64px;
++  height: 70px;
++  padding: 4px 3px 3px;
++  border: 2px solid var(--pux-ink);
++  box-shadow: 3px 3px 0 0 color-mix(in srgb, var(--text-strong) 22%, transparent);
++
++  img {
++    width: 40px;
++    height: 40px;
++    object-fit: contain;
++  }
++
++  span {
++    width: 100%;
++    overflow: hidden;
++    text-overflow: ellipsis;
++    white-space: nowrap;
++    text-align: center;
++    font-size: 11px;
++    color: var(--text-base);
++  }
++}
++/* In the pets dialog's picker, a hovered sprite shows a pixel + in its corner: clicking adds it. */
++[data-slot="pux-sprite-grid"][data-adding] > button:not(:disabled):hover::after {
++  content: "+";
++  position: absolute;
++  top: 2px;
++  right: 2px;
++  width: 16px;
++  height: 16px;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  border: 2px solid var(--pux-ink);
++  background: var(--v2-background-bg-accent, #e3350d);
++  font-family: var(--pux-pixel);
++  font-size: 13px;
++  line-height: 1;
++  color: #fff;
++}
++/* The × is two crossed 2px bars, centred whatever the font. */
++[data-slot="pux-pets-remove"] {
++  position: absolute;
++  top: -7px;
++  right: -7px;
++  width: 16px;
++  height: 16px;
++  padding: 0;
++  border: 2px solid var(--pux-ink);
++  background: var(--v2-background-bg-base, #fff);
++  color: var(--pux-ink);
++  cursor: pointer;
++
++  &::before,
++  &::after {
++    content: "";
++    position: absolute;
++    top: 50%;
++    left: 50%;
++    width: 8px;
++    height: 2px;
++    background: currentColor;
++    transform: translate(-50%, -50%) rotate(45deg);
++  }
++  &::after {
++    transform: translate(-50%, -50%) rotate(-45deg);
++  }
++  &:hover {
++    background: var(--v2-background-bg-accent, #e3350d);
++    color: #fff;
++  }
++}
++
 +@keyframes pux-hop {
 +  0%, 60%, 100% { transform: translateY(0); }
 +  70% { transform: translateY(-14px); }
@@ -4821,6 +5501,219 @@ index 0000000..18774bb
 +  }
 +}
 +`
+diff --git a/packages/gui-plugins/src/pokemon/trim.ts b/packages/gui-plugins/src/pokemon/trim.ts
+new file mode 100644
+index 0000000..a5d15e3
+--- /dev/null
++++ b/packages/gui-plugins/src/pokemon/trim.ts
+@@ -0,0 +1,68 @@
++import { createSignal } from "solid-js"
++
++const cache = new Map<string, Promise<string>>()
++
++/**
++ * A sprite cropped to its visible pixels, as a data URL; the original URL when it cannot be read. The pokimg sprites
++ * sit in square frames with uneven transparent margins, so uncropped ones stand at different heights and sizes on the
++ * same ground. Cropped, every pet's feet touch the ground and each fills its box the same way.
++ */
++export function trimSprite(url: string): Promise<string> {
++  const cached = cache.get(url)
++
++  if (cached) return cached
++  const trimmed = new Promise<string>((resolve) => {
++    const img = new Image()
++    img.decoding = "async"
++    img.onerror = () => resolve(url)
++    img.onload = () => {
++      try {
++        const { naturalWidth: w, naturalHeight: h } = img
++        const canvas = document.createElement("canvas")
++        canvas.width = w
++        canvas.height = h
++        const g = canvas.getContext("2d", { willReadFrequently: true })
++
++        if (!g) return resolve(url)
++        g.drawImage(img, 0, 0)
++        const { data } = g.getImageData(0, 0, w, h)
++        let x0 = w
++        let y0 = h
++        let x1 = -1
++        let y1 = -1
++
++        for (let y = 0; y < h; y++)
++          for (let x = 0; x < w; x++) {
++            if (data[(y * w + x) * 4 + 3]! <= 16) continue
++            if (x < x0) x0 = x
++            if (x > x1) x1 = x
++            if (y < y0) y0 = y
++            if (y > y1) y1 = y
++          }
++
++        if (x1 < 0) return resolve(url)
++        const out = document.createElement("canvas")
++        out.width = x1 - x0 + 1
++        out.height = y1 - y0 + 1
++        out.getContext("2d")?.drawImage(canvas, x0, y0, out.width, out.height, 0, 0, out.width, out.height)
++        resolve(out.toDataURL())
++      } catch {
++        // A canvas that cannot be read (a cross-origin sprite): keep the original.
++        resolve(url)
++      }
++    }
++    img.src = url
++  })
++  cache.set(url, trimmed)
++
++  return trimmed
++}
++
++/** The cropped sprite for a URL once it is ready (undefined until then), as a signal. */
++export function createTrimmed(url: string | undefined) {
++  const [src, setSrc] = createSignal<string>()
++
++  if (url) void trimSprite(url).then(setSrc)
++
++  return src
++}
+diff --git a/packages/gui-plugins/src/pokemon/walkers.tsx b/packages/gui-plugins/src/pokemon/walkers.tsx
+new file mode 100644
+index 0000000..bcec2eb
+--- /dev/null
++++ b/packages/gui-plugins/src/pokemon/walkers.tsx
+@@ -0,0 +1,133 @@
++import { createSignal, For, onCleanup, Show } from "solid-js"
++import { Portal } from "solid-js/web"
++import { usePlugin } from "@opencode/plugin/gui"
++import type definition from "./index"
++import { createPen, petNames, petsShown, removePetAt } from "./pen"
++import { displayName, SPRITES } from "./sprites"
++import { createTrimmed } from "./trim"
++
++/** Small sprites, so they read as tiny walkers on the chat box. */
++const SIZE = 32
++const HOP = [0, 3, 6, 7, 6, 3, 0, 1, 0]
++/** Room above the sprites for a speech bubble. */
++const HEADROOM = 26
++
++interface Ground {
++  readonly left: number
++  readonly top: number
++  readonly width: number
++}
++
++/** The visible chat box, and the stretch of its top edge to the right of the pills above it. */
++function measure(): Ground | undefined {
++  const box = [...document.querySelectorAll<HTMLElement>('[data-component="composer"]')]
++    .map((el) => el.getBoundingClientRect())
++    .find((r) => r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight)
++
++  if (!box) return undefined
++  // Walk to the right of the pills on the row just above the box, so no pill is covered.
++  let start = box.left + 12
++
++  // The plugin pills (partner, Add folder, FreeLLMAPI) and the activity chips beside them.
++  const pills = document.querySelectorAll<HTMLElement>('[data-composer-pill], [data-component="session-plugin-pills"]')
++
++  for (const pill of pills) {
++    const r = pill.getBoundingClientRect()
++
++    if (r.width > 0 && r.bottom <= box.top + 6 && r.bottom > box.top - 64 && r.left < box.right)
++      start = Math.max(start, r.right + 12)
++  }
++  const end = box.right - 12
++
++  if (end - start < SIZE * 3) return undefined
++
++  return { left: Math.round(start), top: Math.round(box.top), width: Math.round(end - start) }
++}
++
++/** A pet's sprite, cropped to its pixels so its feet rest on the ground; hidden until the crop is ready. */
++function Sprite(props: { name: string; transform: string }) {
++  const src = createTrimmed(SPRITES.get(props.name))
++
++  return (
++    <img
++      src={src()}
++      alt=""
++      draggable={false}
++      style={{ transform: props.transform, visibility: src() ? undefined : "hidden" }}
++    />
++  )
++}
++
++const same = (a: Ground | undefined, b: Ground | undefined) =>
++  a === b || (!!a && !!b && a.left === b.left && a.top === b.top && a.width === b.width)
++
++/**
++ * Your pets, small, walking back and forth on the top edge of the chat box to the right of the pills (the Pets pill
++ * among them opens the dialog to add, remove or hide them). Click a pet for a random reaction; right-click lets it go.
++ * A fixed layer over the page follows the box as it moves; only the pets take clicks.
++ */
++export function ChatWalkers() {
++  const ctx = usePlugin<typeof definition>()
++  const [ground, setGround] = createSignal<Ground | undefined>(undefined, { equals: same })
++  const names = () => (petsShown() ? petNames() : [])
++  const pen = createPen({
++    names,
++    width: () => ground()?.width ?? 0,
++    size: SIZE,
++    step: 2,
++    hop: HOP,
++    chatter: 0.002,
++  })
++
++  const follow = () => setGround(petsShown() ? measure() : undefined)
++  const timer = setInterval(follow, 100)
++  onCleanup(() => clearInterval(timer))
++
++  const letGo = (id: number) => {
++    const at = pen.pets.findIndex((p) => p.id === id)
++
++    if (at >= 0) removePetAt(at)
++  }
++
++  return (
++    <Show when={ground()}>
++      {(g) => (
++        <Portal>
++          <div
++            data-slot="pux-walkers"
++            style={{
++              left: `${g().left}px`,
++              // The sprites' feet rest on the box's 3px top border.
++              top: `${g().top + 2 - SIZE - HEADROOM}px`,
++              width: `${g().width}px`,
++              height: `${SIZE + HEADROOM}px`,
++            }}
++          >
++            <For each={pen.pets}>
++              {(pet) => (
++                <button
++                  type="button"
++                  data-slot="pux-walker"
++                  title={ctx.t("walkers.petTitle", { name: displayName(pet.name) })}
++                  aria-label={displayName(pet.name)}
++                  style={{ transform: `translate(${Math.round(pet.x + pet.jitter)}px, ${-pet.lift}px)` }}
++                  onClick={() => pen.poke(pet.id)}
++                  onContextMenu={(event) => {
++                    event.preventDefault()
++                    letGo(pet.id)
++                  }}
++                >
++                  <Show when={pet.bubble}>{(text) => <span data-slot="pux-pet-bubble">{text()}</span>}</Show>
++                  <Sprite
++                    name={pet.name}
++                    transform={`scale(${(pet.dir === 1 ? -1 : 1) * pet.scale[0]}, ${pet.scale[1]})`}
++                  />
++                </button>
++              )}
++            </For>
++          </div>
++        </Portal>
++      )}
++    </Show>
++  )
++}
 diff --git a/packages/gui-plugins/src/renderer.ts b/packages/gui-plugins/src/renderer.ts
 index 5c131e2..9580dd1 100644
 --- a/packages/gui-plugins/src/renderer.ts
