@@ -31,76 +31,86 @@ if ((Test-Port 3001) -and (Test-Port 5173) -and (Test-Path $AppExe)) {
 }
 
 # ── Loading screen ───────────────────────────────────────────────────────────
-# Warm paper, a breathing mark with a soft glow, a serif wordmark, one status line that cross-fades
-# between steps, and a thin sweeping progress bar.
-[xml]$xaml = @'
+# The app's pixel look: a square card with a hard 3px border and a stepped shadow, Pixelify Sans everywhere,
+# the partner hopping frame by frame like above the new-session wordmark, and a block loader that steps
+# along its track. Colors are the PuxCode theme's, light or dark as Windows is set.
+$dark = $false
+try { $dark = (Get-ItemPropertyValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' AppsUseLightTheme) -eq 0 } catch {}
+$P = if ($dark) {
+  @{ Bg = '#FF1D1F24'; Ink = '#FFF2F2F2'; Weak = '#FF9A9DA5'; Primary = '#FFFF4B2B'; OnPrimary = '#FF1D1F24'
+     Track = '#FF2A2D33'; Step = '#38F2F2F2'; Button = '#FF26292F'; Error = '#FFFF5C74' }
+} else {
+  @{ Bg = '#FFF6F4F0'; Ink = '#FF1C1B1F'; Weak = '#FF7D7A75'; Primary = '#FFE3350D'; OnPrimary = '#FFFFFFFF'
+     Track = '#FFE6E1D9'; Step = '#381C1B1F'; Button = '#FFFFFFFF'; Error = '#FFD1203A' }
+}
+
+$xamlText = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="PuxCode" Width="760" Height="500" WindowStyle="None" AllowsTransparency="True"
         Background="Transparent" WindowStartupLocation="CenterScreen" ResizeMode="NoResize" Topmost="True"
-        Opacity="0">
-  <Grid Margin="20">
-    <Border x:Name="Card" CornerRadius="22" BorderBrush="#FFE8E1D6" BorderThickness="1" RenderTransformOrigin="0.5,0.5">
-      <Border.RenderTransform><ScaleTransform x:Name="CardScale" ScaleX="0.96" ScaleY="0.96"/></Border.RenderTransform>
-      <Border.Background>
-        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-          <GradientStop Color="#FFFBF9F5" Offset="0"/>
-          <GradientStop Color="#FFF4F0E8" Offset="1"/>
-        </LinearGradientBrush>
-      </Border.Background>
-      <Border.Effect>
-        <DropShadowEffect BlurRadius="34" ShadowDepth="6" Direction="270" Opacity="0.18" Color="#FF5A4632"/>
-      </Border.Effect>
+        Opacity="0" FontFamily="Consolas" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        Typography.StandardLigatures="False" Typography.ContextualLigatures="False">
+  <Grid x:Name="Card" Margin="20" RenderTransformOrigin="0.5,0.5">
+    <Grid.RenderTransform><ScaleTransform x:Name="CardScale" ScaleX="0.96" ScaleY="0.96"/></Grid.RenderTransform>
+    <!-- The stepped shadow: the same box, 6px down and right. -->
+    <Border Background="{Step}" Margin="6,6,0,0"/>
+    <Border Background="{Bg}" BorderBrush="{Ink}" BorderThickness="3" Margin="0,0,6,6">
       <Grid>
-        <Button x:Name="CloseButton" Content="✕" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,14,16,0"
-                Width="30" Height="30" Background="Transparent" BorderThickness="0" Foreground="#FFADA69B"
-                FontSize="13" Cursor="Hand" ToolTip="Close"/>
+        <Button x:Name="CloseButton" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,12,14,0"
+                Width="30" Height="30" Background="Transparent" BorderThickness="0" Cursor="Hand" ToolTip="Close">
+          <TextBlock Text="X" FontSize="16" Foreground="{Weak}"/>
+        </Button>
 
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,8">
           <Grid Width="140" Height="140" HorizontalAlignment="Center">
-            <Ellipse x:Name="Glow" Width="96" Height="96" RenderTransformOrigin="0.5,0.5" Opacity="0.35">
-              <Ellipse.Fill>
-                <RadialGradientBrush>
-                  <GradientStop Color="#FFFF8A6E" Offset="0"/>
-                  <GradientStop Color="#00FF8A6E" Offset="1"/>
-                </RadialGradientBrush>
-              </Ellipse.Fill>
-              <Ellipse.RenderTransform><ScaleTransform x:Name="GlowScale" ScaleX="1" ScaleY="1"/></Ellipse.RenderTransform>
-            </Ellipse>
-            <Image x:Name="Logo" Width="104" Height="104" RenderTransformOrigin="0.5,0.5"
-                   RenderOptions.BitmapScalingMode="NearestNeighbor">
-              <Image.RenderTransform><ScaleTransform x:Name="LogoScale" ScaleX="1" ScaleY="1"/></Image.RenderTransform>
+            <!-- A flat pixel shadow under the partner, narrower while it is in the air. -->
+            <Rectangle x:Name="Shadow" Width="60" Height="6" VerticalAlignment="Bottom" Margin="0,0,0,2"
+                       Fill="{Step}" RenderTransformOrigin="0.5,0.5">
+              <Rectangle.RenderTransform><ScaleTransform x:Name="ShadowScale" ScaleX="1"/></Rectangle.RenderTransform>
+            </Rectangle>
+            <Image x:Name="Logo" Width="112" Height="112" RenderOptions.BitmapScalingMode="NearestNeighbor">
+              <Image.RenderTransform><TranslateTransform x:Name="LogoY" Y="0"/></Image.RenderTransform>
             </Image>
           </Grid>
 
-          <TextBlock x:Name="Wordmark" Text="PuxCode" Margin="0,10,0,0" HorizontalAlignment="Center" FontSize="40"
-                     FontFamily="Georgia" Foreground="#FF1F1D1A"/>
-          <TextBlock x:Name="Tagline" Text="A wild coding agent appeared!" Margin="0,6,0,0" HorizontalAlignment="Center"
-                     FontSize="15" FontFamily="Segoe UI" Foreground="#FF8A847B"/>
+          <TextBlock x:Name="Wordmark" Text="PuxCode" Margin="0,8,0,0" HorizontalAlignment="Center" FontSize="44"
+                     FontWeight="Bold" Foreground="{Ink}"/>
+          <TextBlock x:Name="Tagline" Text="A wild coding agent appeared!" Margin="0,4,0,0" HorizontalAlignment="Center"
+                     FontSize="15" Foreground="{Weak}"/>
 
-          <Grid x:Name="Track" Width="300" Height="4" Margin="0,40,0,0" HorizontalAlignment="Center" ClipToBounds="True">
-            <Border CornerRadius="2" Background="#FFEAE3D8"/>
-            <Border x:Name="Sweep" CornerRadius="2" Width="96" HorizontalAlignment="Left" Background="#FFE3350D">
-              <Border.RenderTransform><TranslateTransform x:Name="SweepX" X="-96"/></Border.RenderTransform>
-            </Border>
-          </Grid>
+          <!-- The block loader: a bordered track and a block that steps 24px at a time. -->
+          <Border Width="300" Height="20" Margin="0,34,0,0" HorizontalAlignment="Center" BorderBrush="{Ink}"
+                  BorderThickness="3" Background="{Track}">
+            <Grid ClipToBounds="True" Margin="2">
+              <Border x:Name="Sweep" Width="72" HorizontalAlignment="Left" Background="{Primary}">
+                <Border.RenderTransform><TranslateTransform x:Name="SweepX" X="-72"/></Border.RenderTransform>
+              </Border>
+            </Grid>
+          </Border>
 
-          <TextBlock x:Name="Status" Margin="0,18,0,0" HorizontalAlignment="Center" FontSize="15"
-                     FontFamily="Segoe UI" Foreground="#FF3D3934" Text="Getting things ready"/>
+          <TextBlock x:Name="Status" Margin="0,18,0,0" HorizontalAlignment="Center" FontSize="16"
+                     Foreground="{Ink}" Text="Getting things ready"/>
           <TextBlock x:Name="Detail" Margin="0,6,0,0" HorizontalAlignment="Center" MaxWidth="560" FontSize="12"
-                     FontFamily="Segoe UI" Foreground="#FFADA69B" TextTrimming="CharacterEllipsis" Text="Step 1 of 4"/>
+                     Foreground="{Weak}" TextTrimming="CharacterEllipsis" Text="Step 1 of 4"/>
 
           <StackPanel x:Name="Actions" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,22,0,0"
                       Visibility="Collapsed">
-            <Button x:Name="LogButton" Cursor="Hand" Margin="0,0,10,0" BorderThickness="0" Background="Transparent">
-              <Border CornerRadius="18" BorderBrush="#FFD8D0C3" BorderThickness="1" Padding="18,8" Background="#FFFFFFFF">
-                <TextBlock Text="View log" FontSize="13" FontFamily="Segoe UI" Foreground="#FF3D3934"/>
-              </Border>
+            <Button x:Name="LogButton" Cursor="Hand" Margin="0,0,14,0" BorderThickness="0" Background="Transparent">
+              <Grid>
+                <Border Background="{Step}" Margin="4,4,0,0"/>
+                <Border BorderBrush="{Ink}" BorderThickness="3" Padding="16,6" Background="{Button}" Margin="0,0,4,4">
+                  <TextBlock Text="View log" FontSize="14" Foreground="{Ink}"/>
+                </Border>
+              </Grid>
             </Button>
             <Button x:Name="RetryButton" Cursor="Hand" BorderThickness="0" Background="Transparent">
-              <Border CornerRadius="18" Padding="18,8" Background="#FFE3350D">
-                <TextBlock Text="Try again" FontSize="13" FontFamily="Segoe UI" Foreground="#FFFFFFFF"/>
-              </Border>
+              <Grid>
+                <Border Background="{Step}" Margin="4,4,0,0"/>
+                <Border BorderBrush="{Ink}" BorderThickness="3" Padding="16,6" Background="{Primary}" Margin="0,0,4,4">
+                  <TextBlock Text="Try again" FontSize="14" Foreground="{OnPrimary}"/>
+                </Border>
+              </Grid>
             </Button>
           </StackPanel>
         </StackPanel>
@@ -109,60 +119,55 @@ if ((Test-Port 3001) -and (Test-Port 5173) -and (Test-Path $AppExe)) {
   </Grid>
 </Window>
 '@
+foreach ($key in $P.Keys) { $xamlText = $xamlText.Replace("{$key}", $P[$key]) }
+[xml]$xaml = $xamlText
 
 $window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
 $ui = @{}
-foreach ($name in 'Wordmark', 'Tagline', 'Card', 'CardScale', 'CloseButton', 'Glow', 'GlowScale', 'Logo', 'LogoScale', 'Sweep', 'SweepX', 'Status', 'Detail', 'Actions', 'LogButton', 'RetryButton') {
+foreach ($name in 'Wordmark', 'Tagline', 'Card', 'CardScale', 'CloseButton', 'Shadow', 'ShadowScale', 'Logo', 'LogoY', 'Sweep', 'SweepX', 'Status', 'Detail', 'Actions', 'LogButton', 'RetryButton') {
   $ui[$name] = $window.FindName($name)
 }
 # A random partner from the bundled pokimg sprites; falls back to the Poke Ball icon.
 $sprites = @(Get-ChildItem (Join-Path $Root 'assets\pokimg\images') -Filter *.png -ErrorAction SilentlyContinue)
 $spritePath = if ($sprites) { ($sprites | Get-Random).FullName } else { Join-Path $Root 'assets\puxcode-512.png' }
 $ui.Logo.Source = New-Object System.Windows.Media.Imaging.BitmapImage (New-Object Uri $spritePath)
-# Pixel type for the wordmark and tagline, loaded straight from the bundled font file.
+# Pixel type for every line, as in the app, loaded straight from the bundled font file (Consolas until then).
 $fontDir = Join-Path $Root 'assets\fonts'
 if (Test-Path (Join-Path $fontDir 'PixelifySans.ttf')) {
-  $pixel = New-Object System.Windows.Media.FontFamily ((New-Object Uri ($fontDir + '\')).AbsoluteUri + '#Pixelify Sans')
-  $ui.Wordmark.FontFamily = $pixel
-  $ui.Tagline.FontFamily = $pixel
+  $window.FontFamily = New-Object System.Windows.Media.FontFamily ((New-Object Uri ($fontDir + '\')).AbsoluteUri + '#Pixelify Sans')
 }
 $window.Add_MouseLeftButtonDown({ $window.DragMove() })
 $ui.CloseButton.Add_Click({ $window.Close() })
 $ui.LogButton.Add_Click({ Start-Process notepad.exe $Log })
 
 $brush = { param($hex) [System.Windows.Media.BrushConverter]::new().ConvertFromString($hex) }
-$ease = New-Object System.Windows.Media.Animation.SineEase
-$ease.EasingMode = 'EaseInOut'
-
-# A looping animation of one property, back and forth.
-function Start-Loop($target, $property, [double]$from, [double]$to, [double]$seconds) {
-  $a = New-Object System.Windows.Media.Animation.DoubleAnimation $from, $to, ([System.Windows.Duration]::new([TimeSpan]::FromSeconds($seconds)))
-  $a.AutoReverse = $true
+# A looping frame-by-frame animation: each value holds until the next, like a sprite sheet (CSS steps()).
+function Start-Frames($target, $property, [double]$seconds, [object[]]$frames) {
+  $a = New-Object System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames
+  $a.Duration = [System.Windows.Duration]::new([TimeSpan]::FromSeconds($seconds))
   $a.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
-  $a.EasingFunction = $ease
+  foreach ($f in $frames) {
+    $time = [System.Windows.Media.Animation.KeyTime]::FromTimeSpan([TimeSpan]::FromSeconds([double]$f[0]))
+    [void]$a.KeyFrames.Add((New-Object System.Windows.Media.Animation.DiscreteDoubleKeyFrame ([double]$f[1]), $time))
+  }
   $target.BeginAnimation($property, $a)
 }
 
 function Start-Ambient {
-  # The mark breathes; its glow swells a little more, a beat behind.
-  Start-Loop $ui.LogoScale ([System.Windows.Media.ScaleTransform]::ScaleXProperty) 1.0 1.05 1.4
-  Start-Loop $ui.LogoScale ([System.Windows.Media.ScaleTransform]::ScaleYProperty) 1.0 1.05 1.4
-  Start-Loop $ui.GlowScale ([System.Windows.Media.ScaleTransform]::ScaleXProperty) 1.0 1.45 1.4
-  Start-Loop $ui.GlowScale ([System.Windows.Media.ScaleTransform]::ScaleYProperty) 1.0 1.45 1.4
-  Start-Loop $ui.Glow ([System.Windows.UIElement]::OpacityProperty) 0.25 0.55 1.4
-  # The progress bar sweeps across its track and back.
-  $ui.Sweep.Background = & $brush '#FFE3350D'
-  $sweep = New-Object System.Windows.Media.Animation.DoubleAnimation -96, 300, ([System.Windows.Duration]::new([TimeSpan]::FromSeconds(1.6)))
-  $sweep.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
-  $sweep.EasingFunction = $ease
-  $ui.SweepX.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $sweep)
+  # The partner hops (a big jump, a small one, a rest), and its shadow narrows while it is in the air.
+  Start-Frames $ui.LogoY ([System.Windows.Media.TranslateTransform]::YProperty) 1.6 @(
+    @(0, 0), @(0.96, -14), @(1.12, 0), @(1.28, -6), @(1.40, 0))
+  Start-Frames $ui.ShadowScale ([System.Windows.Media.ScaleTransform]::ScaleXProperty) 1.6 @(
+    @(0, 1), @(0.96, 0.6), @(1.12, 1), @(1.28, 0.8), @(1.40, 1))
+  # The loader block steps 24px at a time across its track, then starts over.
+  $ui.Sweep.Background = & $brush $P.Primary
+  $frames = for ($i = 0; $i -le 16; $i++) { , @(($i * 0.1), (-72 + $i * 24)) }
+  Start-Frames $ui.SweepX ([System.Windows.Media.TranslateTransform]::XProperty) 1.7 $frames
 }
 
 function Stop-Ambient {
-  foreach ($p in [System.Windows.Media.ScaleTransform]::ScaleXProperty, [System.Windows.Media.ScaleTransform]::ScaleYProperty) {
-    $ui.LogoScale.BeginAnimation($p, $null); $ui.GlowScale.BeginAnimation($p, $null)
-  }
-  $ui.Glow.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $null)
+  $ui.LogoY.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $null)
+  $ui.ShadowScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $null)
   $ui.SweepX.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $null)
 }
 
@@ -214,7 +219,7 @@ function Start-Puxcode {
     -RedirectStandardOutput $Log -RedirectStandardError $ErrLog `
     -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $Root 'puxcode.ps1')`"", '-Headless')
   $ui.Actions.Visibility = 'Collapsed'
-  $ui.Status.Foreground = & $brush '#FF3D3934'
+  $ui.Status.Foreground = & $brush $P.Ink
   Start-Ambient
   Set-Status $Steps[0] 'Step 1 of 4'
 }
@@ -224,14 +229,14 @@ function Show-Failure([string]$Message) {
   Stop-Ambient
   $ui.SweepX.X = 0
   $ui.Sweep.Width = 300
-  $ui.Sweep.Background = & $brush '#FFC2413A'
-  $ui.Status.Foreground = & $brush '#FFC2413A'
+  $ui.Sweep.Background = & $brush $P.Error
+  $ui.Status.Foreground = & $brush $P.Error
   Set-Status "Couldn't finish: $($Steps[$script:step].ToLower())" $Message
   $ui.Actions.Visibility = 'Visible'
 }
 
 $ui.RetryButton.Add_Click({
-  $ui.Sweep.Width = 96
+  $ui.Sweep.Width = 72
   Start-Puxcode
   $timer.Start()
 })
