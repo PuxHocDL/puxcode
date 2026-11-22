@@ -43,10 +43,33 @@ function serviceFromFile() {
   };
 }
 
+async function syncProviderKey(service, list, integrationID, label, key) {
+  if (!key) return;
+  const credentials = (list.data ?? list).filter((c) => c.integrationID === integrationID);
+  const active = credentials.find((c) => c.active);
+  if (active?.value?.key === key) {
+    console.log(`    OpenCode already uses the current ${label} key`);
+    return;
+  }
+
+  await service.api('POST', '/api/credential', {
+    integrationID,
+    label: `${label} (puxcode)`,
+    value: { type: 'key', key },
+    activate: true,
+  });
+  for (const stale of credentials) {
+    await service.api('DELETE', `/api/credential/${encodeURIComponent(stale.id)}`);
+  }
+  console.log(`    OpenCode now uses the current ${label} key${credentials.length ? ` (replaced ${credentials.length} old)` : ''}`);
+}
+
 async function main() {
-  const key = JSON.parse(fs.readFileSync(path.join(dataHome, 'opencode', 'auth.json'), 'utf8')).freellmapi?.key;
-  if (!key) {
-    console.error('    ✗ auth.json has no FreeLLMAPI key; run puxcode to connect OpenCode first.');
+  const authJson = JSON.parse(fs.readFileSync(path.join(dataHome, 'opencode', 'auth.json'), 'utf8'));
+  const key = authJson.freellmapi?.key;
+  const copilotKey = authJson['copilot-proxy']?.key;
+  if (!key && !copilotKey) {
+    console.error('    ✗ auth.json has no FreeLLMAPI or Copilot Proxy key; run puxcode to connect OpenCode first.');
     return 1;
   }
 
@@ -78,16 +101,8 @@ async function main() {
     await sleep(2000);
   }
 
-  const credentials = (list.data ?? list).filter((c) => c.integrationID === 'freellmapi');
-  const active = credentials.find((c) => c.active);
-  if (active?.value?.key === key) {
-    console.log('    OpenCode already uses the current FreeLLMAPI key');
-    return 0;
-  }
-
-  await service.api('POST', '/api/credential', { integrationID: 'freellmapi', label: 'FreeLLMAPI (puxcode)', value: { type: 'key', key }, activate: true });
-  for (const stale of credentials) await service.api('DELETE', `/api/credential/${encodeURIComponent(stale.id)}`);
-  console.log(`    OpenCode now uses the current FreeLLMAPI key${credentials.length ? ` (replaced ${credentials.length} old)` : ''}`);
+  await syncProviderKey(service, list, 'freellmapi', 'FreeLLMAPI', key);
+  await syncProviderKey(service, list, 'copilot-proxy', 'GitHub Copilot Proxy', copilotKey);
   return 0;
 }
 

@@ -20,7 +20,8 @@ param(
   [switch]$InstallOnly,
   [switch]$NoShortcut,
   [switch]$Headless,
-  [switch]$Web
+  [switch]$Web,
+  [switch]$CopilotAuth
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,14 +34,17 @@ $Deps = Join-Path $Root '.deps'
 
 # Pinned versions, so everyone runs the same thing.
 $Pins = @{
-  FreeLLMAPIRepo = 'https://github.com/tashfeenahmed/freellmapi.git'
-  FreeLLMAPIRef  = '7ad9097f'
-  OpenCodeRepo   = 'https://github.com/sst/opencode.git'
-  OpenCodeTag    = 'v2.3.2'
-  Bun            = '1.4.4'
+  FreeLLMAPIRepo   = 'https://github.com/tashfeenahmed/freellmapi.git'
+  FreeLLMAPIRef    = '7ad9097f'
+  CopilotProxyRepo = 'https://github.com/Jer-y/copilot-proxy.git'
+  CopilotProxyRef  = 'ade88210'
+  OpenCodeRepo     = 'https://github.com/sst/opencode.git'
+  OpenCodeTag      = 'v2.3.2'
+  Bun              = '1.4.4'
 }
 
 $FreeLLMAPI = Join-Path $Deps 'freellmapi'
+$CopilotProxy = Join-Path $Deps 'copilot-proxy'
 $OpenCode = Join-Path $Deps 'opencode'
 $Skills = Join-Path $Root 'config\skills'
 $Pokimg = Join-Path $Root 'assets\pokimg'
@@ -128,16 +132,32 @@ function Show-SetupGuide($Status) {
   }
 }
 
+function Test-CopilotAuth {
+  $dataDir = if ($env:COPILOT_PROXY_DATA_DIR) { $env:COPILOT_PROXY_DATA_DIR } else { Join-Path $env:LOCALAPPDATA 'copilot-proxy' }
+  $tokenFile = Join-Path $dataDir 'github_token'
+  if ((Test-Path $tokenFile) -and ((Get-Content -Raw $tokenFile -ErrorAction SilentlyContinue).Trim().Length -gt 0)) {
+    return $true
+  }
+  $accountsFile = Join-Path $dataDir 'accounts.json'
+  $tokensDir = Join-Path $dataDir 'tokens'
+  if ((Test-Path $accountsFile) -and (Test-Path $tokensDir)) {
+    $anyToken = Get-ChildItem $tokensDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 }
+    if ($anyToken) { return $true }
+  }
+  return $false
+}
+
 function Show-OpenCodeTips {
   Write-Host ""
   Write-Host "  In OpenCode" -ForegroundColor White
   Write-Host "    Add folder        pill above the chat: start a session in any folder (or type /folder)"
   Write-Host "    Quota             pill above the chat: FreeLLMAPI's dashboard beside the chat (sign in once)"
-  Write-Host "    /models           pick a model           /quota            open the Quota tab"
-  Write-Host "    /free-quota       quota as text          /memory           view or save persistent project memories"
-  Write-Host "    /ponytail [level] lazy senior dev mode   /ponytail-review  deep bug/security/bloat review"
-  Write-Host "    /ponytail-audit   whole-repo audit       /commit           smart conventional commit"
-  Write-Host "    /rmslop           clean AI code slop     36 skills + memory & token-saving plugins active"
+  Write-Host "    /models           pick FreeLLMAPI or GitHub Copilot models   /quota           open the Quota tab"
+  Write-Host "    /copilot-models   list live GitHub Copilot models            /copilot-quota   Copilot plan & quota"
+  Write-Host "    /free-quota       FreeLLMAPI quota as text                   /memory          project memory"
+  Write-Host "    /ponytail [level] lazy senior dev mode                       /ponytail-review deep bug/security review"
+  Write-Host "    /ponytail-audit   whole-repo audit                           /commit          smart conventional commit"
+  Write-Host "    /rmslop           clean AI code slop                         36 skills + memory & guardrails active"
 }
 
 # A PuxCode shortcut on the desktop: launcher.vbs shows a loading screen, starts everything hidden,
@@ -167,6 +187,7 @@ if ($Stop) {
   Stop-PortOwner 4096 'OpenCode web'
   Stop-PortOwner 5173 'FreeLLMAPI dashboard'
   Stop-PortOwner 3001 'FreeLLMAPI'
+  Stop-PortOwner 4399 'Copilot Proxy'
   exit 0
 }
 
@@ -199,6 +220,20 @@ if ($Rebuild -or -not (Test-Path (Join-Path $FreeLLMAPI 'node_modules'))) {
   try {
     Invoke-Native 'npm install (FreeLLMAPI)' { npm install --no-audit --no-fund }
     Invoke-Native 'Building the FreeLLMAPI CLI' { npm run build -w cli }
+  } finally { Pop-Location }
+}
+Write-Note 'installed'
+
+# ── 2b. GitHub Copilot Proxy (Jer-y/copilot-proxy) ───────────────────────────
+Write-Step 'GitHub Copilot Proxy (Jer-y/copilot-proxy)'
+if (-not (Test-Path (Join-Path $CopilotProxy '.git'))) {
+  Invoke-Native 'Cloning Jer-y/copilot-proxy' { git clone --filter=blob:none $Pins.CopilotProxyRepo $CopilotProxy }
+  Invoke-Native 'Checking out copilot-proxy' { git -C $CopilotProxy -c advice.detachedHead=false checkout $Pins.CopilotProxyRef }
+}
+if ($Rebuild -or -not (Test-Path (Join-Path $CopilotProxy 'node_modules'))) {
+  Push-Location $CopilotProxy
+  try {
+    Invoke-Native 'bun install (copilot-proxy)' { bun install }
   } finally { Pop-Location }
 }
 Write-Note 'installed'
@@ -293,6 +328,27 @@ if (Test-Port 3001) {
 }
 Invoke-Native 'Connecting OpenCode to FreeLLMAPI' { node (Join-Path $Root 'tools\connect-freellmapi.mjs') --freellmapi $FreeLLMAPI --scripts $Scripts }
 
+# ── 6b. Start GitHub Copilot Proxy (port 4399) and connect OpenCode to it ────
+Write-Step 'GitHub Copilot Proxy (port 4399)'
+if ($CopilotAuth) {
+  Push-Location $CopilotProxy
+  try {
+    Invoke-Native 'Authenticating GitHub Copilot' { bun run ./src/main.ts auth }
+  } finally { Pop-Location }
+}
+if (Test-Port 4399) {
+  Write-Note 'already running on port 4399'
+  Invoke-Native 'Connecting OpenCode to Copilot Proxy' { node (Join-Path $Root 'tools\connect-copilot-proxy.mjs') --copilot-proxy $CopilotProxy --optional }
+} elseif (Test-CopilotAuth) {
+  $cpDir = $CopilotProxy.Replace("'", "''")
+  $cpLog = (Join-Path $Deps 'copilot-proxy.log').Replace("'", "''")
+  Start-Process powershell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', "Set-Location -LiteralPath '$cpDir'; bun run ./src/main.ts start --preset personal *> '$cpLog'")
+  Write-Note 'running in the background on http://127.0.0.1:4399 (log: .deps\copilot-proxy.log)'
+  Invoke-Native 'Connecting OpenCode to Copilot Proxy' { node (Join-Path $Root 'tools\connect-copilot-proxy.mjs') --copilot-proxy $CopilotProxy --optional }
+} else {
+  Write-Note 'not signed in yet — to turn your VS Code GitHub Copilot into an API for PuxCode, run: .\puxcode -CopilotAuth'
+}
+
 # ── 7. First-time setup guide ────────────────────────────────────────────────
 $status = node (Join-Path $Root 'tools\setup-status.mjs') --freellmapi $FreeLLMAPI | ConvertFrom-Json
 $setupDone = $status.account -and $status.keys -gt 0
@@ -311,7 +367,9 @@ if (-not $Web) {
   $running = Get-Process PuxCode -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $AppExe }
   if (-not $NoBrowser) {
     # A second start of an open app just brings its window forward (the app holds a single-instance lock).
-    Start-Process -FilePath $AppExe -WorkingDirectory $AppDir
+    # Redirect stderr so Electron's temporary second-instance GPU cache lock message does not print to the console.
+    Start-Process -FilePath $AppExe -WorkingDirectory $AppDir `
+      -RedirectStandardError (Join-Path $Deps 'desktop-app.err.log')
     Write-Note $(if ($running) { 'already open, brought to the front' } else { 'opening' })
   }
   # The app's own background service holds OpenCode's credentials; once it answers, make sure it has FreeLLMAPI's

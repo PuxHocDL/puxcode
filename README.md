@@ -3,6 +3,7 @@
 One command for a coding agent that runs on **free LLMs**:
 
 - **[FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi)** pools the free tiers of dozens of providers (Gemini, Groq, Cerebras, OpenRouter…) behind one API and switches models when one runs out of quota.
+- **[Jer-y/copilot-proxy](https://github.com/Jer-y/copilot-proxy)** turns your VS Code GitHub Copilot subscription into a local OpenAI + Anthropic compatible API server (`http://127.0.0.1:4399` supporting `/v1/chat/completions`, `/v1/responses`, and `/v1/messages` with multi-account routing, streaming, and WebSocket) and plugs every Copilot model (`claude-sonnet-4.5`, `claude-opus-4.6`, `gpt-5`, `gpt-5-codex`, `gpt-4.1`, `gemini-2.5-pro`, `o3-mini`…) straight into PuxCode.
 - **PuxCode**, a real Windows desktop app: [OpenCode](https://github.com/sst/opencode) Desktop 2.3.2 (Electron), rebuilt from source under its own name and a pixel Poké Ball icon, with these additions:
   - **Pixel partner theme**: a Pokédex color theme, pixel type on the app's chrome, chat and composer framed like a handheld RPG text box, and a partner Pokémon that answers beside you and hops above the new-session wordmark. Pick it from the partner pill or `/partner` (898 sprites).
   - **FreeLLMAPI**: a pill above the chat (or Ctrl+Alt+Q) that shows or hides FreeLLMAPI's own dashboard beside the conversation, with every model's quota, usage and keys.
@@ -80,10 +81,12 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | **Add folder** pill, or `/folder` | Start a session in any folder |
 | **Partner** pill (its name), or `/partner` | Choose the Pokémon that answers beside you, or a random one |
 | **FreeLLMAPI** pill, `/quota` or Ctrl+Alt+Q | Show or hide FreeLLMAPI's dashboard beside the chat: models, quota, usage, keys |
-| `/models` | Pick a model |
-| `/free-models` | List the models that work right now |
-| `/free-models-sync` | Refresh the model list after adding keys |
-| `/free-quota` | Quota as text |
+| `/models` | Pick a model (from `freellmapi/*` or `copilot-proxy/*`) |
+| `/copilot-models [--sync]` | List live GitHub Copilot models from `copilot-proxy` (add `--sync` to refresh `opencode.json`) |
+| `/copilot-quota` | Show your GitHub Copilot plan and remaining quota snapshots |
+| `/free-models` | List the FreeLLMAPI models that work right now |
+| `/free-models-sync` | Refresh the FreeLLMAPI model list after adding keys |
+| `/free-quota` | FreeLLMAPI quota as text |
 | `/ponytail [lite \| full \| ultra \| off]` | Switch Ponytail lazy senior dev intensity level (default: `full`) |
 | `/ponytail-review [target]` | Deep senior-dev review of current diff/branch (bugs, security, load, missing tests, bloat) |
 | `/ponytail-audit [path]` | Whole-repo architecture, bug, security and bloat audit, ranked by priority |
@@ -97,7 +100,8 @@ Skills and MCP tools load on their own when a task needs them.
 ## Options
 
 ```powershell
-.\puxcode -Stop         # stop the PuxCode app, OpenCode web and FreeLLMAPI
+.\puxcode -CopilotAuth  # authenticate your VS Code GitHub Copilot via device flow and connect copilot-proxy
+.\puxcode -Stop         # stop the PuxCode app, OpenCode web, FreeLLMAPI and Copilot Proxy
 .\puxcode -Web          # OpenCode web in the browser instead of the desktop app
 .\puxcode -Rebuild      # reinstall dependencies and rebuild OpenCode and the app
 .\puxcode -InstallOnly  # install and configure, start nothing
@@ -114,6 +118,7 @@ Skills and MCP tools load on their own when a task needs them.
 | OpenCode web (`-Web`) | http://127.0.0.1:4096 (password in `.deps\opencode-password.txt`) |
 | FreeLLMAPI API | http://localhost:3001 |
 | FreeLLMAPI dashboard | http://localhost:5173 |
+| GitHub Copilot Proxy | http://127.0.0.1:4399 (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/diagnostics`) |
 
 Everything listens on your machine only. OpenCode's configuration lives in `%USERPROFILE%\.config\opencode\`. puxcode only **adds** to it (MCP servers, commands, skills) and never removes your own settings. `AGENTS.md` is created only when you have none.
 
