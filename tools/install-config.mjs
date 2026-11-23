@@ -138,8 +138,17 @@ if (SKILLS_SRC && fs.existsSync(SKILLS_SRC)) {
   fs.mkdirSync(SKILLS, { recursive: true });
   const installed = [];
   const skipped = [];
+  // Every installed skill's description rides along in each request, so niche ones stay out unless asked for.
+  const OPTIONAL = new Set(['algorithmic-art', 'slack-gif-creator', 'canvas-design', 'brand-guidelines', 'theme-factory', 'internal-comms', 'academy-guide', 'discernment-nudge']);
+  const allSkills = process.env.PUXCODE_ALL_SKILLS === '1';
   for (const name of fs.readdirSync(base)) {
     const src = path.join(base, name);
+    if (OPTIONAL.has(name) && !allSkills) {
+      const old = path.join(SKILLS, name);
+      if (fs.existsSync(path.join(old, '.puxcode'))) fs.rmSync(old, { recursive: true, force: true });
+      skipped.push(`${name} (optional, set PUXCODE_ALL_SKILLS=1)`);
+      continue;
+    }
     const license = path.join(src, 'LICENSE.txt');
     if (!fs.existsSync(path.join(src, 'SKILL.md'))) continue;
     const licenseText = fs.existsSync(license) ? fs.readFileSync(license, 'utf8') : '';

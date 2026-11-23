@@ -1,0 +1,31 @@
+{
+  "name": "puxcode",
+  "displayName": "PuxCode",
+  "description": "Launch and stop PuxCode, a coding agent on free LLMs (FreeLLMAPI + GitHub Copilot proxy), from VS Code.",
+  "version": "1.0.0",
+  "publisher": "puxhocdl",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/PuxHocDL/puxcode.git" },
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Other", "AI"],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "commands": [
+      { "command": "puxcode.start", "title": "PuxCode: Start" },
+      { "command": "puxcode.web", "title": "PuxCode: Start Web UI" },
+      { "command": "puxcode.copilotAuth", "title": "PuxCode: Sign in to GitHub Copilot" },
+      { "command": "puxcode.stop", "title": "PuxCode: Stop" }
+    ],
+    "configuration": {
+      "title": "PuxCode",
+      "properties": {
+        "puxcode.repoPath": {
+          "type": "string",
+          "default": "",
+          "description": "Folder holding puxcode.ps1. Empty: the open workspace folder, or a clone of https://github.com/PuxHocDL/puxcode."
+        }
+      }
+    }
+  }
+}

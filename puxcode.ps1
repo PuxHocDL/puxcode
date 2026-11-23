@@ -157,7 +157,7 @@ function Show-OpenCodeTips {
   Write-Host "    /free-quota       FreeLLMAPI quota as text                   /memory          project memory"
   Write-Host "    /ponytail [level] lazy senior dev mode                       /ponytail-review deep bug/security review"
   Write-Host "    /ponytail-audit   whole-repo audit                           /commit          smart conventional commit"
-  Write-Host "    /rmslop           clean AI code slop                         36 skills + memory & guardrails active"
+  Write-Host "    /rmslop           clean AI code slop                         skills + memory & guardrails active"
 }
 
 # A PuxCode shortcut on the desktop: launcher.vbs shows a loading screen, starts everything hidden,

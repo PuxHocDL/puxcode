@@ -19,7 +19,7 @@ One command for a coding agent that runs on **free LLMs**:
   - **Project Memory (`project_memory` tool & `/memory`)**: cross-session project memory and user profile store (`~/.config/opencode/memory/memories.json`, inspired by [opencode-mem](https://github.com/tickernelz/opencode-mem) & [open-mem](https://github.com/clopca/open-mem)) with automatic secret redaction and context recall on every session.
   - **Git Notes Memory (`git_notes_memory` tool)**: adapted from [opencode-git-memory](https://github.com/mcmunder/opencode-git-memory) — attaches and recalls technical decisions directly on Git commits (`refs/notes/opencode`) so memory travels with your branches.
   - **Skill Management (`skill_management` tool)**: from [opencode-skill-management](https://github.com/sogeisetsu/opencode-skill-management) — list, inspect, enable or disable installed skills dynamically.
-- **36 Bundled Skills** (from [anthropics/skills](https://github.com/anthropics/skills), [obra/superpowers](https://github.com/obra/superpowers), and [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail)): Test-Driven Development (TDD), systematic debugging, brainstorming, writing & executing plans, parallel subagent dispatching, git worktrees, code review, Word, Excel, PowerPoint, PDF, front-end design, MCP servers, web app testing…
+- **Bundled Skills** (from [anthropics/skills](https://github.com/anthropics/skills), [obra/superpowers](https://github.com/obra/superpowers), [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), [mattpocock/skills](https://github.com/mattpocock/skills) and [wshobson/agents](https://github.com/wshobson/agents); MIT / Apache-2.0). To save tokens, 8 niche skills (art, GIF, branding, themes, internal comms, Academy, discernment, canvas) stay out of every request unless you set `PUXCODE_ALL_SKILLS=1` before running puxcode: Test-Driven Development (TDD), systematic debugging, brainstorming, writing & executing plans, parallel subagent dispatching, git worktrees, code review, Word, Excel, PowerPoint, PDF, front-end design, MCP servers, web app testing…
 - **MCP tools**: Playwright (drives a real browser) and Context7 (current library docs).
 - **AGENTS.md**: a working agreement that makes the agent read before it edits, verify before it claims done, save key discoveries to memory, and ask before anything hard to undo.
 
@@ -126,6 +126,10 @@ Skills and MCP tools load on their own when a task needs them.
 
 Everything listens on your machine only. OpenCode's configuration lives in `%USERPROFILE%\.config\opencode\`. puxcode only **adds** to it (MCP servers, commands, skills) and never removes your own settings. `AGENTS.md` is created only when you have none.
 
+## VS Code extension
+
+`vscode-extension/` adds **PuxCode: Start / Start Web UI / Sign in to GitHub Copilot / Stop** to the command palette. Build it with `npx @vscode/vsce package` inside that folder and publish with `npx @vscode/vsce publish`.
+
 ## Troubleshooting
 
 - **"Port 3001 is taken by another FreeLLMAPI"**: another FreeLLMAPI copy is running. Close its window and run `.\puxcode` again.
@@ -154,7 +158,7 @@ patches/                    OpenCode 2.3.2 patch (FreeLLMAPI and Add folder plug
 config/scripts/             model filter, quota as text
 config/commands/            /free-models, /free-quota, /memory, /commit, /rmslop, /ponytail…
 config/plugins/             OpenCode V2 plugins: ponytail, slim-context, tool-guardrails, project-memory, git-memory, skill-management
-config/skills/              36 bundled skills (Ponytail, Superpowers TDD/debugging/planning/review, Anthropic Office/PDF/MCP/Web)
+config/skills/              bundled skills (Ponytail, Superpowers TDD/debugging/planning/review, Anthropic Office/PDF/MCP/Web)
 config/AGENTS.md            working agreement for the agent
 tools/                      config installer, OpenCode ↔ FreeLLMAPI connection and key sync, setup status
 ```

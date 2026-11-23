@@ -1,3 +1,5 @@
 # Everything puxcode downloads and builds (FreeLLMAPI, OpenCode, the local OpenCode password)
 .deps/
 *.log
+
+vscode-extension/*.vsix
