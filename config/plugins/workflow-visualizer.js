@@ -13,6 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 const WORKFLOW_VIS_DIR = '__WORKFLOW_VIS_DIR__';
+const RUST_BIN_DIR = '__RUST_BIN_DIR__';
+const RUST_SERVER_EXE = path.join(RUST_BIN_DIR, process.platform === 'win32' ? 'puxcode-workflow.exe' : 'puxcode-workflow');
 const SERVER_PATH = path.join(WORKFLOW_VIS_DIR, 'server.mjs');
 const PORT = Number(process.env.PUXCODE_WORKFLOW_PORT || 4398);
 
@@ -112,14 +114,25 @@ function isPortListening(port) {
 
 async function ensureServerRunning() {
   if (await isPortListening(PORT)) return true;
-  if (!fs.existsSync(SERVER_PATH)) return false;
-  const child = spawn('node', [SERVER_PATH], {
-    cwd: WORKFLOW_VIS_DIR,
-    windowsHide: true,
-    stdio: 'ignore',
-    detached: true,
-  });
-  child.unref();
+  if (fs.existsSync(RUST_SERVER_EXE)) {
+    const child = spawn(RUST_SERVER_EXE, [], {
+      cwd: RUST_BIN_DIR,
+      windowsHide: true,
+      stdio: 'ignore',
+      detached: true,
+    });
+    child.unref();
+  } else if (fs.existsSync(SERVER_PATH)) {
+    const child = spawn('node', [SERVER_PATH], {
+      cwd: WORKFLOW_VIS_DIR,
+      windowsHide: true,
+      stdio: 'ignore',
+      detached: true,
+    });
+    child.unref();
+  } else {
+    return false;
+  }
   for (let i = 0; i < 10; i++) {
     await new Promise((r) => setTimeout(r, 250));
     if (await isPortListening(PORT)) return true;

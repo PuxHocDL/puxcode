@@ -27,6 +27,7 @@ const FREELLMAPI = path.resolve(arg('--freellmapi') ?? path.join(ROOT, '.deps', 
 const SKILLS_SRC = path.resolve(arg('--skills') ?? path.join(ROOT, 'config', 'skills'));
 const OFFICE_SDK_DIR = path.resolve(arg('--office-sdk') ?? path.join(ROOT, 'tools', 'office-sdk'));
 const WORKFLOW_VIS_DIR = path.resolve(arg('--workflow-vis') ?? path.join(ROOT, 'tools', 'workflow-visualizer'));
+const RUST_BIN_DIR = path.resolve(arg('--rust-bin') ?? path.join(ROOT, 'rust', 'target', 'release'));
 
 const configHome = process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), '.config');
 const OPENCODE = path.join(configHome, 'opencode');
@@ -47,7 +48,8 @@ const render = (text) =>
     .replaceAll('__FREELLMAPI_HOME__', slash(FREELLMAPI))
     .replaceAll('__SCRIPTS_DIR__', slash(SCRIPTS))
     .replaceAll('__OFFICE_SDK_DIR__', slash(OFFICE_SDK_DIR))
-    .replaceAll('__WORKFLOW_VIS_DIR__', slash(WORKFLOW_VIS_DIR));
+    .replaceAll('__WORKFLOW_VIS_DIR__', slash(WORKFLOW_VIS_DIR))
+    .replaceAll('__RUST_BIN_DIR__', slash(RUST_BIN_DIR));
 for (const [from, to] of [[path.join(ROOT, 'config', 'scripts'), SCRIPTS], [path.join(ROOT, 'config', 'commands'), COMMANDS]]) {
   for (const name of fs.readdirSync(from)) {
     fs.writeFileSync(path.join(to, name), render(fs.readFileSync(path.join(from, name), 'utf8')));
