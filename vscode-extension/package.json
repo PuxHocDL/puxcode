@@ -1,9 +1,8 @@
 {
   "name": "puxcode",
   "displayName": "PuxCode",
-  "description": "Code with PuxCode right inside a native VS Code tab (FreeLLMAPI + GitHub Copilot + Claude + 36 skills).",
-  "version": "1.1.1",
-  "icon": "icon.png",
+  "description": "Code with PuxCode right inside VS Code's Secondary Side Bar alongside Claude Code, Codex, and Antigravity.",
+  "version": "1.1.0",
   "publisher": "puxpux",
   "license": "MIT",
   "icon": "icon.png",
@@ -23,20 +22,38 @@
     "onStartupFinished"
   ],
   "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "puxcode-sidebar-secondary",
+          "title": "PuxCode",
+          "icon": "sidebar-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "puxcode-sidebar-secondary": [
+        {
+          "type": "webview",
+          "id": "puxcode.sidebarView",
+          "name": "PuxCode"
+        }
+      ]
+    },
     "commands": [
       {
-        "command": "puxcode.openTab",
-        "title": "PuxCode: Open in Tab",
+        "command": "puxcode.openSidebar",
+        "title": "PuxCode: Focus Sidebar",
         "icon": "$(sparkle)"
       },
       {
-        "command": "puxcode.openTabActive",
-        "title": "PuxCode: Open in Current Tab",
-        "icon": "$(sparkle)"
+        "command": "puxcode.openTab",
+        "title": "PuxCode: Open in Editor Tab",
+        "icon": "$(window)"
       },
       {
         "command": "puxcode.reloadTab",
-        "title": "PuxCode: Reload Tab",
+        "title": "PuxCode: Reload",
         "icon": "$(refresh)"
       },
       {
@@ -58,15 +75,27 @@
     ],
     "keybindings": [
       {
-        "command": "puxcode.openTab",
+        "command": "puxcode.openSidebar",
         "key": "ctrl+alt+p",
         "mac": "cmd+alt+p"
       }
     ],
     "menus": {
-      "editor/title": [
+      "view/title": [
+        {
+          "command": "puxcode.reloadTab",
+          "when": "view == puxcode.sidebarView",
+          "group": "navigation@1"
+        },
         {
           "command": "puxcode.openTab",
+          "when": "view == puxcode.sidebarView",
+          "group": "navigation@2"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "puxcode.openSidebar",
           "group": "navigation@100"
         }
       ]
@@ -82,7 +111,7 @@
         "puxcode.port": {
           "type": "number",
           "default": 4096,
-          "description": "Local OpenCode web server port embedded in the PuxCode VS Code tab."
+          "description": "Local OpenCode web server port embedded in PuxCode."
         }
       }
     }

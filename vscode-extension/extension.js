@@ -1,12 +1,15 @@
 const vscode = require('vscode');
 const cp = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
-const http = require('node:http');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
 /** @type {vscode.WebviewPanel | undefined} */
 let activePanel;
+/** @type {vscode.WebviewView | undefined} */
+let activeSidebarView;
 /** @type {cp.ChildProcess | undefined} */
 let serverProc;
 
@@ -23,7 +26,6 @@ function findRepo() {
   ];
   const found = candidates.find((dir) => dir && fs.existsSync(path.join(dir, 'puxcode.ps1')));
   if (found && !configured) {
-    // Remember the discovered repoPath so opening PuxCode from any other project folder works immediately.
     void cfg.update('repoPath', found, vscode.ConfigurationTarget.Global);
   }
   return found;
@@ -35,39 +37,91 @@ function getPort() {
 
 function checkPort(port) {
   return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: '/', timeout: 1200 }, (res) => {
-      res.resume();
-      resolve(true);
-    });
-    req.on('error', () => resolve(false));
-    req.on('timeout', () => {
-      req.destroy();
-      resolve(false);
-    });
+    const socket = net.createConnection({ host: '127.0.0.1', port });
+    const done = (ok) => {
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(800);
+    socket.once('connect', () => done(true));
+    socket.once('error', () => done(false));
+    socket.once('timeout', () => done(false));
   });
 }
 
-function readAuthUrl(repo, port) {
-  const pwFile = path.join(repo, '.deps', 'opencode-password.txt');
-  let url = `http://127.0.0.1:${port}/`;
+function ensurePassword(repo) {
+  const deps = path.join(repo, '.deps');
+  const pwFile = path.join(deps, 'opencode-password.txt');
   try {
     if (fs.existsSync(pwFile)) {
-      const pw = fs.readFileSync(pwFile, 'utf8').trim();
-      if (pw) {
-        const token = Buffer.from(`opencode:${pw}`, 'utf8').toString('base64');
-        url = `http://127.0.0.1:${port}/?auth_token=${encodeURIComponent(token)}`;
-      }
+      const existing = fs.readFileSync(pwFile, 'utf8').trim();
+      if (existing) return existing;
     }
+    fs.mkdirSync(deps, { recursive: true });
+    const generated = crypto.randomBytes(24).toString('base64url');
+    fs.writeFileSync(pwFile, generated, 'ascii');
+    return generated;
   } catch {
-    // Fall back to unauthenticated URL; OpenCode will prompt if needed.
+    return '';
   }
-  return url;
 }
 
-function ensureWebServer(repo) {
+function readAuthUrl(repo, port) {
+  const pw = ensurePassword(repo);
+  if (!pw) return `http://127.0.0.1:${port}/`;
+  const token = Buffer.from(`opencode:${pw}`, 'utf8').toString('base64');
+  return `http://127.0.0.1:${port}/?auth_token=${encodeURIComponent(token)}`;
+}
+
+function findBunExe(repo) {
+  const pinned = path.join(repo, '.deps', 'bun', 'node_modules', 'bun', 'bin', 'bun.exe');
+  if (fs.existsSync(pinned)) return pinned;
+  return 'bun';
+}
+
+function ensureWebServer(repo, port) {
   if (serverProc && serverProc.exitCode === null) return;
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
+
+  const ocDir = path.join(repo, '.deps', 'opencode');
+  const webDist = path.join(ocDir, 'packages', 'app', 'dist', 'index.html');
+  const pw = ensurePassword(repo);
+
+  // Fast path: OpenCode web app is already built — launch the web server directly in ~2 seconds!
+  if (fs.existsSync(webDist)) {
+    const bunExe = findBunExe(repo);
+    serverProc = cp.spawn(
+      bunExe,
+      ['run', '--cwd', 'packages/cli', 'src/index.ts', 'serve', '--hostname', '127.0.0.1', '--port', String(port)],
+      {
+        cwd: ocDir,
+        env: { ...env, OPENCODE_PASSWORD: pw },
+        windowsHide: true,
+        stdio: 'ignore',
+        detached: true,
+      }
+    );
+    serverProc.unref();
+
+    // Sync FreeLLMAPI + Copilot Proxy credentials into the web server once it answers.
+    const syncScript = path.join(repo, 'tools', 'sync-opencode-credential.mjs');
+    const pwFile = path.join(repo, '.deps', 'opencode-password.txt');
+    if (fs.existsSync(syncScript) && fs.existsSync(pwFile)) {
+      const syncProc = cp.spawn('node', [syncScript, '--password-file', pwFile, '--url', `http://127.0.0.1:${port}`], {
+        cwd: repo,
+        env,
+        windowsHide: true,
+        stdio: 'ignore',
+        detached: true,
+      });
+      syncProc.unref();
+    }
+    return;
+  }
+
+  // First-run fallback: let puxcode.ps1 install & build everything.
   serverProc = cp.spawn(
     'powershell',
     ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(repo, 'puxcode.ps1'), '-Web', '-NoBrowser', '-Headless'],
@@ -82,40 +136,192 @@ function ensureWebServer(repo) {
   serverProc.unref();
 }
 
-function loadingHtml(statusText, subText) {
+function loadPixelAssets(repo, extensionPath) {
+  let fontDataUri = '';
+  let spriteDataUri = '';
+
+  if (repo) {
+    try {
+      const fontPath = path.join(repo, 'assets', 'fonts', 'PixelifySans.ttf');
+      if (fs.existsSync(fontPath)) {
+        fontDataUri = `data:font/ttf;base64,${fs.readFileSync(fontPath).toString('base64')}`;
+      }
+    } catch {}
+
+    try {
+      const spritesDir = path.join(repo, 'assets', 'pokimg', 'images');
+      if (fs.existsSync(spritesDir)) {
+        const files = fs.readdirSync(spritesDir).filter((f) => f.endsWith('.png'));
+        if (files.length > 0) {
+          const pick = files[Math.floor(Math.random() * files.length)];
+          spriteDataUri = `data:image/png;base64,${fs.readFileSync(path.join(spritesDir, pick)).toString('base64')}`;
+        }
+      }
+    } catch {}
+  }
+
+  if (!spriteDataUri && extensionPath) {
+    try {
+      const fallbackIcon = path.join(extensionPath, 'icon.png');
+      if (fs.existsSync(fallbackIcon)) {
+        spriteDataUri = `data:image/png;base64,${fs.readFileSync(fallbackIcon).toString('base64')}`;
+      }
+    } catch {}
+  }
+
+  return { fontDataUri, spriteDataUri };
+}
+
+/**
+ * Pixel loading screen matching the PuxCode Windows desktop app (splash.tsx + splash.css):
+ * hard 3px pixel border, stepped shadow, hopping random Pokémon sprite, Pixelify Sans wordmark,
+ * stepped block progress bar, and ticking 3-dot status text.
+ */
+function loadingHtml(repo, extensionPath, statusText, detailText, isError = false) {
+  const { fontDataUri, spriteDataUri } = loadPixelAssets(repo, extensionPath);
+  const fontFace = fontDataUri
+    ? `@font-face { font-family: "Pux Pixel"; src: url("${fontDataUri}") format("truetype"); font-weight: 400 700; font-display: block; }`
+    : '';
+  const spriteImg = spriteDataUri
+    ? `<img class="partner" src="${spriteDataUri}" alt="PuxCode partner" draggable="false" />`
+    : `<div class="partner-dot"></div>`;
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <style>
+  ${fontFace}
+  :root {
+    --ink: var(--vscode-editor-foreground, #1f1d1a);
+    --bg: var(--vscode-sideBar-background, var(--vscode-editor-background, #fbf9f5));
+    --card-bg: var(--vscode-editor-background, #fbf9f5);
+    --muted: var(--vscode-descriptionForeground, #8a847b);
+    --track-bg: var(--vscode-input-background, #eae3d8);
+    --accent: #e3350d;
+    --step: color-mix(in srgb, var(--ink) 22%, transparent);
+  }
   html, body {
-    margin: 0; padding: 0; width: 100%; height: 100%;
-    background: var(--vscode-editor-background, #181715);
-    color: var(--vscode-editor-foreground, #e8e4dc);
-    font-family: var(--vscode-font-family, system-ui, sans-serif);
+    margin: 0; padding: 16px; width: 100%; height: 100%; box-sizing: border-box;
+    background: var(--bg); color: var(--ink);
     display: flex; align-items: center; justify-content: center;
+    font-family: "Pux Pixel", var(--vscode-font-family, ui-monospace, monospace);
+    font-variant-ligatures: none;
   }
-  .card {
-    text-align: center; max-width: 420px; padding: 28px 24px;
-    border: 1px solid var(--vscode-panel-border, #333);
-    border-radius: 12px; background: var(--vscode-sideBar-background, #1f1e1b);
+  .splash {
+    display: flex; flex-direction: column; align-items: center; text-align: center;
+    width: min(100%, 340px); padding: 28px 24px 24px; box-sizing: border-box;
+    border: 3px solid var(--ink);
+    background: var(--card-bg);
+    box-shadow: 6px 6px 0 0 var(--step);
+    animation: splash-in 420ms steps(4) both;
   }
-  .dot {
-    width: 12px; height: 12px; border-radius: 50%; background: #e3350d;
-    margin: 0 auto 14px; animation: pulse 1.2s ease-in-out infinite;
+  .stage {
+    position: relative; display: flex; flex-direction: column; align-items: center;
+    width: 120px; height: 112px;
   }
-  @keyframes pulse { 0%,100% { transform: scale(1); opacity: 0.5; } 50% { transform: scale(1.35); opacity: 1; } }
-  h2 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
-  p { margin: 0; font-size: 12px; opacity: 0.75; line-height: 1.5; }
+  .glow {
+    position: absolute; top: 10px; width: 88px; height: 88px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 138, 110, 0.35) 0%, rgba(255, 138, 110, 0) 70%);
+    pointer-events: none;
+  }
+  .partner {
+    position: relative; width: 96px; height: 96px; object-fit: contain;
+    image-rendering: pixelated; user-select: none;
+    animation: ${isError ? 'none' : 'hop 1.6s steps(1) infinite'};
+  }
+  .shadow {
+    position: absolute; bottom: 4px; width: 52px; height: 6px;
+    background: var(--step);
+    animation: ${isError ? 'none' : 'shadow 1.6s steps(1) infinite'};
+  }
+  .wordmark {
+    margin-top: 6px; font-size: 36px; font-weight: 700; line-height: 1.1; letter-spacing: 0.02em;
+  }
+  .tagline {
+    margin-top: 4px; font-size: 13px; color: var(--muted);
+  }
+  .loader {
+    position: relative; width: min(100%, 240px); height: 18px; margin-top: 22px;
+    overflow: hidden; border: 3px solid var(--ink); background: var(--track-bg);
+  }
+  .loader span {
+    position: absolute; inset-block: 2px; left: 0;
+    width: ${isError ? '100%' : '56px'};
+    background: ${isError ? '#c2413a' : 'var(--accent)'};
+    animation: ${isError ? 'none' : 'sweep 1.6s steps(16) infinite'};
+  }
+  .status {
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    margin-top: 14px; font-size: 14px; font-weight: 600;
+  }
+  .status::after {
+    content: ""; display: ${isError ? 'none' : 'inline-block'};
+    width: 4px; height: 4px; margin-inline-end: 16px;
+    animation: dots 1.2s steps(1) infinite;
+  }
+  .detail {
+    margin-top: 6px; font-size: 11px; color: var(--muted); line-height: 1.4;
+    font-family: var(--vscode-font-family, system-ui, sans-serif);
+  }
+  .actions {
+    margin-top: 16px; display: flex; gap: 8px;
+  }
+  .btn {
+    border: 2px solid var(--ink); background: var(--accent); color: #fff;
+    padding: 6px 14px; font-family: inherit; font-size: 12px; font-weight: 700;
+    cursor: pointer; box-shadow: 3px 3px 0 0 var(--step);
+  }
+  .btn:hover { filter: brightness(1.08); }
+  @keyframes splash-in {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes hop {
+    0% { transform: translateY(0); }
+    60% { transform: translateY(-14px); }
+    70% { transform: translateY(0); }
+    80% { transform: translateY(-6px); }
+    88% { transform: translateY(0); }
+  }
+  @keyframes shadow {
+    0% { transform: scaleX(1); }
+    60% { transform: scaleX(0.6); }
+    70% { transform: scaleX(1); }
+    80% { transform: scaleX(0.8); }
+    88% { transform: scaleX(1); }
+  }
+  @keyframes sweep {
+    from { transform: translateX(-56px); }
+    to { transform: translateX(260px); }
+  }
+  @keyframes dots {
+    0% { background: transparent; box-shadow: 8px 0 0 transparent, 16px 0 0 transparent; }
+    25% { background: currentColor; box-shadow: 8px 0 0 transparent, 16px 0 0 transparent; }
+    50% { background: currentColor; box-shadow: 8px 0 0 currentColor, 16px 0 0 transparent; }
+    75% { background: currentColor; box-shadow: 8px 0 0 currentColor, 16px 0 0 currentColor; }
+  }
 </style>
 </head>
 <body>
-  <div class="card">
-    <div class="dot"></div>
-    <h2>${statusText}</h2>
-    <p>${subText}</p>
+  <div class="splash">
+    <div class="stage">
+      <div class="glow"></div>
+      ${spriteImg}
+      <div class="shadow"></div>
+    </div>
+    <div class="wordmark">PuxCode</div>
+    <div class="tagline">A wild coding agent appeared!</div>
+    <div class="loader"><span></span></div>
+    <div class="status" role="status">${statusText}</div>
+    <div class="detail">${detailText}</div>
+    ${isError ? '<div class="actions"><button class="btn" onclick="retry()">Try again</button></div>' : ''}
   </div>
+  <script>
+    const vscodeApi = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : null;
+    function retry() { if (vscodeApi) vscodeApi.postMessage({ type: 'retry' }); }
+  </script>
 </body>
 </html>`;
 }
@@ -147,39 +353,55 @@ function frameHtml(targetUrl) {
 </html>`;
 }
 
-async function waitForServerAndMount(panel, repo, port) {
+async function mountIntoWebview(webview, isAlive, repo, extensionPath, port) {
+  if (!repo) {
+    webview.html = loadingHtml(
+      repo,
+      extensionPath,
+      'Setup required',
+      'puxcode.ps1 not found. Set "puxcode.repoPath" in Settings to your PuxHocDL/puxcode folder.',
+      true
+    );
+    return;
+  }
+
   let ready = await checkPort(port);
   if (!ready) {
-    panel.webview.html = loadingHtml(
-      'Starting PuxCode…',
-      'Launching FreeLLMAPI, GitHub Copilot Proxy, and OpenCode web server in the background.'
+    webview.html = loadingHtml(
+      repo,
+      extensionPath,
+      'Loading',
+      'Starting FreeLLMAPI, GitHub Copilot Proxy & OpenCode server'
     );
-    ensureWebServer(repo);
+    ensureWebServer(repo, port);
 
     const deadline = Date.now() + 90_000;
     while (Date.now() < deadline) {
-      if (!activePanel || activePanel !== panel) return;
+      if (!isAlive()) return;
       await new Promise((r) => setTimeout(r, 900));
       ready = await checkPort(port);
       if (ready) break;
     }
   }
 
-  if (!activePanel || activePanel !== panel) return;
+  if (!isAlive()) return;
 
   if (!ready) {
-    panel.webview.html = loadingHtml(
-      'PuxCode server did not respond on port ' + port,
-      'Run "PuxCode: Open Desktop App" or check .deps\\puxcode.log in your puxcode folder, then run "PuxCode: Reload Tab".'
+    webview.html = loadingHtml(
+      repo,
+      extensionPath,
+      'Could not connect',
+      `Port ${port} did not respond within 90s. Check .deps\\puxcode.log or click Try again.`,
+      true
     );
     return;
   }
 
   const url = readAuthUrl(repo, port);
-  panel.webview.html = frameHtml(url);
+  webview.html = frameHtml(url);
 }
 
-async function openTab(context, column) {
+async function openEditorTab(context, column) {
   if (process.platform !== 'win32') {
     return vscode.window.showErrorMessage('PuxCode runs on Windows only.');
   }
@@ -215,8 +437,13 @@ async function openTab(context, column) {
   panel.onDidDispose(() => {
     if (activePanel === panel) activePanel = undefined;
   });
+  panel.webview.onDidReceiveMessage((msg) => {
+    if (msg?.type === 'retry') {
+      void mountIntoWebview(panel.webview, () => activePanel === panel, findRepo(), context.extensionPath, getPort());
+    }
+  });
 
-  await waitForServerAndMount(panel, repo, getPort());
+  await mountIntoWebview(panel.webview, () => activePanel === panel, repo, context.extensionPath, getPort());
 }
 
 async function runInTerminal(flags) {
@@ -238,22 +465,72 @@ async function runInTerminal(flags) {
 }
 
 exports.activate = (context) => {
+  // 1. Secondary Side Bar WebviewView (joins Claude Code | Chat | Codex | Antigravity | PuxCode)
+  const sidebarProvider = {
+    resolveWebviewView(webviewView) {
+      activeSidebarView = webviewView;
+      webviewView.webview.options = { enableScripts: true };
+      webviewView.onDidDispose(() => {
+        if (activeSidebarView === webviewView) activeSidebarView = undefined;
+      });
+      webviewView.webview.onDidReceiveMessage((msg) => {
+        if (msg?.type === 'retry') {
+          void mountIntoWebview(
+            webviewView.webview,
+            () => activeSidebarView === webviewView,
+            findRepo(),
+            context.extensionPath,
+            getPort()
+          );
+        }
+      });
+      void mountIntoWebview(
+        webviewView.webview,
+        () => activeSidebarView === webviewView,
+        findRepo(),
+        context.extensionPath,
+        getPort()
+      );
+    },
+  };
+
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider('puxcode.sidebarView', sidebarProvider, {
+      webviewOptions: { retainContextWhenHidden: true },
+    })
+  );
+
+  // 2. Status bar button
   const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   statusBar.text = '$(sparkle) PuxCode';
-  statusBar.tooltip = 'Open PuxCode coding agent in a VS Code tab (Ctrl+Alt+P)';
-  statusBar.command = 'puxcode.openTab';
+  statusBar.tooltip = 'Open PuxCode in the Secondary Side Bar (Ctrl+Alt+P)';
+  statusBar.command = 'puxcode.openSidebar';
   statusBar.show();
   context.subscriptions.push(statusBar);
 
+  // 3. Commands
   context.subscriptions.push(
-    vscode.commands.registerCommand('puxcode.openTab', () => openTab(context, vscode.ViewColumn.Beside)),
-    vscode.commands.registerCommand('puxcode.openTabActive', () => openTab(context, vscode.ViewColumn.Active)),
+    vscode.commands.registerCommand('puxcode.openSidebar', () =>
+      vscode.commands.executeCommand('puxcode.sidebarView.focus')
+    ),
+    vscode.commands.registerCommand('puxcode.openTab', () => openEditorTab(context, vscode.ViewColumn.Beside)),
     vscode.commands.registerCommand('puxcode.reloadTab', async () => {
       const repo = findRepo();
-      if (activePanel && repo) {
-        await waitForServerAndMount(activePanel, repo, getPort());
-      } else {
-        await openTab(context, vscode.ViewColumn.Beside);
+      const port = getPort();
+      if (activeSidebarView) {
+        await mountIntoWebview(
+          activeSidebarView.webview,
+          () => Boolean(activeSidebarView),
+          repo,
+          context.extensionPath,
+          port
+        );
+      }
+      if (activePanel) {
+        await mountIntoWebview(activePanel.webview, () => Boolean(activePanel), repo, context.extensionPath, port);
+      }
+      if (!activeSidebarView && !activePanel) {
+        await vscode.commands.executeCommand('puxcode.sidebarView.focus');
       }
     }),
     vscode.commands.registerCommand('puxcode.start', () => runInTerminal('')),
