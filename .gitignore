@@ -3,3 +3,4 @@
 *.log
 
 vscode-extension/*.vsix
+tools/office-sdk/node_modules/

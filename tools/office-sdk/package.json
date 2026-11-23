@@ -1,0 +1,16 @@
+{
+  "name": "puxcode-office-sdk",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Bundled Office & Document SDKs for PuxCode (Word .docx, PowerPoint .pptx, Excel .xlsx, PDF).",
+  "dependencies": {
+    "docx": "^9.5.1",
+    "docxtemplater": "^3.66.4",
+    "exceljs": "^4.4.0",
+    "mammoth": "^1.9.1",
+    "pdf-lib": "^1.17.1",
+    "pizzip": "^3.1.8",
+    "pptxgenjs": "^4.0.1"
+  }
+}

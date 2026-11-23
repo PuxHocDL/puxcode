@@ -1,4 +1,4 @@
-# puxcode: FreeLLMAPI + the PuxCode desktop app (OpenCode 2.3.2 with the FreeLLMAPI and Add folder
+﻿# puxcode: FreeLLMAPI + the PuxCode desktop app (OpenCode 2.3.2 with the FreeLLMAPI and Add folder
 # plugins) + skills + MCP.
 #
 # First run: downloads, builds and installs everything into .deps\, then opens the PuxCode app.
@@ -188,6 +188,7 @@ if ($Stop) {
   Stop-PortOwner 5173 'FreeLLMAPI dashboard'
   Stop-PortOwner 3001 'FreeLLMAPI'
   Stop-PortOwner 4399 'Copilot Proxy'
+  Stop-PortOwner 4398 'Workflow Visualizer'
   exit 0
 }
 
@@ -237,6 +238,19 @@ if ($Rebuild -or -not (Test-Path (Join-Path $CopilotProxy 'node_modules'))) {
   } finally { Pop-Location }
 }
 Write-Note 'installed'
+
+# ── 2c. Office & Document SDKs (Word, PowerPoint, Excel, PDF) ────────────────
+$OfficeSdk = Join-Path $Root 'tools\office-sdk'
+if (Test-Path (Join-Path $OfficeSdk 'package.json')) {
+  Write-Step 'Office & Document SDKs (docx, pptxgenjs, exceljs, pdf-lib)'
+  if ($Rebuild -or -not (Test-Path (Join-Path $OfficeSdk 'node_modules'))) {
+    Push-Location $OfficeSdk
+    try {
+      Invoke-Native 'npm install (office-sdk)' { npm install --no-audit --no-fund }
+    } finally { Pop-Location }
+  }
+  Write-Note 'installed'
+}
 
 # ── 3. OpenCode 2.3.2 + the puxcode patch ────────────────────────────────────
 Write-Step "OpenCode $($Pins.OpenCodeTag)"
