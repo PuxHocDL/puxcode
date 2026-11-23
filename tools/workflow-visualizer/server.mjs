@@ -146,13 +146,17 @@ const HTML = `<!DOCTYPE html>
   <main>
     <section class="canvas" id="canvas"></section>
     <aside class="sidebar">
-      <div class="sec" style="max-height: 44%;">
+      <div class="sec" style="max-height: 34%;">
+        <h3>Token Usage by Purpose (↑ In / ↓ Out)</h3>
+        <div id="tokenBreakdown"></div>
+      </div>
+      <div class="sec" style="max-height: 28%;">
         <h3>File Attention Heatmap</h3>
         <div id="heatmap"></div>
       </div>
       <div class="sec" style="flex: 1;">
         <h3>Step Inspector</h3>
-        <div id="inspector" style="font-size:12px;color:var(--muted);">Click any node in the graph to inspect its input & output.</div>
+        <div id="inspector" style="font-size:12px;color:var(--muted);">Click any node in the graph to inspect its input, output & token usage.</div>
       </div>
     </aside>
   </main>
@@ -160,22 +164,47 @@ const HTML = `<!DOCTYPE html>
   let events = [];
   let selectedId = null;
 
+  const PURPOSE_MAP = {
+    read: 'Đọc file nạp vào context (Read)',
+    search: 'Tìm kiếm code / web (Search)',
+    edit: 'Gửi nội dung sửa / viết code (Edit/Write)',
+    shell: 'Chạy lệnh & đọc log terminal (Shell)',
+    office: 'Tạo / đọc tài liệu Office & PDF',
+    memory: 'Đọc / lưu bộ nhớ dự án (Memory)',
+    other: 'Gọi tool / MCP khác'
+  };
+
   function esc(s) {
     return String(s ?? '').replace(/[&<>"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
+  }
+
+  function fmtTok(n) {
+    n = Number(n) || 0;
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+    return String(n);
   }
 
   function render() {
     const canvas = document.getElementById('canvas');
     const stats = document.getElementById('stats');
     const heatmap = document.getElementById('heatmap');
+    const tokenBox = document.getElementById('tokenBreakdown');
 
     const total = events.length;
     const errors = events.filter(e => e.status === 'error').length;
     const totalMs = events.reduce((s, e) => s + (e.durationMs || 0), 0);
-    stats.innerHTML = '<span>Steps: <b>' + total + '</b></span><span>Errors: <b>' + errors + '</b></span><span>Time: <b>' + (totalMs / 1000).toFixed(1) + 's</b></span>';
+    const totalIn = events.reduce((s, e) => s + (Number(e.inputTokens) || 0), 0);
+    const totalOut = events.reduce((s, e) => s + (Number(e.outputTokens) || 0), 0);
+    stats.innerHTML =
+      '<span>Steps: <b>' + total + '</b></span>' +
+      '<span>↑ In: <b style="color:#60a5fa">' + fmtTok(totalIn) + '</b></span>' +
+      '<span>↓ Out: <b style="color:#34d399">' + fmtTok(totalOut) + '</b></span>' +
+      '<span>Errors: <b>' + errors + '</b></span>' +
+      '<span>Time: <b>' + (totalMs / 1000).toFixed(1) + 's</b></span>';
 
     if (!events.length) {
-      canvas.innerHTML = '<div class="empty"><h3>Waiting for AI activity…</h3><p>Start chatting or coding in PuxCode — every Read, Search, Edit, Shell, and Office step will appear here live as an interactive workflow graph.</p></div>';
+      canvas.innerHTML = '<div class="empty"><h3>Waiting for AI activity…</h3><p>Start chatting or coding in PuxCode — every Read, Search, Edit, Shell, and Office step will appear here live with Input/Output token breakdown.</p></div>';
     } else {
       const parts = ['<div class="flow">'];
       events.forEach((ev, i) => {
@@ -183,17 +212,45 @@ const HTML = `<!DOCTYPE html>
         const sel = ev.id === selectedId ? ' selected' : '';
         const dur = ev.durationMs != null ? (ev.durationMs >= 1000 ? (ev.durationMs/1000).toFixed(1)+'s' : ev.durationMs+'ms') : '…';
         const statusClass = ev.status === 'error' ? ' error' : ev.status === 'running' ? ' running' : '';
+        const tokBadge = (ev.inputTokens || ev.outputTokens)
+          ? '<span class="badge" style="margin-left:4px;color:#cbd5e1;">↑' + fmtTok(ev.inputTokens) + ' ↓' + fmtTok(ev.outputTokens) + '</span>'
+          : '';
         parts.push(
           '<div class="node cat-' + esc(ev.category || 'other') + ' status-' + esc(ev.status || 'ok') + sel + '" onclick="selectNode(' + JSON.stringify(ev.id) + ')">' +
             '<div class="node-top"><span class="tool-name">' + (i + 1) + '. ' + esc(ev.tool) + '</span><span class="dur">' + esc(dur) + '</span></div>' +
             '<div class="target" title="' + esc(ev.target || '') + '">' + esc(ev.target || '(no target)') + '</div>' +
-            '<span class="badge' + statusClass + '">' + esc(ev.category || 'step') + ' · ' + esc(ev.status || 'ok') + '</span>' +
+            '<span class="badge' + statusClass + '">' + esc(ev.category || 'step') + ' · ' + esc(ev.status || 'ok') + '</span>' + tokBadge +
           '</div>'
         );
       });
       parts.push('</div>');
       canvas.innerHTML = parts.join('');
     }
+
+    // Token breakdown by purpose
+    const byCat = new Map();
+    for (const ev of events) {
+      const cat = ev.category || 'other';
+      const cur = byCat.get(cat) || { calls: 0, inTok: 0, outTok: 0, purpose: ev.purpose || PURPOSE_MAP[cat] || PURPOSE_MAP.other };
+      cur.calls += 1;
+      cur.inTok += Number(ev.inputTokens) || 0;
+      cur.outTok += Number(ev.outputTokens) || 0;
+      byCat.set(cat, cur);
+    }
+    const grand = Math.max(1, totalIn + totalOut);
+    const catRows = [...byCat.entries()].sort((a, b) => (b[1].inTok + b[1].outTok) - (a[1].inTok + a[1].outTok));
+    tokenBox.innerHTML = catRows.length
+      ? catRows.map(([cat, s]) => {
+          const sum = s.inTok + s.outTok;
+          const pct = Math.round((sum / grand) * 100);
+          const inPct = sum > 0 ? Math.round((s.inTok / sum) * 100) : 50;
+          return '<div class="heat-row">' +
+            '<div class="heat-top"><span class="heat-file" title="' + esc(s.purpose) + '">' + esc(s.purpose) + '</span><span style="white-space:nowrap;">' + pct + '% (' + s.calls + '×)</span></div>' +
+            '<div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted);"><span>↑ In: ' + fmtTok(s.inTok) + '</span><span>↓ Out: ' + fmtTok(s.outTok) + '</span></div>' +
+            '<div class="heat-bar" style="display:flex;"><div style="height:100%;width:' + inPct + '%;background:#3b82f6;"></div><div style="height:100%;width:' + (100 - inPct) + '%;background:#10b981;"></div></div>' +
+          '</div>';
+        }).join('')
+      : '<div style="font-size:12px;color:var(--muted);">No token data yet.</div>';
 
     // Heatmap
     const counts = new Map();
@@ -216,8 +273,11 @@ const HTML = `<!DOCTYPE html>
     const box = document.getElementById('inspector');
     const ev = events.find(e => e.id === selectedId) || events[events.length - 1];
     if (!ev) return;
+    const purpose = ev.purpose || PURPOSE_MAP[ev.category || 'other'] || PURPOSE_MAP.other;
     box.innerHTML =
-      '<div style="margin-bottom:8px;"><b>' + esc(ev.tool) + '</b> · ' + esc(ev.status) + (ev.durationMs != null ? ' (' + ev.durationMs + 'ms)' : '') + '</div>' +
+      '<div style="margin-bottom:4px;"><b>' + esc(ev.tool) + '</b> · ' + esc(ev.status) + (ev.durationMs != null ? ' (' + ev.durationMs + 'ms)' : '') + '</div>' +
+      '<div style="margin-bottom:6px;font-size:11px;color:#fbbf24;">' + esc(purpose) + '</div>' +
+      '<div style="margin-bottom:8px;font-size:11px;display:flex;gap:12px;"><span style="color:#60a5fa;">↑ Input: <b>' + fmtTok(ev.inputTokens) + '</b> tok</span><span style="color:#34d399;">↓ Output (context): <b>' + fmtTok(ev.outputTokens) + '</b> tok</span></div>' +
       (ev.target ? '<div style="margin-bottom:8px;font-family:monospace;font-size:11px;color:#93c5fd;">' + esc(ev.target) + '</div>' : '') +
       '<div style="margin:6px 0 4px;color:var(--muted);font-size:11px;">Input</div><pre>' + esc(ev.inputPreview || '{}') + '</pre>' +
       (ev.outputPreview ? '<div style="margin:10px 0 4px;color:var(--muted);font-size:11px;">Output</div><pre>' + esc(ev.outputPreview) + '</pre>' : '');

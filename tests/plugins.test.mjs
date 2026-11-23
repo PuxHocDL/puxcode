@@ -132,6 +132,12 @@ test('workflow-visualizer: records tool lifecycle, redacts secrets, generates me
     const heatmap = await visTool.execute({ mode: 'heatmap' });
     assert.match(heatmap.content, /src\/auth\.ts`: 2×/);
 
+    // Verify detailed input/output token breakdown by purpose
+    const tokens = await visTool.execute({ mode: 'tokens' });
+    assert.match(tokens.content, /Token Breakdown/);
+    assert.match(tokens.content, /Đọc file nạp vào context/);
+    assert.match(tokens.content, /Gửi nội dung sửa \/ viết code/);
+
     // Verify clear
     const cleared = await visTool.execute({ mode: 'clear' });
     assert.match(cleared.content, /Cleared/);

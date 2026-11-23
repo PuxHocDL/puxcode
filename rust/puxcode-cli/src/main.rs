@@ -404,16 +404,111 @@ fn run_freellmapi_models(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn workflow_events_path() -> PathBuf {
+    let base = env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir().join(".config"));
+    base.join("opencode").join("workflow").join("events.jsonl")
+}
+
+fn purpose_label(cat: &str) -> &'static str {
+    match cat {
+        "read" => "Read file into context",
+        "search" => "Search code / web",
+        "edit" => "Send code edit / write",
+        "shell" => "Run shell & read logs",
+        "office" => "Office / PDF document",
+        "memory" => "Read / save project memory",
+        _ => "Other tool / MCP",
+    }
+}
+
+fn run_tokens_report() -> Result<(), String> {
+    let path = workflow_events_path();
+    let raw = fs::read_to_string(&path)
+        .map_err(|_| format!("No workflow trace yet at {}", path.display()))?;
+    let mut by_id: HashMap<String, Map<String, Value>> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+
+    for line in raw.trim_start_matches('\u{feff}').lines().filter(|l| !l.trim().is_empty()) {
+        let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let key = obj
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| order.len().to_string());
+        if let Some(existing) = by_id.get_mut(&key) {
+            for (k, v) in obj {
+                existing.insert(k, v);
+            }
+        } else {
+            order.push(key.clone());
+            by_id.insert(key, obj);
+        }
+    }
+
+    let mut by_cat: HashMap<String, (usize, u64, u64)> = HashMap::new();
+    let mut total_in: u64 = 0;
+    let mut total_out: u64 = 0;
+    for k in &order {
+        if let Some(ev) = by_id.get(k) {
+            let cat = ev.get("category").and_then(|v| v.as_str()).unwrap_or("other").to_string();
+            let i_tok = ev.get("inputTokens").and_then(|v| v.as_u64()).unwrap_or(0);
+            let o_tok = ev.get("outputTokens").and_then(|v| v.as_u64()).unwrap_or(0);
+            total_in += i_tok;
+            total_out += o_tok;
+            let entry = by_cat.entry(cat).or_insert((0, 0, 0));
+            entry.0 += 1;
+            entry.1 += i_tok;
+            entry.2 += o_tok;
+        }
+    }
+
+    let grand = (total_in + total_out).max(1);
+    let mut sorted: Vec<_> = by_cat.into_iter().collect();
+    sorted.sort_by_key(|a| std::cmp::Reverse(a.1 .1 + a.1 .2));
+
+    let rows: Vec<Vec<String>> = sorted
+        .into_iter()
+        .map(|(cat, (calls, i_tok, o_tok))| {
+            let pct = ((i_tok + o_tok) * 100) / grand;
+            vec![
+                cat.clone(),
+                purpose_label(&cat).to_string(),
+                calls.to_string(),
+                format!("↑ {}", fmt_ctx(Some(i_tok))),
+                format!("↓ {}", fmt_ctx(Some(o_tok))),
+                format!("{pct}%"),
+            ]
+        })
+        .collect();
+
+    println!(
+        "PuxCode Token Breakdown · {} steps · ↑ {} in · ↓ {} out",
+        order.len(),
+        fmt_ctx(Some(total_in)),
+        fmt_ctx(Some(total_out))
+    );
+    render_table(&["Category", "Purpose", "Calls", "Input", "Output", "Share"], &rows);
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let res = match args.first().map(String::as_str) {
         Some("copilot-models") => run_copilot_models(&args[1..]),
         Some("freellmapi-models") => run_freellmapi_models(&args[1..]),
+        Some("tokens") => run_tokens_report(),
         _ => {
             eprintln!("puxcode-cli (Rust) — fast native CLI for PuxCode");
             eprintln!("Usage:");
             eprintln!("  puxcode-cli copilot-models [--quota] [--sync]");
             eprintln!("  puxcode-cli freellmapi-models [--all] [--sync]");
+            eprintln!("  puxcode-cli tokens");
             return;
         }
     };

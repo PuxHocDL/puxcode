@@ -29,6 +29,12 @@ function sanitize(value, maxLen = 280) {
   return str.length > maxLen ? `${str.slice(0, maxLen)}…` : str;
 }
 
+function estimateTokens(value) {
+  if (!value) return 0;
+  const len = typeof value === 'string' ? value.length : JSON.stringify(value).length;
+  return Math.max(1, Math.ceil(len / 4));
+}
+
 function classifyTool(tool) {
   const t = String(tool || '').toLowerCase();
   if (['read', 'view_file', 'list_dir'].includes(t)) return 'read';
@@ -38,6 +44,23 @@ function classifyTool(tool) {
   if (t.startsWith('office')) return 'office';
   if (t.includes('memory')) return 'memory';
   return 'other';
+}
+
+const PURPOSE_LABELS = {
+  read: 'Đọc file nạp vào context (Read)',
+  search: 'Tìm kiếm code / web (Search)',
+  edit: 'Gửi nội dung sửa / viết code (Edit/Write)',
+  shell: 'Chạy lệnh & đọc log terminal (Shell)',
+  office: 'Tạo / đọc tài liệu Office & PDF',
+  memory: 'Đọc / lưu bộ nhớ dự án (Memory)',
+  other: 'Gọi tool / MCP khác',
+};
+
+function fmtTok(n) {
+  if (!n) return '0';
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+  return String(n);
 }
 
 function extractTarget(tool, input) {
@@ -145,8 +168,8 @@ const INPUT_SCHEMA = {
   properties: {
     mode: {
       type: 'string',
-      enum: ['open', 'summary', 'mermaid', 'heatmap', 'clear'],
-      description: 'open: start live web visualizer at http://127.0.0.1:4398; summary: step timeline; mermaid: flowchart LR; heatmap: most-touched files; clear: reset trace.',
+      enum: ['open', 'summary', 'tokens', 'mermaid', 'heatmap', 'clear'],
+      description: 'open: start live web visualizer at http://127.0.0.1:4398; summary: step timeline; tokens: detailed input/output token breakdown by purpose; mermaid: flowchart LR; heatmap: most-touched files; clear: reset trace.',
     },
     limit: {
       type: 'number',
@@ -165,16 +188,20 @@ export default {
       if (!event?.tool || event.tool === 'workflow_visualize') return;
       const id = event.id || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const startedAt = Date.now();
+      const category = classifyTool(event.tool);
       const { target, file } = extractTarget(event.tool, event.input);
-      inflight.set(id, startedAt);
+      const inputTokens = estimateTokens(event.input);
+      inflight.set(id, { startedAt, inputTokens, category });
       appendEvent({
         id,
         tool: event.tool,
-        category: classifyTool(event.tool),
+        category,
+        purpose: PURPOSE_LABELS[category] || PURPOSE_LABELS.other,
         target,
         file,
         status: 'running',
         startedAt,
+        inputTokens,
         inputPreview: sanitize(event.input, 300),
       });
     });
@@ -183,7 +210,7 @@ export default {
       if (!event?.tool || event.tool === 'workflow_visualize') return;
       const id = event.id;
       const endedAt = Date.now();
-      const startedAt = id ? inflight.get(id) : undefined;
+      const started = id ? inflight.get(id) : undefined;
       if (id) inflight.delete(id);
       const outputText =
         event.status === 'error'
@@ -193,12 +220,15 @@ export default {
             : Array.isArray(event.result?.content)
               ? event.result.content.map((p) => p?.text || '').join('\n')
               : '';
+      const outputTokens = estimateTokens(outputText);
       appendEvent({
         id: id || `${endedAt}-${event.tool}`,
         tool: event.tool,
         status: event.status === 'error' ? 'error' : 'ok',
         endedAt,
-        durationMs: startedAt ? Math.max(0, endedAt - startedAt) : undefined,
+        durationMs: started?.startedAt ? Math.max(0, endedAt - started.startedAt) : undefined,
+        outputTokens,
+        totalTokens: (started?.inputTokens || 0) + outputTokens,
         outputPreview: sanitize(outputText, 320),
       });
     });
@@ -247,6 +277,50 @@ export default {
             });
             lines.push('```');
             return { content: lines.join('\n') };
+          }
+
+          if (mode === 'tokens') {
+            const byCat = new Map();
+            let sumIn = 0;
+            let sumOut = 0;
+            for (const ev of events) {
+              const cat = ev.category || 'other';
+              const iTok = Number(ev.inputTokens) || 0;
+              const oTok = Number(ev.outputTokens) || 0;
+              sumIn += iTok;
+              sumOut += oTok;
+              const cur = byCat.get(cat) || { calls: 0, inTok: 0, outTok: 0, purpose: ev.purpose || PURPOSE_LABELS[cat] || PURPOSE_LABELS.other };
+              cur.calls += 1;
+              cur.inTok += iTok;
+              cur.outTok += oTok;
+              byCat.set(cat, cur);
+            }
+            const grand = Math.max(1, sumIn + sumOut);
+            const rows = [...byCat.entries()]
+              .sort((a, b) => (b[1].inTok + b[1].outTok) - (a[1].inTok + a[1].outTok))
+              .map(([cat, s]) => {
+                const pct = Math.round(((s.inTok + s.outTok) / grand) * 100);
+                return `| ${cat} | ${s.purpose} | ${s.calls} | ↑ ${fmtTok(s.inTok)} | ↓ ${fmtTok(s.outTok)} | ${pct}% |`;
+              });
+            const heaviest = [...events]
+              .sort((a, b) => ((b.inputTokens || 0) + (b.outputTokens || 0)) - ((a.inputTokens || 0) + (a.outputTokens || 0)))
+              .slice(0, 5)
+              .map((ev) => `- **${ev.tool}** \`${ev.target || '-'}\`: ↑ ${fmtTok(ev.inputTokens || 0)} in / ↓ ${fmtTok(ev.outputTokens || 0)} out (${ev.purpose || ev.category})`);
+
+            return {
+              content: [
+                `### Token Breakdown (${events.length} steps · ↑ ${fmtTok(sumIn)} input · ↓ ${fmtTok(sumOut)} output · Total ~${fmtTok(sumIn + sumOut)} tok)`,
+                `- **Input tokens (↑)**: tham số AI gửi vào tool (nội dung code sửa/viết, lệnh shell, câu truy vấn).`,
+                `- **Output tokens (↓)**: kết quả tool trả ngược vào context của AI (nội dung file đọc được, log terminal, kết quả tìm kiếm).`,
+                '',
+                '| Nhóm | Mục đích sử dụng | Lượt | ↑ Input | ↓ Output | Tỷ trọng |',
+                '|---|---|---:|---:|---:|---:|',
+                ...rows,
+                '',
+                '#### Top bước tốn token nhất',
+                ...heaviest,
+              ].join('\n'),
+            };
           }
 
           if (mode === 'heatmap') {
