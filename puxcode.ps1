@@ -402,6 +402,11 @@ if (Test-Port 4399) {
   Write-Note 'not signed in yet — to turn your VS Code GitHub Copilot into an API for PuxCode, run: .\puxcode -CopilotAuth'
 }
 
+# ── 6c. Extra accounts for API-key providers (puxcode-accounts.json) ─────────
+# A bad accounts file must not stop PuxCode from starting, so this only warns.
+node (Join-Path $Root 'tools\connect-accounts.mjs') --optional
+if ($LASTEXITCODE -ne 0) { Write-Note 'extra accounts skipped: fix ~\.config\opencode\puxcode-accounts.json and run puxcode again' }
+
 # ── 7. First-time setup guide ────────────────────────────────────────────────
 $status = node (Join-Path $Root 'tools\setup-status.mjs') --freellmapi $FreeLLMAPI | ConvertFrom-Json
 $setupDone = $status.account -and $status.keys -gt 0
