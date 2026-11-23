@@ -3384,10 +3384,10 @@ index 8043466..9b851b8 100644
    const runPromise = Effect.runPromiseWith(context)
 diff --git a/packages/gui-plugins/src/usage/bar.tsx b/packages/gui-plugins/src/usage/bar.tsx
 new file mode 100644
-index 0000000..fa357b4
+index 0000000..f6d43fb
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/bar.tsx
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,275 @@
 +import { createSignal, For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
 +import { Icon } from "@opencode/ui/icon"
@@ -3429,8 +3429,8 @@ index 0000000..fa357b4
 +  const ctx = usePlugin<typeof definition>()
 +
 +  return (
-+    <div class="flex min-w-[320px] max-w-[400px] flex-col gap-2.5 p-2">
-+      <div class="flex items-center justify-between gap-2">
++    <div class="flex max-h-[min(65vh,480px)] min-w-[320px] max-w-[400px] flex-col gap-2 overflow-hidden p-2">
++      <div class="flex shrink-0 items-center justify-between gap-2">
 +        <div class="text-12-medium text-text-weak">
 +          <Show when={props.state.updatedAt > 0} fallback={ctx.t("bar.empty")}>
 +            {ctx.t("bar.updated", { time: formatTime(props.state.updatedAt) })}
@@ -3443,71 +3443,73 @@ index 0000000..fa357b4
 +        </div>
 +      </div>
 +
-+      <Show
-+        when={props.state.providers.length > 0}
-+        fallback={<div class="py-3 text-center text-12-regular text-text-weak">{ctx.t("bar.empty")}</div>}
-+      >
-+        <div class="flex flex-col gap-2.5">
-+          <For each={props.state.providers}>
-+            {(item) => (
-+              <div class="flex flex-col gap-1.5 rounded-lg border border-border-weak-base bg-surface-base/60 p-2">
-+                <div class="flex items-center justify-between gap-2">
-+                  <div class="flex min-w-0 items-center gap-1.5">
-+                    <span class={`size-2 shrink-0 rounded-full ${dotClass(item.status)}`} />
-+                    <span class="truncate text-13-medium text-text-strong">{item.name}</span>
-+                    <span class="shrink-0 rounded bg-surface-raised-base px-1.5 py-0.5 text-[10px] font-medium text-text-weak">
-+                      {item.badge}
++      <div class="min-h-0 flex-1 overflow-y-auto pr-1">
++        <Show
++          when={props.state.providers.length > 0}
++          fallback={<div class="py-3 text-center text-12-regular text-text-weak">{ctx.t("bar.empty")}</div>}
++        >
++          <div class="flex flex-col gap-2">
++            <For each={props.state.providers}>
++              {(item) => (
++                <div class="flex flex-col gap-1.5 rounded-lg border border-border-weak-base bg-surface-base/60 p-2">
++                  <div class="flex items-center justify-between gap-2">
++                    <div class="flex min-w-0 items-center gap-1.5">
++                      <span class={`size-2 shrink-0 rounded-full ${dotClass(item.status)}`} />
++                      <span class="truncate text-13-medium text-text-strong">{item.name}</span>
++                      <span class="shrink-0 rounded bg-surface-raised-base px-1.5 py-0.5 text-[10px] font-medium text-text-weak">
++                        {item.badge}
++                      </span>
++                    </div>
++                    <span class="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-text-strong">
++                      {item.summary}
 +                    </span>
 +                  </div>
-+                  <span class="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-text-strong">
-+                    {item.summary}
-+                  </span>
-+                </div>
 +
-+                <Show when={item.percent !== null}>
-+                  <div class="h-1.5 w-full overflow-hidden rounded-full bg-surface-raised-base">
-+                    <div
-+                      class={`h-full rounded-full transition-all duration-300 ${barFillClass(item.status)}`}
-+                      style={{ width: `${Math.max(2, Math.min(100, item.percent ?? 0))}%` }}
-+                    />
-+                  </div>
-+                </Show>
++                  <Show when={item.percent !== null}>
++                    <div class="h-1.5 w-full overflow-hidden rounded-full bg-surface-raised-base">
++                      <div
++                        class={`h-full rounded-full transition-all duration-300 ${barFillClass(item.status)}`}
++                        style={{ width: `${Math.max(2, Math.min(100, item.percent ?? 0))}%` }}
++                      />
++                    </div>
++                  </Show>
 +
-+                <Show when={item.resetDate}>
-+                  {(date) => (
-+                    <div class="text-[11px] text-text-weak">{ctx.t("bar.reset", { date: date() })}</div>
-+                  )}
-+                </Show>
++                  <Show when={item.resetDate}>
++                    {(date) => (
++                      <div class="text-[11px] text-text-weak">{ctx.t("bar.reset", { date: date() })}</div>
++                    )}
++                  </Show>
 +
-+                <Show when={item.metrics.length > 0}>
-+                  <div class="mt-0.5 flex flex-col gap-1 border-t border-border-weak-base/70 pt-1.5">
-+                    <For each={item.metrics}>
-+                      {(metric) => (
-+                        <div class="flex flex-col gap-0.5">
-+                          <div class="flex items-center justify-between gap-2 text-[11px]">
-+                            <span class="truncate text-text-weak">{metric.label}</span>
-+                            <span class="shrink-0 font-mono tabular-nums text-text-base">{metric.value}</span>
-+                          </div>
-+                          <Show when={metric.percent !== null}>
-+                            <div class="h-1 w-full overflow-hidden rounded-full bg-surface-raised-base">
-+                              <div
-+                                class={`h-full rounded-full ${barFillClass(metric.tone)}`}
-+                                style={{ width: `${Math.max(2, Math.min(100, metric.percent ?? 0))}%` }}
-+                              />
++                  <Show when={item.metrics.length > 0}>
++                    <div class="mt-0.5 flex flex-col gap-1 border-t border-border-weak-base/70 pt-1.5">
++                      <For each={item.metrics}>
++                        {(metric) => (
++                          <div class="flex flex-col gap-0.5">
++                            <div class="flex items-center justify-between gap-2 text-[11px]">
++                              <span class="truncate text-text-weak">{metric.label}</span>
++                              <span class="max-w-[200px] truncate font-mono tabular-nums text-text-base">{metric.value}</span>
 +                            </div>
-+                          </Show>
-+                        </div>
-+                      )}
-+                    </For>
-+                  </div>
-+                </Show>
-+              </div>
-+            )}
-+          </For>
-+        </div>
-+      </Show>
++                            <Show when={metric.percent !== null}>
++                              <div class="h-1 w-full overflow-hidden rounded-full bg-surface-raised-base">
++                                <div
++                                  class={`h-full rounded-full ${barFillClass(metric.tone)}`}
++                                  style={{ width: `${Math.max(2, Math.min(100, metric.percent ?? 0))}%` }}
++                                />
++                              </div>
++                            </Show>
++                          </div>
++                        )}
++                      </For>
++                    </div>
++                  </Show>
++                </div>
++              )}
++            </For>
++          </div>
++        </Show>
++      </div>
 +
-+      <div class="flex items-center justify-end border-t border-border-weak-base pt-2">
++      <div class="flex shrink-0 items-center justify-end border-t border-border-weak-base pt-2">
 +        <Button
 +          size="small"
 +          variant="outline"
@@ -3576,7 +3578,7 @@ index 0000000..fa357b4
 +    >
 +      <Show when={selected()}>
 +        {(item) => (
-+          <div class="mb-1.5 rounded-lg border border-border-weak-base bg-surface-raised-stronger-non-alpha p-2 shadow-sm">
++          <div class="mb-1.5 max-h-[38vh] overflow-y-auto rounded-lg border border-border-weak-base bg-surface-raised-stronger-non-alpha p-2 shadow-sm">
 +            <div class="mb-1.5 flex items-center justify-between gap-2">
 +              <div class="flex items-center gap-2">
 +                <span class={`size-2 rounded-full ${dotClass(item().status)}`} />
