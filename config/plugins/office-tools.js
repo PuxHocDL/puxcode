@@ -80,11 +80,13 @@ export default {
   id: 'puxcode-office-tools',
 
   async setup(ctx) {
-    await ctx.tool.transform((tools) => {
-      tools.set('office_document', {
+    await ctx.tool.transform((editor) => {
+      editor.add({
+        name: 'office_document',
+        options: { codemode: false },
         description:
           'Create, read, or edit Word (.docx), PowerPoint (.pptx), Excel (.xlsx), and PDF (.pdf) files directly using bundled SDKs (docx, mammoth, docxtemplater, pptxgenjs, exceljs, pdf-lib).',
-        inputSchema: INPUT_SCHEMA,
+        input: INPUT_SCHEMA,
         async execute(input) {
           if (!fs.existsSync(CLI_PATH)) {
             return {

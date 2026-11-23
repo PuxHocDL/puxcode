@@ -48,7 +48,7 @@ fn ensure_events_file(path: &Path) {
         let _ = fs::create_dir_all(parent);
     }
     if !path.exists() {
-        let _ = OpenOptions::new().create(true).write(true).open(path);
+        let _ = OpenOptions::new().create(true).append(true).open(path);
     }
 }
 
@@ -236,11 +236,9 @@ fn main() {
     });
     println!("PuxCode Workflow Visualizer (Rust) running at http://{addr}");
 
-    for incoming in listener.incoming() {
-        if let Ok(stream) = incoming {
-            let path_clone = events_path.clone();
-            thread::spawn(move || handle_client(stream, path_clone));
-        }
+    for stream in listener.incoming().flatten() {
+        let path_clone = events_path.clone();
+        thread::spawn(move || handle_client(stream, path_clone));
     }
 }
 

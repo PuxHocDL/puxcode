@@ -203,11 +203,13 @@ export default {
       });
     });
 
-    await ctx.tool.transform((tools) => {
-      tools.set('workflow_visualize', {
+    await ctx.tool.transform((editor) => {
+      editor.add({
+        name: 'workflow_visualize',
+        options: { codemode: false },
         description:
           'Visualize what the AI agent is doing: launch the live interactive Workflow Graph UI (http://127.0.0.1:4398), render a Mermaid flowchart, show a step timeline, or inspect the file attention heatmap.',
-        inputSchema: INPUT_SCHEMA,
+        input: INPUT_SCHEMA,
         async execute(input) {
           const mode = input?.mode || 'summary';
           const limit = Math.min(60, Math.max(5, Number(input?.limit) || 20));

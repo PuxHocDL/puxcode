@@ -1,7 +1,7 @@
 //! Pure Rust port of `config/plugins/ponytail/ponytail-frontmatter.cjs` and
 //! `config/plugins/ponytail/hooks/ponytail-config.js` following `rust-anything`.
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -213,10 +213,10 @@ pub fn write_default_mode(mode: &str) -> std::io::Result<Option<&'static str>> {
         .ok()
         .and_then(|raw| serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')).ok())
         .and_then(|v| v.as_object().cloned())
-        .unwrap_or_else(Map::new);
+        .unwrap_or_default();
     map.insert("defaultMode".into(), Value::String(normalized.to_string()));
     let json = serde_json::to_string_pretty(&Value::Object(map))
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        .map_err(std::io::Error::other)?;
     fs::write(&path, json)?;
     Ok(Some(normalized))
 }
