@@ -46,16 +46,20 @@ const INPUT_SCHEMA = {
       enum: ['clean', 'midnight', 'corporate', 'pokered'],
       description: 'Color theme for pptx_create (default: clean).',
     },
+    // Gemini rejects an array schema without `items`, so each array declares its element type.
     sections: {
       type: 'array',
+      items: { type: 'object' },
       description: 'Word sections: [{ heading, level, text, bullets, table }]',
     },
     slides: {
       type: 'array',
+      items: { type: 'object' },
       description: 'PowerPoint slides: [{ layout, title, subtitle, text, bullets, columns, table, notes }]',
     },
     sheets: {
       type: 'array',
+      items: { type: 'object' },
       description: 'Excel sheets: [{ name, rows: [[...], [...]] }]',
     },
     data: {
