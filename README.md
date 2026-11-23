@@ -86,7 +86,7 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | **Usage** pill, `/usage` or Ctrl+Alt+U | Show or hide live usage bars at the bottom of the window for every major provider (GitHub Copilot, FreeLLMAPI, and any other configured provider) |
 | **Pets** pill, `/pets` or Ctrl+Alt+Z | Add, remove or hide the pets on the chat box, or pick random ones |
 | Sun/moon button beside Search, or Ctrl+Alt+T | Toggle light and dark mode |
-| `/models` | Pick a model (from `freellmapi/*` or `copilot-proxy/*`) |
+| `/models` | Pick a model (from `freellmapi/*`, `copilot-proxy/*`, or `copilot-claude/*`: the same Claude models over the native Anthropic Messages route, with prompt caching) |
 | `/copilot-models [--sync]` | List live GitHub Copilot models from `copilot-proxy` (add `--sync` to refresh `opencode.json`) |
 | `/copilot-quota` | Show your GitHub Copilot plan and remaining quota snapshots |
 | `/free-models` | List the FreeLLMAPI models that work right now |

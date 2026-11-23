@@ -169,8 +169,8 @@ function ensureAuthJson() {
       auth = {};
     }
   }
-  if (auth['copilot-proxy']?.key !== LOCAL_KEY) {
-    auth['copilot-proxy'] = { type: 'api', key: LOCAL_KEY };
+  if (auth['copilot-proxy']?.key !== LOCAL_KEY || auth['copilot-claude']?.key !== LOCAL_KEY) {
+    auth['copilot-proxy'] = auth['copilot-claude'] = { type: 'api', key: LOCAL_KEY };
     fs.writeFileSync(AUTH_PATH, JSON.stringify(auth, null, 2) + '\n');
   }
 }
@@ -281,6 +281,21 @@ async function main() {
     },
     models: modelsMap,
   };
+
+  // Claude models again, over the native Anthropic Messages route (/v1/messages): real tool use, thinking
+  // and prompt caching, which cuts token cost on long sessions.
+  const claudeModels = Object.fromEntries(Object.entries(modelsMap).filter(([id]) => id.startsWith('claude-')).map(([id, m]) => {
+    const { package: _pkg, ...rest } = m;
+    return [id, { ...rest, name: rest.name.replace('(Copilot)', '(Claude)') }];
+  }));
+  if (Object.keys(claudeModels).length) {
+    config.provider['copilot-claude'] = {
+      npm: '@ai-sdk/anthropic',
+      name: 'Claude (copilot-proxy)',
+      options: { baseURL: BASE_V1, apiKey: LOCAL_KEY },
+      models: claudeModels,
+    };
+  }
 
   let pickedDefault = null;
   if (SET_DEFAULT || !config.model || config.model === 'freellmapi/auto') {
