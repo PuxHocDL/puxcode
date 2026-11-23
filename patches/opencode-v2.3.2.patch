@@ -3787,7 +3787,7 @@ new file mode 100644
 index 0000000..f86e173
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/main.ts
-@@ -0,0 +1,657 @@
+@@ -0,0 +1,725 @@
 +import { execFile } from "node:child_process"
 +import fs from "node:fs"
 +import os from "node:os"
@@ -4235,13 +4235,80 @@ index 0000000..f86e173
 +  }
 +}
 +
++type AntigravityQuota = {
++  accounts: Array<{
++    email?: string
++    active: boolean
++    status: string
++    error?: string
++    groups: Record<string, { remaining?: number; resetTime?: string }>
++  }>
++}
++
++const ANTIGRAVITY_GROUPS: Record<string, string> = { claude: "Claude", "gemini-pro": "Gemini Pro", "gemini-flash": "Gemini Flash" }
++
++// The script asks Google through the Antigravity plugin and caches its answer for 5 minutes.
++function readAntigravityQuota(scriptsDir: string): Promise<AntigravityQuota | undefined> {
++  const scriptPath = path.join(scriptsDir, "antigravity-quota.mjs")
++  if (!fs.existsSync(scriptPath)) return Promise.resolve(undefined)
++  return new Promise((resolve) => {
++    execFile("node", [scriptPath], { timeout: 40_000, windowsHide: true }, (err, stdout) => {
++      if (err || !stdout.trim()) return resolve(undefined)
++      try {
++        resolve(JSON.parse(stdout.trim()) as AntigravityQuota)
++      } catch {
++        resolve(undefined)
++      }
++    })
++  })
++}
++
++// Every signed-in account gets its own bars; the headline is the account the plugin is using right now.
++function antigravityItem(quota: AntigravityQuota): ProviderUsageItem {
++  const pct = (remaining: number | undefined) => Math.round(Math.max(0, Math.min(1, remaining ?? 0)) * 1000) / 10
++  const lowest = (a: AntigravityQuota["accounts"][number]) => {
++    const values = Object.values(a.groups).map((g) => pct(g.remaining))
++    return values.length ? Math.min(...values) : null
++  }
++  const active = quota.accounts.find((a) => a.active) ?? quota.accounts[0]
++  const activePct = lowest(active)
++  const metrics = quota.accounts.flatMap((a) => {
++    const who = `${a.email ?? "account"}${a.active ? " (active)" : ""}`
++    if (a.status !== "ok") {
++      return [{ label: who, value: a.error ?? "Could not read quota", percent: null, tone: "warn" as const }]
++    }
++    return Object.entries(a.groups).map(([group, g]) => {
++      const remaining = pct(g.remaining)
++      const reset = g.resetTime ? ` · resets ${new Date(g.resetTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""
++      return {
++        label: `${who} · ${ANTIGRAVITY_GROUPS[group] ?? group}`,
++        value: `${remaining}% left${reset}`,
++        percent: remaining,
++        tone: toneForPercent(remaining),
++      }
++    })
++  })
++  return {
++    id: "antigravity",
++    name: "Antigravity",
++    badge: `${quota.accounts.length} account${quota.accounts.length === 1 ? "" : "s"}`,
++    status: activePct === null ? "warn" : activePct < 10 ? "low" : activePct < 30 ? "warn" : "ok",
++    percent: activePct,
++    summary: `${active.email ?? "account"} · ${activePct === null ? "no quota" : `${activePct}% left`}`,
++    detail: "Quota per signed-in Google account, from the Antigravity plugin. The headline is the active account.",
++    modelsReady: 0,
++    modelsTotal: 0,
++    resetDate: null,
++    metrics,
++  }
++}
 +// Any plugin that keeps a pool of signed-in accounts in `<name>-accounts.json` (Antigravity does) gets its own entry,
 +// so a newly installed account plugin shows up here without a code change.
-+function fetchAccountPools(configDir: string): ProviderUsageItem[] {
++async function fetchAccountPools(configDir: string, scriptsDir: string): Promise<ProviderUsageItem[]> {
 +  if (!fs.existsSync(configDir)) return []
-+  return fs
-+    .readdirSync(configDir)
-+    .filter((name) => name.endsWith("-accounts.json") && name !== "puxcode-accounts.json")
++  const names = fs.readdirSync(configDir).filter((name) => name.endsWith("-accounts.json") && name !== "puxcode-accounts.json")
++  const antigravity = names.includes("antigravity-accounts.json") ? await readAntigravityQuota(scriptsDir) : undefined
++  return names
 +    .flatMap((name) => {
 +      const id = name.slice(0, -"-accounts.json".length)
 +      const file = readJsonSafe(path.join(configDir, name)) as {
@@ -4251,6 +4318,7 @@ index 0000000..f86e173
 +      const accounts = file.accounts ?? []
 +      if (!Array.isArray(accounts) || accounts.length === 0) return []
 +      const label = (a: (typeof accounts)[number]) => a.email ?? a.name ?? a.id ?? "account"
++      if (id === "antigravity" && antigravity?.accounts.length) return [antigravityItem(antigravity)]
 +      const enabled = accounts.filter((a) => a.enabled !== false)
 +      const blocked = accounts.filter((a) => a.verificationRequired).length
 +      return [
@@ -4404,7 +4472,7 @@ index 0000000..f86e173
 +  }
 +
 +  const known = new Set(items.map((i) => i.id))
-+  items.push(...fetchAccountPools(path.dirname(configPath)).filter((i) => !known.has(i.id)))
++  items.push(...(await fetchAccountPools(path.dirname(configPath), scriptsDir)).filter((i) => !known.has(i.id)))
 +
 +  return {
 +    updatedAt: Date.now(),
