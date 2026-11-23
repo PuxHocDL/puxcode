@@ -83,6 +83,7 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | **Add folder** pill, or `/folder` | Start a session in any folder |
 | **Partner** pill (its name), or `/partner` | Choose the Pokémon that answers beside you, or a random one |
 | **FreeLLMAPI** pill, `/quota` or Ctrl+Alt+Q | Show or hide FreeLLMAPI's dashboard beside the chat: models, quota, usage, keys |
+| **Usage** pill, `/usage` or Ctrl+Alt+U | Show or hide live usage bars at the bottom of the window for every major provider (GitHub Copilot, FreeLLMAPI, and any other configured provider) |
 | **Pets** pill, `/pets` or Ctrl+Alt+Z | Add, remove or hide the pets on the chat box, or pick random ones |
 | Sun/moon button beside Search, or Ctrl+Alt+T | Toggle light and dark mode |
 | `/models` | Pick a model (from `freellmapi/*` or `copilot-proxy/*`) |
