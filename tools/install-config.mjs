@@ -134,11 +134,20 @@ if (config) {
     changed = true;
   }
 
+  // Antigravity (Google's IDE): sign in with Google accounts, several at once, via the community plugin.
+  // Pinned; skipped when the user already lists any version of it. Sign in with `opencode auth login google`.
+  config.plugins ??= [];
+  if (!config.plugins.some((p) => String(typeof p === 'string' ? p : p?.package).startsWith('opencode-antigravity-auth'))) {
+    config.plugins.push('opencode-antigravity-auth@2.1.2');
+    changed = true;
+  }
+
   if (changed) {
     if (fs.existsSync(CONFIG)) fs.copyFileSync(CONFIG, `${CONFIG}.bak`);
     fs.writeFileSync(CONFIG, JSON.stringify(config, null, 2) + '\n');
   }
   log(`MCP      : ${Object.keys(MCP).join(', ')}${added.length ? '' : ' (already set)'}`);
+  log(`provider : Antigravity (opencode-antigravity-auth); sign in with: opencode auth login google`);
 }
 
 // 3. skills: every skill in config/skills whose LICENSE.txt is Apache 2.0 or MIT

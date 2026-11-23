@@ -4,6 +4,7 @@ One command for a coding agent that runs on **free LLMs**:
 
 - **[FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi)** pools the free tiers of dozens of providers (Gemini, Groq, Cerebras, OpenRouter…) behind one API and switches models when one runs out of quota.
 - **[Jer-y/copilot-proxy](https://github.com/Jer-y/copilot-proxy)** turns your VS Code GitHub Copilot subscription into a local OpenAI + Anthropic compatible API server (`http://127.0.0.1:4399` supporting `/v1/chat/completions`, `/v1/responses`, and `/v1/messages` with multi-account routing, streaming, and WebSocket) and plugs every Copilot model (`claude-sonnet-4.5`, `claude-opus-4.6`, `gpt-5`, `gpt-5-codex`, `gpt-4.1`, `gemini-2.5-pro`, `o3-mini`…) straight into PuxCode.
+- **[Antigravity](https://github.com/NoeFabris/opencode-antigravity-auth)** (Google's IDE) through the community `opencode-antigravity-auth` plugin, pinned and installed by puxcode. Sign in with `opencode auth login google` and pick **Google OAuth (Antigravity)**; several Google accounts can be added and rotated, and `/antigravity` shows them. It is an unofficial client: Google may restrict accounts that use it, so prefer an account you can afford to lose.
 - **PuxCode**, a real Windows desktop app: [OpenCode](https://github.com/sst/opencode) Desktop 2.3.2 (Electron), rebuilt from source under its own name and a pixel Poké Ball icon, with these additions:
   - **Pixel partner theme**: a Pokédex color theme, pixel type on the app's chrome, chat and composer framed like a handheld RPG text box, and a partner Pokémon that answers beside you and hops above the new-session wordmark. Pick it from the partner pill or `/partner` (898 sprites).
   - **FreeLLMAPI**: a pill above the chat (or Ctrl+Alt+Q) that shows or hides FreeLLMAPI's own dashboard beside the conversation, with every model's quota, usage and keys.
@@ -106,6 +107,7 @@ Skills and MCP tools load on their own when a task needs them.
 
 ```powershell
 .\puxcode -CopilotAuth  # authenticate your VS Code GitHub Copilot via device flow and connect copilot-proxy
+.\puxcode -CopilotAddAccount work -CopilotAccountType business  # sign in one more Copilot account; each one gets its own provider in the model picker (re-run with the same id to re-authenticate)
 .\puxcode -Stop         # stop the PuxCode app, OpenCode web, FreeLLMAPI and Copilot Proxy
 .\puxcode -Web          # OpenCode web in the browser instead of the desktop app
 .\puxcode -Rebuild      # reinstall dependencies and rebuild OpenCode and the app
