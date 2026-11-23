@@ -3787,7 +3787,7 @@ new file mode 100644
 index 0000000..f86e173
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/main.ts
-@@ -0,0 +1,725 @@
+@@ -0,0 +1,774 @@
 +import { execFile } from "node:child_process"
 +import fs from "node:fs"
 +import os from "node:os"
@@ -3843,6 +3843,10 @@ index 0000000..f86e173
 +  }
 +}
 +
++function getCopilotDataDir() {
++  return process.env.COPILOT_PROXY_DATA_DIR?.trim() || path.join(process.env.LOCALAPPDATA || os.homedir(), "copilot-proxy")
++}
++
 +function getPaths() {
 +  const home = os.homedir()
 +  const configHome = process.env.XDG_CONFIG_HOME?.trim() || path.join(home, ".config")
@@ -3854,11 +3858,16 @@ index 0000000..f86e173
 +  }
 +}
 +
-+async function fetchCopilotProxy(baseOrigin: string): Promise<ProviderUsageItem | undefined> {
++async function fetchCopilotProxy(baseOrigin: string, account?: string, label?: string): Promise<ProviderUsageItem | undefined> {
 +  try {
-+    const res = await fetch(`${baseOrigin}/diagnostics`, { signal: AbortSignal.timeout(3500) })
++    // A named account has no diagnostics of its own, only /usage?account=<id>, which is the same data without the model list.
++    const res = await fetch(
++      account ? `${baseOrigin}/usage?account=${encodeURIComponent(account)}` : `${baseOrigin}/diagnostics`,
++      { signal: AbortSignal.timeout(3500) },
++    )
 +    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-+    const diag = (await res.json()) as {
++    const body = await res.json()
++    const diag = (account ? { usage: { data: body } } : body) as {
 +      status?: string
 +      models?: Array<{ id: string }>
 +      usage?: {
@@ -3936,8 +3945,8 @@ index 0000000..f86e173
 +    if (snaps.chat?.unlimited) detailParts.push("Chat ∞")
 +
 +    return {
-+      id: "copilot-proxy",
-+      name: "GitHub Copilot",
++      id: account ? `copilot-proxy:${account}` : "copilot-proxy",
++      name: label ?? "GitHub Copilot",
 +      badge: plan,
 +      status: toneForPercent(primaryPercent),
 +      percent: primaryPercent,
@@ -4263,44 +4272,36 @@ index 0000000..f86e173
 +  })
 +}
 +
-+// Every signed-in account gets its own bars; the headline is the account the plugin is using right now.
-+function antigravityItem(quota: AntigravityQuota): ProviderUsageItem {
++// One chip per signed-in account, so each can be opened on its own; the plugin's active account says "active".
++function antigravityItems(quota: AntigravityQuota): ProviderUsageItem[] {
 +  const pct = (remaining: number | undefined) => Math.round(Math.max(0, Math.min(1, remaining ?? 0)) * 1000) / 10
-+  const lowest = (a: AntigravityQuota["accounts"][number]) => {
-+    const values = Object.values(a.groups).map((g) => pct(g.remaining))
-+    return values.length ? Math.min(...values) : null
-+  }
-+  const active = quota.accounts.find((a) => a.active) ?? quota.accounts[0]
-+  const activePct = lowest(active)
-+  const metrics = quota.accounts.flatMap((a) => {
-+    const who = `${a.email ?? "account"}${a.active ? " (active)" : ""}`
-+    if (a.status !== "ok") {
-+      return [{ label: who, value: a.error ?? "Could not read quota", percent: null, tone: "warn" as const }]
++  return quota.accounts.map((a) => {
++    const groups = Object.entries(a.groups)
++    const lowest = groups.length ? Math.min(...groups.map(([, g]) => pct(g.remaining))) : null
++    const who = a.email ?? "account"
++    return {
++      id: `antigravity:${a.email ?? a.active}`,
++      name: `Antigravity · ${who}`,
++      badge: a.active ? "active" : "account",
++      status: a.status !== "ok" || lowest === null ? "warn" : lowest < 10 ? "low" : lowest < 30 ? "warn" : "ok",
++      percent: lowest,
++      summary: a.status !== "ok" ? (a.error ?? "Could not read quota") : `${lowest === null ? "no quota" : `${lowest}% left`}`,
++      detail: `Antigravity quota for ${who}${a.active ? ", the account the plugin is using now" : ""}.`,
++      modelsReady: 0,
++      modelsTotal: 0,
++      resetDate: null,
++      metrics: groups.map(([group, g]) => {
++        const remaining = pct(g.remaining)
++        const reset = g.resetTime ? ` · resets ${new Date(g.resetTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""
++        return {
++          label: ANTIGRAVITY_GROUPS[group] ?? group,
++          value: `${remaining}% left${reset}`,
++          percent: remaining,
++          tone: toneForPercent(remaining),
++        }
++      }),
 +    }
-+    return Object.entries(a.groups).map(([group, g]) => {
-+      const remaining = pct(g.remaining)
-+      const reset = g.resetTime ? ` · resets ${new Date(g.resetTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""
-+      return {
-+        label: `${who} · ${ANTIGRAVITY_GROUPS[group] ?? group}`,
-+        value: `${remaining}% left${reset}`,
-+        percent: remaining,
-+        tone: toneForPercent(remaining),
-+      }
-+    })
 +  })
-+  return {
-+    id: "antigravity",
-+    name: "Antigravity",
-+    badge: `${quota.accounts.length} account${quota.accounts.length === 1 ? "" : "s"}`,
-+    status: activePct === null ? "warn" : activePct < 10 ? "low" : activePct < 30 ? "warn" : "ok",
-+    percent: activePct,
-+    summary: `${active.email ?? "account"} · ${activePct === null ? "no quota" : `${activePct}% left`}`,
-+    detail: "Quota per signed-in Google account, from the Antigravity plugin. The headline is the active account.",
-+    modelsReady: 0,
-+    modelsTotal: 0,
-+    resetDate: null,
-+    metrics,
-+  }
 +}
 +// Any plugin that keeps a pool of signed-in accounts in `<name>-accounts.json` (Antigravity does) gets its own entry,
 +// so a newly installed account plugin shows up here without a code change.
@@ -4318,7 +4319,7 @@ index 0000000..f86e173
 +      const accounts = file.accounts ?? []
 +      if (!Array.isArray(accounts) || accounts.length === 0) return []
 +      const label = (a: (typeof accounts)[number]) => a.email ?? a.name ?? a.id ?? "account"
-+      if (id === "antigravity" && antigravity?.accounts.length) return [antigravityItem(antigravity)]
++      if (id === "antigravity" && antigravity?.accounts.length) return antigravityItems(antigravity)
 +      const enabled = accounts.filter((a) => a.enabled !== false)
 +      const blocked = accounts.filter((a) => a.verificationRequired).length
 +      return [
@@ -4343,6 +4344,32 @@ index 0000000..f86e173
 +      ]
 +    })
 +}
++// OpenRouter is the one API-key provider that reports spend and the key's limit.
++async function fetchOpenRouterKey(apiKey: string): Promise<{ percent: number | null; summary: string; metrics: UsageMetric[] } | undefined> {
++  try {
++    const res = await fetch("https://openrouter.ai/api/v1/key", {
++      headers: { Authorization: `Bearer ${apiKey}` },
++      signal: AbortSignal.timeout(5000),
++    })
++    if (!res.ok) return undefined
++    const data = ((await res.json()) as { data?: { usage?: number; limit?: number | null; limit_remaining?: number | null } }).data
++    if (!data) return undefined
++    const used = `$${(data.usage ?? 0).toFixed(2)}`
++    if (typeof data.limit !== "number" || data.limit <= 0) {
++      return { percent: null, summary: `${used} spent · no limit`, metrics: [{ label: "Spent", value: `${used} · no limit set`, percent: null, tone: "ok" }] }
++    }
++    const remaining = data.limit_remaining ?? data.limit - (data.usage ?? 0)
++    const percent = Math.max(0, Math.min(100, Math.round((remaining / data.limit) * 1000) / 10))
++    return {
++      percent,
++      summary: `$${remaining.toFixed(2)} of $${data.limit.toFixed(2)} left`,
++      metrics: [{ label: "Credit left", value: `$${remaining.toFixed(2)} of $${data.limit.toFixed(2)} (${percent}%)`, percent, tone: toneForPercent(percent) }],
++    }
++  } catch {
++    return undefined
++  }
++}
++
 +async function collectAllProviders(): Promise<ProviderUsageState> {
 +  const { configPath, scriptsDir, authPath } = getPaths()
 +  const config = readJsonSafe(configPath)
@@ -4365,10 +4392,27 @@ index 0000000..f86e173
 +    (freellmCfg?.options as { baseURL?: string } | undefined)?.baseURL ?? "http://localhost:3001/v1"
 +  const freellmKey = auth.freellmapi?.key
 +
-+  const [copilot, claude, freellmapi] = await Promise.all([
-+    fetchCopilotProxy(copilotBaseUrl),
++  const copilotAccounts = readJsonSafe(path.join(getCopilotDataDir(), "accounts.json")) as {
++    defaultAccount?: string
++    accounts?: Array<{ id: string }>
++  }
++  const copilotIds = (copilotAccounts.accounts ?? []).map((a) => a.id)
++  const multiCopilot = copilotIds.length > 1
++  const [copilot, claude, freellmapi, otherCopilot] = await Promise.all([
++    fetchCopilotProxy(
++      copilotBaseUrl,
++      undefined,
++      multiCopilot ? `GitHub Copilot · ${copilotAccounts.defaultAccount ?? copilotIds[0]}` : undefined,
++    ),
 +    fetchClaudeOAuthUsage(),
 +    fetchFreeLLMAPI(freellmBaseUrl, freellmKey, scriptsDir),
++    Promise.all(
++      multiCopilot
++        ? copilotIds
++            .filter((id) => id !== (copilotAccounts.defaultAccount ?? copilotIds[0]))
++            .map((id) => fetchCopilotProxy(copilotBaseUrl, id, `GitHub Copilot · ${id}`))
++        : [],
++    ),
 +  ])
 +
 +  const items: ProviderUsageItem[] = []
@@ -4390,6 +4434,8 @@ index 0000000..f86e173
 +      metrics: [],
 +    })
 +  }
++
++  items.push(...otherCopilot.filter((item): item is ProviderUsageItem => item !== undefined))
 +
 +  if (claude) {
 +    items.push(claude)
@@ -4442,19 +4488,22 @@ index 0000000..f86e173
 +      continue
 +    }
 +
++    const orKey = id === "openrouter" || id.startsWith("openrouter-") ? (auth[id]?.key ?? (cfg?.options as { apiKey?: string } | undefined)?.apiKey) : undefined
++    const credit = orKey ? await fetchOpenRouterKey(orKey) : undefined
 +    const sampleModels = models.slice(0, 4).join(", ") + (models.length > 4 ? ` +${models.length - 4}` : "")
 +    items.push({
 +      id,
 +      name: displayName,
 +      badge: hasAuth ? "Connected" : "Configured",
 +      status: hasAuth ? "ok" : "warn",
-+      percent: null,
-+      summary: models.length > 0 ? `${models.length} models` : "Connected",
++      percent: credit?.percent ?? null,
++      summary: credit?.summary ?? (models.length > 0 ? `${models.length} models` : "Connected"),
 +      detail: `${displayName} · ${models.length > 0 ? `${models.length} models configured` : "API key connected"}${baseURL ? ` · ${baseURL}` : ""}`,
 +      modelsReady: models.length,
 +      modelsTotal: models.length,
 +      resetDate: null,
 +      metrics: [
++        ...(credit?.metrics ?? []),
 +        {
 +          label: "Status",
 +          value: hasAuth ? "API key active" : "Configured in opencode.json",
