@@ -1,10 +1,5 @@
-# Later lines win, so the catch-all comes first.
-* text=auto
-# The patch must stay byte-exact (LF) or `git apply` fails on OpenCode's LF sources.
-*.patch -text
-*.ps1 text eol=crlf
-*.cmd text eol=crlf
-*.vbs text eol=crlf
-*.ico binary
-*.png binary
-*.ttf binary
+# Exclude third-party vendored skills, sprites, and generated upstream patches from GitHub Linguist stats
+# so the Languages bar reflects PuxCode's own Rust, JavaScript, and PowerShell source code.
+config/skills/** linguist-vendored
+assets/** linguist-vendored
+patches/** linguist-generated=true
