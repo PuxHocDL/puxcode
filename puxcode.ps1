@@ -1,4 +1,4 @@
-﻿# puxcode: FreeLLMAPI + the PuxCode desktop app (OpenCode 2.3.2 with the FreeLLMAPI and Add folder
+# puxcode: FreeLLMAPI + the PuxCode desktop app (OpenCode 2.3.2 with the FreeLLMAPI and Add folder
 # plugins) + skills + MCP.
 #
 # First run: downloads, builds and installs everything into .deps\, then opens the PuxCode app.

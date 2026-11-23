@@ -1,6 +1,6 @@
 [package]
 name = "puxcode-ponytail"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Pure Rust port of Ponytail frontmatter parser and configuration resolver (byte-for-byte parity with JS)."
 

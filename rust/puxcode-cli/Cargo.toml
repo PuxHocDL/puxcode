@@ -1,6 +1,6 @@
 [package]
 name = "puxcode-cli"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Pure Rust CLI for PuxCode model discovery, quota inspection, and opencode.json sync (replaces slow Node.js scripts)."
 

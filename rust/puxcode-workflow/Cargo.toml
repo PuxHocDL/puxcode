@@ -1,6 +1,6 @@
 [package]
 name = "puxcode-workflow"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Pure Rust live AI Workflow Visualizer HTTP + SSE server for PuxCode (zero async runtime bloat, ~2 MB RAM)."
 
