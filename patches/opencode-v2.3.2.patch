@@ -3787,7 +3787,7 @@ new file mode 100644
 index 0000000..f86e173
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/main.ts
-@@ -0,0 +1,647 @@
+@@ -0,0 +1,657 @@
 +import { execFile } from "node:child_process"
 +import fs from "node:fs"
 +import os from "node:os"
@@ -4235,36 +4235,46 @@ index 0000000..f86e173
 +  }
 +}
 +
-+function fetchAntigravityAccounts(configPath: string): ProviderUsageItem | undefined {
-+  const file = readJsonSafe(path.join(path.dirname(configPath), "antigravity-accounts.json")) as {
-+    accounts?: Array<{ email?: string; enabled?: boolean; verificationRequired?: boolean }>
-+    activeIndex?: number
-+  }
-+  const accounts = file.accounts ?? []
-+  if (accounts.length === 0) return undefined
-+  const enabled = accounts.filter((a) => a.enabled !== false)
-+  const blocked = accounts.filter((a) => a.verificationRequired).length
-+  const active = accounts[file.activeIndex ?? 0]
-+  return {
-+    id: "antigravity",
-+    name: "Antigravity",
-+    badge: `${enabled.length} account${enabled.length === 1 ? "" : "s"}`,
-+    status: blocked > 0 || enabled.length === 0 ? "warn" : "ok",
-+    percent: null,
-+    summary: active?.email ?? `${accounts.length} accounts`,
-+    detail: "Google accounts signed in through the Antigravity plugin. Google does not report quota here.",
-+    modelsReady: 0,
-+    modelsTotal: 0,
-+    resetDate: null,
-+    metrics: accounts.map((a) => ({
-+      label: a.email ?? "account",
-+      value: a.verificationRequired ? "Needs verification" : a.enabled === false ? "Disabled" : "Active",
-+      percent: null,
-+      tone: a.verificationRequired ? ("warn" as const) : a.enabled === false ? ("muted" as const) : ("ok" as const),
-+    })),
-+  }
++// Any plugin that keeps a pool of signed-in accounts in `<name>-accounts.json` (Antigravity does) gets its own entry,
++// so a newly installed account plugin shows up here without a code change.
++function fetchAccountPools(configDir: string): ProviderUsageItem[] {
++  if (!fs.existsSync(configDir)) return []
++  return fs
++    .readdirSync(configDir)
++    .filter((name) => name.endsWith("-accounts.json") && name !== "puxcode-accounts.json")
++    .flatMap((name) => {
++      const id = name.slice(0, -"-accounts.json".length)
++      const file = readJsonSafe(path.join(configDir, name)) as {
++        accounts?: Array<{ email?: string; name?: string; id?: string; enabled?: boolean; verificationRequired?: boolean }>
++        activeIndex?: number
++      }
++      const accounts = file.accounts ?? []
++      if (!Array.isArray(accounts) || accounts.length === 0) return []
++      const label = (a: (typeof accounts)[number]) => a.email ?? a.name ?? a.id ?? "account"
++      const enabled = accounts.filter((a) => a.enabled !== false)
++      const blocked = accounts.filter((a) => a.verificationRequired).length
++      return [
++        {
++          id,
++          name: PROVIDER_LABELS[id] ?? cap(id),
++          badge: `${enabled.length} account${enabled.length === 1 ? "" : "s"}`,
++          status: blocked > 0 || enabled.length === 0 ? ("warn" as const) : ("ok" as const),
++          percent: null,
++          summary: label(accounts[file.activeIndex ?? 0] ?? accounts[0]),
++          detail: `Accounts signed in through the ${id} plugin. Quota is not reported here.`,
++          modelsReady: 0,
++          modelsTotal: 0,
++          resetDate: null,
++          metrics: accounts.map((a) => ({
++            label: label(a),
++            value: a.verificationRequired ? "Needs verification" : a.enabled === false ? "Disabled" : "Active",
++            percent: null,
++            tone: a.verificationRequired ? ("warn" as const) : a.enabled === false ? ("muted" as const) : ("ok" as const),
++          })),
++        },
++      ]
++    })
 +}
-+
 +async function collectAllProviders(): Promise<ProviderUsageState> {
 +  const { configPath, scriptsDir, authPath } = getPaths()
 +  const config = readJsonSafe(configPath)
@@ -4393,8 +4403,8 @@ index 0000000..f86e173
 +    })
 +  }
 +
-+  const antigravity = fetchAntigravityAccounts(configPath)
-+  if (antigravity) items.push(antigravity)
++  const known = new Set(items.map((i) => i.id))
++  items.push(...fetchAccountPools(path.dirname(configPath)).filter((i) => !known.has(i.id)))
 +
 +  return {
 +    updatedAt: Date.now(),
