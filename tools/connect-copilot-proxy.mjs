@@ -159,7 +159,30 @@ async function fetchCopilotCatalog(timeoutMs = 20_000) {
   return null;
 }
 
-function ensureAuthJson() {
+// accounts.json exists once `accounts add` has run; without it the proxy serves one legacy account.
+function readAccounts() {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(getCopilotDataDir(), 'accounts.json'), 'utf8'));
+    return Array.isArray(cfg.accounts) && cfg.accounts.length ? cfg : null;
+  } catch {
+    return null;
+  }
+}
+
+// With COPILOT_PROXY_EXPOSE_ACCOUNT_MODELS=1 the proxy lists every account's models as `<account>/<model>`.
+async function fetchAccountModelIds() {
+  const byAccount = {};
+  try {
+    const res = await fetch(`${BASE_V1}/models`, { signal: AbortSignal.timeout(4000) });
+    for (const m of (await res.json()).data ?? []) {
+      const i = String(m.id).indexOf('/');
+      if (i > 0) (byAccount[m.id.slice(0, i)] ??= new Set()).add(m.id.slice(i + 1));
+    }
+  } catch {}
+  return byAccount;
+}
+
+function ensureAuthJson(providerIds) {
   fs.mkdirSync(path.dirname(AUTH_PATH), { recursive: true });
   let auth = {};
   if (fs.existsSync(AUTH_PATH)) {
@@ -169,8 +192,9 @@ function ensureAuthJson() {
       auth = {};
     }
   }
-  if (auth['copilot-proxy']?.key !== LOCAL_KEY || auth['copilot-claude']?.key !== LOCAL_KEY) {
-    auth['copilot-proxy'] = auth['copilot-claude'] = { type: 'api', key: LOCAL_KEY };
+  const missing = providerIds.filter((id) => auth[id]?.key !== LOCAL_KEY);
+  if (missing.length) {
+    for (const id of missing) auth[id] = { type: 'api', key: LOCAL_KEY };
     fs.writeFileSync(AUTH_PATH, JSON.stringify(auth, null, 2) + '\n');
   }
 }
@@ -272,29 +296,57 @@ async function main() {
   }
 
   config.provider ??= {};
-  config.provider['copilot-proxy'] = {
-    npm: '@ai-sdk/openai-compatible',
-    name: 'GitHub Copilot (copilot-proxy)',
-    options: {
-      baseURL: BASE_V1,
-      apiKey: LOCAL_KEY,
-    },
-    models: modelsMap,
+  const providerIds = [];
+
+  // One provider pair per Copilot account: chat models, plus Claude models over the native Anthropic Messages
+  // route (/v1/messages): real tool use, thinking and prompt caching, which cuts token cost on long sessions.
+  // `headers` pins the account; the default account needs none.
+  const setProviders = ({ chatId, claudeId, label, tag, models, headers }) => {
+    const options = { baseURL: BASE_V1, apiKey: LOCAL_KEY, ...(headers ? { headers } : {}) };
+    const named = tag ? Object.fromEntries(Object.entries(models).map(([id, m]) => [id, { ...m, name: m.name.replace('(Copilot)', `(Copilot ${tag})`) }])) : models;
+    config.provider[chatId] = { npm: '@ai-sdk/openai-compatible', name: label, options, models: named };
+    providerIds.push(chatId);
+    const claude = Object.fromEntries(Object.entries(named).filter(([id]) => id.startsWith('claude-')).map(([id, m]) => {
+      const { package: _pkg, ...rest } = m;
+      return [id, { ...rest, name: rest.name.replace(/\(Copilot[^)]*\)/, tag ? `(Claude ${tag})` : '(Claude)') }];
+    }));
+    if (Object.keys(claude).length) {
+      config.provider[claudeId] = { npm: '@ai-sdk/anthropic', name: label.replace('GitHub Copilot', 'Claude'), options, models: claude };
+      providerIds.push(claudeId);
+    } else {
+      delete config.provider[claudeId];
+    }
   };
 
-  // Claude models again, over the native Anthropic Messages route (/v1/messages): real tool use, thinking
-  // and prompt caching, which cuts token cost on long sessions.
-  const claudeModels = Object.fromEntries(Object.entries(modelsMap).filter(([id]) => id.startsWith('claude-')).map(([id, m]) => {
-    const { package: _pkg, ...rest } = m;
-    return [id, { ...rest, name: rest.name.replace('(Copilot)', '(Claude)') }];
-  }));
-  if (Object.keys(claudeModels).length) {
-    config.provider['copilot-claude'] = {
-      npm: '@ai-sdk/anthropic',
-      name: 'Claude (copilot-proxy)',
-      options: { baseURL: BASE_V1, apiKey: LOCAL_KEY },
-      models: claudeModels,
-    };
+  const accounts = readAccounts();
+  const multi = accounts && accounts.accounts.length > 1;
+  setProviders({
+    chatId: 'copilot-proxy',
+    claudeId: 'copilot-claude',
+    label: multi ? `GitHub Copilot · ${accounts.defaultAccount}` : 'GitHub Copilot (copilot-proxy)',
+    models: modelsMap,
+  });
+
+  // Other accounts get their own `copilot-acct-<id>` providers; ones removed from accounts.json are dropped.
+  const extra = multi ? accounts.accounts.filter((a) => a.id !== accounts.defaultAccount) : [];
+  const keep = new Set(extra.flatMap((a) => [`copilot-acct-${a.id}`, `copilot-acct-${a.id}-claude`]));
+  for (const id of Object.keys(config.provider)) {
+    if (id.startsWith('copilot-acct-') && !keep.has(id)) delete config.provider[id];
+  }
+  if (extra.length) {
+    const ids = await fetchAccountModelIds();
+    for (const a of extra) {
+      const only = ids[a.id];
+      if (!only) log(`Account ${a.id}: no per-account model list (start the proxy with COPILOT_PROXY_EXPOSE_ACCOUNT_MODELS=1); using the default account's models.`);
+      setProviders({
+        chatId: `copilot-acct-${a.id}`,
+        claudeId: `copilot-acct-${a.id}-claude`,
+        label: `GitHub Copilot · ${a.id}`,
+        tag: a.id,
+        models: only ? Object.fromEntries(Object.entries(modelsMap).filter(([id]) => only.has(id))) : modelsMap,
+        headers: { 'x-copilot-account': a.id },
+      });
+    }
   }
 
   let pickedDefault = null;
@@ -314,10 +366,11 @@ async function main() {
     fs.copyFileSync(CONFIG_PATH, `${CONFIG_PATH}.bak`);
   }
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2) + '\n');
-  ensureAuthJson();
+  ensureAuthJson(providerIds);
 
   const plan = catalog.usage?.copilot_plan ? ` (plan: ${catalog.usage.copilot_plan})` : '';
-  log(`Copilot Proxy connected @ ${BASE_V1}${plan} · ${sortedModels.length} models synced into opencode.json`);
+  const acct = multi ? ` · ${accounts.accounts.length} accounts (${accounts.accounts.map((a) => a.id).join(', ')})` : '';
+  log(`Copilot Proxy connected @ ${BASE_V1}${plan}${acct} · ${sortedModels.length} models synced into opencode.json`);
   if (pickedDefault) {
     log(`Default model set to ${pickedDefault}`);
   }

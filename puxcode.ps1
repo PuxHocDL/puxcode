@@ -12,6 +12,8 @@
 #   .\puxcode -NoBrowser    do not open the app or the browser
 #   .\puxcode -NoShortcut   do not create the desktop shortcut
 #   .\puxcode -Headless     what the desktop shortcut runs: no windows, FreeLLMAPI logs to .deps\freellmapi.log
+#   .\puxcode -CopilotAddAccount work [-CopilotAccountType business]
+#                           sign in one more GitHub Copilot account (device flow); each account gets its own provider
 
 param(
   [switch]$Rebuild,
@@ -21,7 +23,9 @@ param(
   [switch]$NoShortcut,
   [switch]$Headless,
   [switch]$Web,
-  [switch]$CopilotAuth
+  [switch]$CopilotAuth,
+  [string]$CopilotAddAccount,
+  [ValidateSet('individual', 'business', 'enterprise')][string]$CopilotAccountType = 'individual'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -132,8 +136,13 @@ function Show-SetupGuide($Status) {
   }
 }
 
+function Get-CopilotDataDir {
+  if ($env:COPILOT_PROXY_DATA_DIR) { return $env:COPILOT_PROXY_DATA_DIR }
+  return Join-Path $env:LOCALAPPDATA 'copilot-proxy'
+}
+
 function Test-CopilotAuth {
-  $dataDir = if ($env:COPILOT_PROXY_DATA_DIR) { $env:COPILOT_PROXY_DATA_DIR } else { Join-Path $env:LOCALAPPDATA 'copilot-proxy' }
+  $dataDir = Get-CopilotDataDir
   $tokenFile = Join-Path $dataDir 'github_token'
   if ((Test-Path $tokenFile) -and ((Get-Content -Raw $tokenFile -ErrorAction SilentlyContinue).Trim().Length -gt 0)) {
     return $true
@@ -344,6 +353,34 @@ Invoke-Native 'Connecting OpenCode to FreeLLMAPI' { node (Join-Path $Root 'tools
 
 # ── 6b. Start GitHub Copilot Proxy (port 4399) and connect OpenCode to it ────
 Write-Step 'GitHub Copilot Proxy (port 4399)'
+if ($CopilotAddAccount) {
+  # Accounts can only change while no proxy uses the data directory; the proxy starts again below.
+  $dataDir = Get-CopilotDataDir
+  $accountsFile = Join-Path $dataDir 'accounts.json'
+  $legacyToken = Join-Path $dataDir 'github_token'
+  $legacyType = 'individual'
+  if (-not (Test-Path $accountsFile) -and (Test-Path $legacyToken)) {
+    try {
+      $plan = (Invoke-RestMethod 'http://127.0.0.1:4399/diagnostics' -TimeoutSec 10).usage.data.copilot_plan
+      if ($plan -in 'individual', 'business', 'enterprise') { $legacyType = $plan }
+    } catch {}
+  }
+  Stop-PortOwner 4399 'Copilot Proxy'
+  Push-Location $CopilotProxy
+  try {
+    if (-not (Test-Path $accountsFile) -and (Test-Path $legacyToken)) {
+      # The first `accounts add` creates accounts.json and would forget the existing login, so keep it as 'main'.
+      Write-Note "keeping your current GitHub Copilot login as account 'main' ($legacyType)"
+      Invoke-Native 'Importing the current Copilot login' { Get-Content -Raw $legacyToken | bun run ./src/main.ts accounts add main --account-type $legacyType --token-stdin --yes }
+    }
+    $known = (Test-Path $accountsFile) -and ((Get-Content -Raw $accountsFile | ConvertFrom-Json).accounts.id -contains $CopilotAddAccount)
+    if ($known) {
+      Invoke-Native "Re-authenticating Copilot account '$CopilotAddAccount'" { bun run ./src/main.ts accounts auth $CopilotAddAccount --yes }
+    } else {
+      Invoke-Native "Adding Copilot account '$CopilotAddAccount'" { bun run ./src/main.ts accounts add $CopilotAddAccount --account-type $CopilotAccountType --yes }
+    }
+  } finally { Pop-Location }
+}
 if ($CopilotAuth) {
   Push-Location $CopilotProxy
   try {
@@ -356,6 +393,8 @@ if (Test-Port 4399) {
 } elseif (Test-CopilotAuth) {
   $cpDir = $CopilotProxy.Replace("'", "''")
   $cpLog = (Join-Path $Deps 'copilot-proxy.log').Replace("'", "''")
+  # Lists each account's models as <account>/<model>, so every account gets its own provider in OpenCode.
+  $env:COPILOT_PROXY_EXPOSE_ACCOUNT_MODELS = '1'
   Start-Process powershell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', "Set-Location -LiteralPath '$cpDir'; bun run ./src/main.ts start --preset personal *> '$cpLog'")
   Write-Note 'running in the background on http://127.0.0.1:4399 (log: .deps\copilot-proxy.log)'
   Invoke-Native 'Connecting OpenCode to Copilot Proxy' { node (Join-Path $Root 'tools\connect-copilot-proxy.mjs') --copilot-proxy $CopilotProxy --optional }
