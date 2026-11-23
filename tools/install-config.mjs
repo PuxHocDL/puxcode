@@ -47,6 +47,7 @@ const render = (text) =>
   text
     .replaceAll('__FREELLMAPI_HOME__', slash(FREELLMAPI))
     .replaceAll('__SCRIPTS_DIR__', slash(SCRIPTS))
+    .replaceAll('__PUXCODE_ROOT__', slash(ROOT))
     .replaceAll('__OFFICE_SDK_DIR__', slash(OFFICE_SDK_DIR))
     .replaceAll('__WORKFLOW_VIS_DIR__', slash(WORKFLOW_VIS_DIR))
     .replaceAll('__RUST_BIN_DIR__', slash(RUST_BIN_DIR));
