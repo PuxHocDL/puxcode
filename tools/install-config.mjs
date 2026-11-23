@@ -112,6 +112,10 @@ if (config) {
     playwright: { type: 'local', command: ['npx', '-y', '@playwright/mcp@0.0.86', '--browser', 'msedge'] },
     // Current documentation for libraries.
     context7: { type: 'remote', url: 'https://mcp.context7.com/mcp' },
+    // Ask questions about any public GitHub repository and read its generated wiki. No key needed.
+    deepwiki: { type: 'remote', url: 'https://mcp.deepwiki.com/mcp' },
+    // Step-by-step reasoning scratchpad for hard problems.
+    'sequential-thinking': { type: 'local', command: ['npx', '-y', '@modelcontextprotocol/server-sequential-thinking@2.2.0'] },
   };
   config.mcp ??= {};
   const added = Object.entries(MCP).filter(([name]) => !(name in config.mcp));
