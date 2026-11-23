@@ -3777,10 +3777,10 @@ index 0000000..a15b32a
 +})
 diff --git a/packages/gui-plugins/src/usage/main.ts b/packages/gui-plugins/src/usage/main.ts
 new file mode 100644
-index 0000000..cc46aea
+index 0000000..8a43121
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/main.ts
-@@ -0,0 +1,423 @@
+@@ -0,0 +1,480 @@
 +import { execFile } from "node:child_process"
 +import fs from "node:fs"
 +import os from "node:os"
@@ -4138,11 +4138,62 @@ index 0000000..cc46aea
 +  extraIds.delete("copilot-proxy")
 +  extraIds.delete("freellmapi")
 +
++  const normOrigin = (u: string | undefined) => {
++    if (!u) return ""
++    try {
++      return new URL(u).origin.replace("localhost", "127.0.0.1")
++    } catch {
++      return u.replace(/\/v1\/?$/, "").replace("localhost", "127.0.0.1")
++    }
++  }
++  const copilotOrigin = normOrigin(copilotBaseUrl)
++
 +  for (const id of [...extraIds].sort()) {
 +    const cfg = providerMap[id]
 +    const models = Object.keys((cfg?.models as Record<string, unknown> | undefined) ?? {})
 +    const displayName = (typeof cfg?.name === "string" && cfg.name.trim()) || PROVIDER_LABELS[id] || cap(id)
++    const baseURL = (cfg?.options as { baseURL?: string } | undefined)?.baseURL
 +    const hasAuth = Boolean(auth[id]?.key || (cfg?.options as { apiKey?: string } | undefined)?.apiKey)
++
++    // If this provider routes through the same copilot-proxy server (e.g. copilot-claude),
++    // mirror the live GitHub Copilot quota pool + list its models so clicking it shows full details.
++    if (copilot && baseURL && normOrigin(baseURL) === copilotOrigin) {
++      const sampleModels = models.slice(0, 4).join(", ") + (models.length > 4 ? ` +${models.length - 4}` : "")
++      items.push({
++        id,
++        name: displayName,
++        badge: `${copilot.badge} · Shared`,
++        status: copilot.status,
++        percent: copilot.percent,
++        summary: copilot.summary,
++        detail: `${displayName} · Shares ${copilot.detail}${models.length ? ` · ${models.length} models` : ""}`,
++        modelsReady: models.length || copilot.modelsReady,
++        modelsTotal: models.length || copilot.modelsTotal,
++        resetDate: copilot.resetDate,
++        metrics: [
++          ...copilot.metrics,
++          {
++            label: "Quota pool",
++            value: `Shared with GitHub Copilot (${copilot.badge})`,
++            percent: null,
++            tone: "muted",
++          },
++          ...(models.length > 0
++            ? [
++                {
++                  label: `Models (${models.length})`,
++                  value: sampleModels,
++                  percent: null,
++                  tone: "muted" as const,
++                },
++              ]
++            : []),
++        ],
++      })
++      continue
++    }
++
++    const sampleModels = models.slice(0, 4).join(", ") + (models.length > 4 ? ` +${models.length - 4}` : "")
 +    items.push({
 +      id,
 +      name: displayName,
@@ -4150,7 +4201,7 @@ index 0000000..cc46aea
 +      status: hasAuth ? "ok" : "warn",
 +      percent: null,
 +      summary: models.length > 0 ? `${models.length} models` : "Connected",
-+      detail: `${displayName} · ${models.length > 0 ? `${models.length} models configured` : "API key connected"}`,
++      detail: `${displayName} · ${models.length > 0 ? `${models.length} models configured` : "API key connected"}${baseURL ? ` · ${baseURL}` : ""}`,
 +      modelsReady: models.length,
 +      modelsTotal: models.length,
 +      resetDate: null,
@@ -4161,6 +4212,12 @@ index 0000000..cc46aea
 +          percent: null,
 +          tone: hasAuth ? "ok" : "muted",
 +        },
++        ...(baseURL
++          ? [{ label: "Endpoint", value: baseURL, percent: null, tone: "muted" as const }]
++          : []),
++        ...(models.length > 0
++          ? [{ label: `Models (${models.length})`, value: sampleModels, percent: null, tone: "muted" as const }]
++          : []),
 +      ],
 +    })
 +  }
