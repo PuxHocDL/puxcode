@@ -59,7 +59,11 @@ pub fn read_merged_events(path: &Path, limit: usize) -> Vec<Value> {
         Err(_) => return Vec::new(),
     };
 
-    let non_empty: Vec<&str> = raw.lines().filter(|l| !l.trim().is_empty()).collect();
+    let non_empty: Vec<&str> = raw
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .collect();
     let start = non_empty.len().saturating_sub(limit);
 
     let mut by_id: HashMap<String, Map<String, Value>> = HashMap::new();
