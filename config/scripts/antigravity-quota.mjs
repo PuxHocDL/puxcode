@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // Per-account Antigravity quota for the usage bar, read through the installed opencode-antigravity-auth plugin
 // (its own refresh + quota code), so nothing here knows Google's endpoints. Prints JSON; no tokens in the output.
 // Answers are cached for 5 minutes in antigravity-quota-cache.json, so the usage bar's 30 s poll stays cheap.
