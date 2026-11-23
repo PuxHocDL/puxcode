@@ -1896,22 +1896,24 @@ index 0000000..615a335
 +
 +export default setup
 diff --git a/packages/gui-plugins/src/main.ts b/packages/gui-plugins/src/main.ts
-index 76cfe0c..1a1ae65 100644
+index 76cfe0c..9dfcaa7 100644
 --- a/packages/gui-plugins/src/main.ts
 +++ b/packages/gui-plugins/src/main.ts
-@@ -14,6 +14,7 @@ import wsl from "./wsl"
+@@ -14,6 +14,8 @@ import wsl from "./wsl"
  import microsoftOffice from "./microsoft-office"
  import sources from "./sources"
  import goal from "./goal"
 +import usage from "./usage"
++import workflow from "./workflow"
  
  /** Built-in plugins with their main entries, by id. Lists every built-in so their ids stay reserved. */
  export const builtins = compose({
-@@ -32,4 +33,5 @@ export const builtins = compose({
+@@ -32,4 +34,6 @@ export const builtins = compose({
    "microsoft-office": microsoftOffice,
    sources,
    goal,
 +  usage: { ...usage, mainEntry: () => import("./usage/main") },
++  workflow: { ...workflow, mainEntry: () => import("./workflow/main") },
  })
 diff --git a/packages/gui-plugins/src/pokemon/.gitignore b/packages/gui-plugins/src/pokemon/.gitignore
 new file mode 100644
@@ -3338,10 +3340,10 @@ index 0000000..bcec2eb
 +  )
 +}
 diff --git a/packages/gui-plugins/src/renderer.ts b/packages/gui-plugins/src/renderer.ts
-index 5c131e2..13ba1db 100644
+index 5c131e2..27067ed 100644
 --- a/packages/gui-plugins/src/renderer.ts
 +++ b/packages/gui-plugins/src/renderer.ts
-@@ -29,6 +29,16 @@ import sources from "./sources"
+@@ -29,6 +29,18 @@ import sources from "./sources"
  import sourcesRenderer from "./sources/renderer"
  import goal from "./goal"
  import goalRenderer from "./goal/renderer"
@@ -3355,10 +3357,12 @@ index 5c131e2..13ba1db 100644
 +import appearanceRenderer from "./appearance/renderer"
 +import usage from "./usage"
 +import usageRenderer from "./usage/renderer"
++import workflow from "./workflow"
++import workflowRenderer from "./workflow/renderer"
  
  // The window renders once every built-in is active, so the small renderer entries load with the app, like the
  // features they replaced. Heavy UI stays behind `lazy()` inside them.
-@@ -52,4 +62,9 @@ export const builtins = compose({
+@@ -52,4 +64,10 @@ export const builtins = compose({
    "microsoft-office": { ...microsoftOffice, windowEntry: eager(microsoftOfficeRenderer) },
    sources: { ...sources, windowEntry: eager(sourcesRenderer) },
    goal: { ...goal, windowEntry: eager(goalRenderer) },
@@ -3367,6 +3371,7 @@ index 5c131e2..13ba1db 100644
 +  pokemon: { ...pokemon, windowEntry: eager(pokemonRenderer) },
 +  appearance: { ...appearance, windowEntry: eager(appearanceRenderer) },
 +  usage: { ...usage, windowEntry: eager(usageRenderer) },
++  workflow: { ...workflow, windowEntry: eager(workflowRenderer) },
  })
 diff --git a/packages/gui-plugins/src/updater/main.ts b/packages/gui-plugins/src/updater/main.ts
 index 8043466..9b851b8 100644
@@ -4563,6 +4568,871 @@ index 0000000..296c959
 +      </Show>
 +    ),
 +  })
++}
++
++export default setup
+diff --git a/packages/gui-plugins/src/workflow/contract.ts b/packages/gui-plugins/src/workflow/contract.ts
+new file mode 100644
+index 0000000..1ff35e9
+--- /dev/null
++++ b/packages/gui-plugins/src/workflow/contract.ts
+@@ -0,0 +1,61 @@
++import { Schema } from "effect"
++import { Ipc } from "@opencode/plugin/gui"
++
++export const WorkflowEvent = Schema.Struct({
++  id: Schema.String,
++  tool: Schema.String,
++  category: Schema.String,
++  purpose: Schema.String,
++  target: Schema.String,
++  file: Schema.NullOr(Schema.String),
++  status: Schema.Literals(["running", "ok", "error"]),
++  durationMs: Schema.NullOr(Schema.Number),
++  inputTokens: Schema.Number,
++  outputTokens: Schema.Number,
++  inputPreview: Schema.String,
++  outputPreview: Schema.String,
++})
++export type WorkflowEvent = typeof WorkflowEvent.Type
++
++export const TokenCategorySummary = Schema.Struct({
++  category: Schema.String,
++  purpose: Schema.String,
++  calls: Schema.Number,
++  inputTokens: Schema.Number,
++  outputTokens: Schema.Number,
++  percent: Schema.Number,
++})
++export type TokenCategorySummary = typeof TokenCategorySummary.Type
++
++export const FileHeatItem = Schema.Struct({
++  file: Schema.String,
++  touches: Schema.Number,
++  tokens: Schema.Number,
++})
++export type FileHeatItem = typeof FileHeatItem.Type
++
++export const WorkflowState = Schema.Struct({
++  updatedAt: Schema.Number,
++  totalSteps: Schema.Number,
++  errorCount: Schema.Number,
++  totalDurationMs: Schema.Number,
++  totalInputTokens: Schema.Number,
++  totalOutputTokens: Schema.Number,
++  categories: Schema.Array(TokenCategorySummary),
++  heatmap: Schema.Array(FileHeatItem),
++  events: Schema.Array(WorkflowEvent),
++})
++export type WorkflowState = typeof WorkflowState.Type
++
++/**
++ * Live AI Workflow & Input/Output Token Breakdown watched directly from
++ * `~/.config/opencode/workflow/events.jsonl` in the Electron main process.
++ */
++export const WorkflowLive = Ipc.define({
++  id: "workflow.live",
++  state: WorkflowState,
++  methods: {
++    refresh: {},
++    clear: {},
++  },
++})
+diff --git a/packages/gui-plugins/src/workflow/i18n/en.ts b/packages/gui-plugins/src/workflow/i18n/en.ts
+new file mode 100644
+index 0000000..9ed2e73
+--- /dev/null
++++ b/packages/gui-plugins/src/workflow/i18n/en.ts
+@@ -0,0 +1,22 @@
++export default {
++  "tab.title": "Workflow",
++  "mobile.title": "Workflow",
++  "pill.label": "Workflow",
++  "pill.title": "Live AI Workflow & Token Breakdown (Ctrl+Alt+W)",
++  "command.title": "Show or hide AI Workflow & Token Breakdown",
++  "command.description": "Inspect live AI tool flow, file heatmap, and Input/Output token usage by purpose",
++  "command.category": "Workflow",
++  "panel.open": "Open Workflow Panel",
++  "panel.hide": "Hide Workflow Panel",
++  "panel.refresh": "Refresh",
++  "panel.clear": "Clear",
++  "panel.empty": "Waiting for AI activity — tool calls and token breakdown will appear here live.",
++  "tab.flow": "Flow Graph",
++  "tab.tokens": "Token Usage",
++  "tokens.heading": "Token Breakdown by Purpose",
++  "tokens.inHint": "↑ Input: code edits, shell commands & queries sent by AI",
++  "tokens.outHint": "↓ Output: file contents, terminal logs & search results returned into AI context",
++  "heatmap.heading": "File Attention Heatmap",
++  "inspector.heading": "Step Inspector",
++  "inspector.empty": "Click any step to inspect exact input, output, and token cost.",
++}
+diff --git a/packages/gui-plugins/src/workflow/i18n/vi.ts b/packages/gui-plugins/src/workflow/i18n/vi.ts
+new file mode 100644
+index 0000000..132ccb8
+--- /dev/null
++++ b/packages/gui-plugins/src/workflow/i18n/vi.ts
+@@ -0,0 +1,22 @@
++export default {
++  "tab.title": "Workflow",
++  "mobile.title": "Workflow",
++  "pill.label": "Workflow",
++  "pill.title": "Luồng AI & Chi tiết Input/Output Token (Ctrl+Alt+W)",
++  "command.title": "Hiện hoặc ẩn bảng Workflow & Token AI",
++  "command.description": "Xem trực tiếp luồng thao tác AI, file heatmap và chi tiết Input/Output token theo mục đích",
++  "command.category": "Workflow",
++  "panel.open": "Mở bảng Workflow đầy đủ",
++  "panel.hide": "Ẩn bảng Workflow",
++  "panel.refresh": "Làm mới",
++  "panel.clear": "Xóa log",
++  "panel.empty": "Đang chờ AI hoạt động — mọi bước gọi tool và chi tiết token sẽ hiện trực tiếp tại đây.",
++  "tab.flow": "Luồng AI",
++  "tab.tokens": "Chi tiết Token",
++  "tokens.heading": "Phân bổ Input / Output Token theo mục đích",
++  "tokens.inHint": "↑ Input: tham số AI gửi vào tool (code sửa/viết, lệnh shell, truy vấn)",
++  "tokens.outHint": "↓ Output: dữ liệu tool trả về context AI (nội dung file đọc, log terminal, kết quả tìm kiếm)",
++  "heatmap.heading": "File AI tập trung nhiều nhất",
++  "inspector.heading": "Soi chi tiết bước",
++  "inspector.empty": "Bấm vào một bước bất kỳ để xem chi tiết input, output và lượng token đã dùng.",
++}
+diff --git a/packages/gui-plugins/src/workflow/index.ts b/packages/gui-plugins/src/workflow/index.ts
+new file mode 100644
+index 0000000..c176e5b
+--- /dev/null
++++ b/packages/gui-plugins/src/workflow/index.ts
+@@ -0,0 +1,10 @@
++import { builtinCatalog } from "@opencode/plugin/gui/builtin"
++import { Plugin } from "@opencode/plugin/gui"
++import en from "./i18n/en"
++
++export default Plugin.define({
++  i18n: builtinCatalog({
++    en,
++    vi: () => import("./i18n/vi"),
++  }),
++})
+diff --git a/packages/gui-plugins/src/workflow/main.ts b/packages/gui-plugins/src/workflow/main.ts
+new file mode 100644
+index 0000000..6519373
+--- /dev/null
++++ b/packages/gui-plugins/src/workflow/main.ts
+@@ -0,0 +1,225 @@
++import fs from "node:fs"
++import os from "node:os"
++import path from "node:path"
++import type { Plugin } from "@opencode/plugin/gui/main"
++import {
++  WorkflowLive,
++  type FileHeatItem,
++  type TokenCategorySummary,
++  type WorkflowEvent,
++  type WorkflowState,
++} from "./contract"
++
++const PURPOSE_MAP: Record<string, string> = {
++  read: "Đọc file nạp vào context (Read)",
++  search: "Tìm kiếm code / web (Search)",
++  edit: "Gửi nội dung sửa / viết code (Edit/Write)",
++  shell: "Chạy lệnh & đọc log terminal (Shell)",
++  office: "Tạo / đọc tài liệu Office & PDF",
++  memory: "Đọc / lưu bộ nhớ dự án (Memory)",
++  other: "Gọi tool / MCP khác",
++}
++
++function getEventsFile(): string {
++  const home = os.homedir()
++  const configHome = process.env.XDG_CONFIG_HOME?.trim() || path.join(home, ".config")
++  return path.join(configHome, "opencode", "workflow", "events.jsonl")
++}
++
++function readWorkflowState(filePath: string): WorkflowState {
++  const empty: WorkflowState = {
++    updatedAt: Date.now(),
++    totalSteps: 0,
++    errorCount: 0,
++    totalDurationMs: 0,
++    totalInputTokens: 0,
++    totalOutputTokens: 0,
++    categories: [],
++    heatmap: [],
++    events: [],
++  }
++
++  if (!fs.existsSync(filePath)) return empty
++
++  let raw = ""
++  try {
++    raw = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "")
++  } catch {
++    return empty
++  }
++
++  const lines = raw.split(/\r?\n/).filter((l) => l.trim())
++  const byId = new Map<string, Record<string, unknown>>()
++  const order: string[] = []
++
++  for (const line of lines.slice(-300)) {
++    try {
++      const obj = JSON.parse(line) as Record<string, unknown>
++      const key =
++        typeof obj.id === "string" && obj.id
++          ? obj.id
++          : `${String(obj.startedAt ?? obj.ts ?? order.length)}-${String(obj.tool ?? "tool")}`
++      const existing = byId.get(key)
++      if (existing) {
++        Object.assign(existing, obj)
++      } else {
++        order.push(key)
++        byId.set(key, { ...obj })
++      }
++    } catch {
++      // Skip malformed line.
++    }
++  }
++
++  const events: WorkflowEvent[] = []
++  const byCat = new Map<string, { calls: number; inputTokens: number; outputTokens: number; purpose: string }>()
++  const byFile = new Map<string, { touches: number; tokens: number }>()
++
++  let totalInputTokens = 0
++  let totalOutputTokens = 0
++  let totalDurationMs = 0
++  let errorCount = 0
++
++  for (const key of order) {
++    const rawEv = byId.get(key)
++    if (!rawEv) continue
++    const category = typeof rawEv.category === "string" && rawEv.category ? rawEv.category : "other"
++    const purpose =
++      typeof rawEv.purpose === "string" && rawEv.purpose ? rawEv.purpose : (PURPOSE_MAP[category] ?? PURPOSE_MAP.other)
++    const statusRaw = rawEv.status
++    const status: "running" | "ok" | "error" =
++      statusRaw === "error" ? "error" : statusRaw === "running" ? "running" : "ok"
++    const inputTokens = typeof rawEv.inputTokens === "number" && Number.isFinite(rawEv.inputTokens) ? rawEv.inputTokens : 0
++    const outputTokens =
++      typeof rawEv.outputTokens === "number" && Number.isFinite(rawEv.outputTokens) ? rawEv.outputTokens : 0
++    const durationMs =
++      typeof rawEv.durationMs === "number" && Number.isFinite(rawEv.durationMs) ? rawEv.durationMs : null
++    const file = typeof rawEv.file === "string" && rawEv.file ? rawEv.file : null
++
++    totalInputTokens += inputTokens
++    totalOutputTokens += outputTokens
++    if (durationMs !== null) totalDurationMs += durationMs
++    if (status === "error") errorCount += 1
++
++    const cat = byCat.get(category) ?? { calls: 0, inputTokens: 0, outputTokens: 0, purpose }
++    cat.calls += 1
++    cat.inputTokens += inputTokens
++    cat.outputTokens += outputTokens
++    byCat.set(category, cat)
++
++    if (file) {
++      const f = byFile.get(file) ?? { touches: 0, tokens: 0 }
++      f.touches += 1
++      f.tokens += inputTokens + outputTokens
++      byFile.set(file, f)
++    }
++
++    events.push({
++      id: key,
++      tool: typeof rawEv.tool === "string" ? rawEv.tool : "tool",
++      category,
++      purpose,
++      target: typeof rawEv.target === "string" ? rawEv.target : "",
++      file,
++      status,
++      durationMs,
++      inputTokens,
++      outputTokens,
++      inputPreview: typeof rawEv.inputPreview === "string" ? rawEv.inputPreview : "",
++      outputPreview: typeof rawEv.outputPreview === "string" ? rawEv.outputPreview : "",
++    })
++  }
++
++  const grand = Math.max(1, totalInputTokens + totalOutputTokens)
++  const categories: TokenCategorySummary[] = [...byCat.entries()]
++    .map(([category, s]) => ({
++      category,
++      purpose: s.purpose,
++      calls: s.calls,
++      inputTokens: s.inputTokens,
++      outputTokens: s.outputTokens,
++      percent: Math.round(((s.inputTokens + s.outputTokens) / grand) * 100),
++    }))
++    .sort((a, b) => b.inputTokens + b.outputTokens - (a.inputTokens + a.outputTokens))
++
++  const heatmap: FileHeatItem[] = [...byFile.entries()]
++    .map(([file, s]) => ({ file, touches: s.touches, tokens: s.tokens }))
++    .sort((a, b) => b.touches - a.touches || b.tokens - a.tokens)
++    .slice(0, 12)
++
++  return {
++    updatedAt: Date.now(),
++    totalSteps: events.length,
++    errorCount,
++    totalDurationMs,
++    totalInputTokens,
++    totalOutputTokens,
++    categories,
++    heatmap,
++    events: events.slice(-80),
++  }
++}
++
++const setup: Plugin.MainSetup = (ctx) => {
++  const filePath = getEventsFile()
++  const dirPath = path.dirname(filePath)
++  try {
++    fs.mkdirSync(dirPath, { recursive: true })
++  } catch {
++    // Ignore permission errors until file exists.
++  }
++
++  let current: WorkflowState = readWorkflowState(filePath)
++
++  const provider = ctx.provide(WorkflowLive, {
++    state: () => current,
++    refresh: () => {
++      current = readWorkflowState(filePath)
++      provider.changed()
++    },
++    clear: () => {
++      try {
++        fs.mkdirSync(dirPath, { recursive: true })
++        fs.writeFileSync(filePath, "", "utf8")
++      } catch {
++        // Ignore write error.
++      }
++      current = readWorkflowState(filePath)
++      provider.changed()
++    },
++  })
++
++  const reload = () => {
++    const next = readWorkflowState(filePath)
++    if (
++      next.totalSteps !== current.totalSteps ||
++      next.totalInputTokens !== current.totalInputTokens ||
++      next.totalOutputTokens !== current.totalOutputTokens ||
++      next.errorCount !== current.errorCount
++    ) {
++      current = next
++      provider.changed()
++    }
++  }
++
++  let debounce: ReturnType<typeof setTimeout> | undefined
++  let watcher: fs.FSWatcher | undefined
++  try {
++    watcher = fs.watch(dirPath, (_evt, filename) => {
++      if (filename && filename !== "events.jsonl") return
++      if (debounce) clearTimeout(debounce)
++      debounce = setTimeout(reload, 180)
++    })
++  } catch {
++    // Polling fallback below handles systems where fs.watch fails.
++  }
++
++  const timer = setInterval(reload, 2500)
++  ctx.onCleanup(() => {
++    clearInterval(timer)
++    if (debounce) clearTimeout(debounce)
++    watcher?.close()
++  })
++}
++
++export default setup
+diff --git a/packages/gui-plugins/src/workflow/panel.tsx b/packages/gui-plugins/src/workflow/panel.tsx
+new file mode 100644
+index 0000000..83e5d07
+--- /dev/null
++++ b/packages/gui-plugins/src/workflow/panel.tsx
+@@ -0,0 +1,359 @@
++import { createSignal, For, Show } from "solid-js"
++import { Button } from "@opencode/ui/button"
++import { usePlugin } from "@opencode/plugin/gui"
++import type { WorkflowEvent, WorkflowState } from "./contract"
++import type definition from "./index"
++
++export function fmtTok(n: number): string {
++  if (!n || !Number.isFinite(n)) return "0"
++  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`
++  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`
++  return String(Math.round(n))
++}
++
++function fmtDur(ms: number | null): string {
++  if (ms === null) return "…"
++  if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`
++  return `${ms}ms`
++}
++
++function categoryBorder(category: string, status: "running" | "ok" | "error") {
++  if (status === "error") return "border-l-[#e5484d]"
++  switch (category) {
++    case "read":
++      return "border-l-[#3b82f6]"
++    case "search":
++      return "border-l-[#06b6d4]"
++    case "edit":
++      return "border-l-[#10b981]"
++    case "shell":
++      return "border-l-[#f59e0b]"
++    case "office":
++      return "border-l-[#a855f7]"
++    case "memory":
++      return "border-l-[#6366f1]"
++    default:
++      return "border-l-text-weak/50"
++  }
++}
++
++function statusDot(status: "running" | "ok" | "error") {
++  if (status === "error") return "bg-[#e5484d]"
++  if (status === "running") return "bg-[#f5a524] animate-pulse"
++  return "bg-[#30a46c]"
++}
++
++export function WorkflowPopoverContent(props: {
++  state: WorkflowState
++  panelOpen: boolean
++  onTogglePanel: () => void
++  onRefresh: () => void
++  onClear: () => void
++  onClose?: () => void
++}) {
++  const ctx = usePlugin<typeof definition>()
++
++  return (
++    <div class="flex max-h-[min(68vh,500px)] min-w-[340px] max-w-[420px] flex-col gap-2 overflow-hidden p-2">
++      <div class="flex shrink-0 items-center justify-between gap-2">
++        <div class="flex items-center gap-2 font-mono text-[11px]">
++          <span class="font-semibold text-text-strong">{props.state.totalSteps} steps</span>
++          <span class="text-[#3b82f6]">↑ {fmtTok(props.state.totalInputTokens)}</span>
++          <span class="text-[#10b981]">↓ {fmtTok(props.state.totalOutputTokens)}</span>
++        </div>
++        <div class="flex items-center gap-1">
++          <Button size="small" variant="ghost" icon="refresh" onClick={() => props.onRefresh()}>
++            {ctx.t("panel.refresh")}
++          </Button>
++          <Button size="small" variant="ghost" onClick={() => props.onClear()}>
++            {ctx.t("panel.clear")}
++          </Button>
++        </div>
++      </div>
++
++      <div class="min-h-0 flex-1 overflow-y-auto pr-1">
++        <Show
++          when={props.state.totalSteps > 0}
++          fallback={<div class="py-4 text-center text-12-regular text-text-weak">{ctx.t("panel.empty")}</div>}
++        >
++          <div class="flex flex-col gap-2.5">
++            <div class="rounded-lg border border-border-weak-base bg-surface-base/60 p-2">
++              <div class="mb-1 text-11-medium uppercase tracking-wide text-text-weak">{ctx.t("tokens.heading")}</div>
++              <div class="mb-2 flex flex-col gap-0.5 text-[10px] text-text-weak">
++                <span class="text-[#3b82f6]">{ctx.t("tokens.inHint")}</span>
++                <span class="text-[#10b981]">{ctx.t("tokens.outHint")}</span>
++              </div>
++              <div class="flex flex-col gap-1.5">
++                <For each={props.state.categories}>
++                  {(cat) => {
++                    const sum = Math.max(1, cat.inputTokens + cat.outputTokens)
++                    const inPct = Math.round((cat.inputTokens / sum) * 100)
++                    return (
++                      <div class="flex flex-col gap-0.5">
++                        <div class="flex items-center justify-between gap-2 text-[11px]">
++                          <span class="truncate text-text-strong">{cat.purpose}</span>
++                          <span class="shrink-0 font-mono text-[10px] tabular-nums text-text-weak">
++                            {cat.percent}% ({cat.calls}×)
++                          </span>
++                        </div>
++                        <div class="flex items-center justify-between font-mono text-[10px] tabular-nums text-text-weak">
++                          <span class="text-[#3b82f6]">↑ {fmtTok(cat.inputTokens)} in</span>
++                          <span class="text-[#10b981]">↓ {fmtTok(cat.outputTokens)} out</span>
++                        </div>
++                        <div class="flex h-1.5 w-full overflow-hidden rounded-full bg-surface-raised-base">
++                          <div class="h-full bg-[#3b82f6]" style={{ width: `${inPct}%` }} />
++                          <div class="h-full bg-[#10b981]" style={{ width: `${100 - inPct}%` }} />
++                        </div>
++                      </div>
++                    )
++                  }}
++                </For>
++              </div>
++            </div>
++
++            <div class="flex flex-col gap-1">
++              <For each={props.state.events.slice(-6).reverse()}>
++                {(ev) => (
++                  <div
++                    class={`flex items-center justify-between gap-2 rounded border border-border-weak-base border-l-[3px] bg-surface-base/50 px-2 py-1 ${categoryBorder(ev.category, ev.status)}`}
++                  >
++                    <div class="flex min-w-0 items-center gap-1.5">
++                      <span class={`size-1.5 shrink-0 rounded-full ${statusDot(ev.status)}`} />
++                      <span class="shrink-0 font-mono text-[11px] font-semibold uppercase text-text-strong">
++                        {ev.tool}
++                      </span>
++                      <span class="truncate font-mono text-[10px] text-text-weak">{ev.target || "-"}</span>
++                    </div>
++                    <span class="shrink-0 font-mono text-[10px] tabular-nums text-text-weak">
++                      ↑{fmtTok(ev.inputTokens)} ↓{fmtTok(ev.outputTokens)}
++                    </span>
++                  </div>
++                )}
++              </For>
++            </div>
++          </div>
++        </Show>
++      </div>
++
++      <div class="flex shrink-0 items-center gap-2 border-t border-border-weak-base pt-2">
++        <Button
++          size="small"
++          variant="outline"
++          class="w-full"
++          onClick={() => {
++            props.onTogglePanel()
++            props.onClose?.()
++          }}
++        >
++          {props.panelOpen ? ctx.t("panel.hide") : ctx.t("panel.open")}
++        </Button>
++      </div>
++    </div>
++  )
++}
++
++export default function WorkflowSidePanel(props: {
++  state: WorkflowState
++  onRefresh: () => void
++  onClear: () => void
++}) {
++  const ctx = usePlugin<typeof definition>()
++  const [tab, setTab] = createSignal<"flow" | "tokens">("tokens")
++  const [selectedId, setSelectedId] = createSignal<string | null>(null)
++
++  const selected = (): WorkflowEvent | undefined =>
++    props.state.events.find((e) => e.id === selectedId()) ?? props.state.events[props.state.events.length - 1]
++
++  const maxTouches = () => Math.max(1, props.state.heatmap[0]?.touches ?? 1)
++
++  return (
++    <div class="flex h-full min-h-0 flex-col bg-background-base text-text-strong">
++      {/* Header */}
++      <div class="flex shrink-0 items-center justify-between gap-2 border-b border-border-weak-base px-3 py-2">
++        <div class="flex items-center gap-1.5">
++          <Button
++            size="small"
++            variant={tab() === "tokens" ? "secondary" : "ghost"}
++            onClick={() => setTab("tokens")}
++          >
++            {ctx.t("tab.tokens")}
++          </Button>
++          <Button
++            size="small"
++            variant={tab() === "flow" ? "secondary" : "ghost"}
++            onClick={() => setTab("flow")}
++          >
++            {ctx.t("tab.flow")} ({props.state.totalSteps})
++          </Button>
++        </div>
++        <div class="flex items-center gap-1">
++          <Button size="small" variant="ghost" icon="refresh" onClick={() => props.onRefresh()} />
++          <Button size="small" variant="ghost" onClick={() => props.onClear()}>
++            {ctx.t("panel.clear")}
++          </Button>
++        </div>
++      </div>
++
++      {/* Summary strip */}
++      <div class="grid shrink-0 grid-cols-4 gap-1.5 border-b border-border-weak-base bg-surface-base/40 px-3 py-2 font-mono text-[11px]">
++        <div class="flex flex-col">
++          <span class="text-[10px] text-text-weak">Steps</span>
++          <span class="font-bold text-text-strong">{props.state.totalSteps}</span>
++        </div>
++        <div class="flex flex-col">
++          <span class="text-[10px] text-[#3b82f6]">↑ Input</span>
++          <span class="font-bold text-[#3b82f6]">{fmtTok(props.state.totalInputTokens)}</span>
++        </div>
++        <div class="flex flex-col">
++          <span class="text-[10px] text-[#10b981]">↓ Output</span>
++          <span class="font-bold text-[#10b981]">{fmtTok(props.state.totalOutputTokens)}</span>
++        </div>
++        <div class="flex flex-col">
++          <span class="text-[10px] text-text-weak">Time</span>
++          <span class="font-bold text-text-strong">{(props.state.totalDurationMs / 1000).toFixed(1)}s</span>
++        </div>
++      </div>
++
++      <div class="min-h-0 flex-1 overflow-y-auto p-3">
++        <Show
++          when={props.state.totalSteps > 0}
++          fallback={<div class="py-10 text-center text-13-regular text-text-weak">{ctx.t("panel.empty")}</div>}
++        >
++          <Show when={tab() === "tokens"}>
++            <div class="flex flex-col gap-3">
++              {/* Purpose Breakdown */}
++              <div class="rounded-lg border border-border-weak-base bg-surface-base/50 p-2.5">
++                <div class="mb-1 text-12-medium text-text-strong">{ctx.t("tokens.heading")}</div>
++                <div class="mb-2.5 flex flex-col gap-0.5 text-[11px] text-text-weak">
++                  <span class="text-[#3b82f6]">{ctx.t("tokens.inHint")}</span>
++                  <span class="text-[#10b981]">{ctx.t("tokens.outHint")}</span>
++                </div>
++                <div class="flex flex-col gap-2">
++                  <For each={props.state.categories}>
++                    {(cat) => {
++                      const sum = Math.max(1, cat.inputTokens + cat.outputTokens)
++                      const inPct = Math.round((cat.inputTokens / sum) * 100)
++                      return (
++                        <div class="flex flex-col gap-1">
++                          <div class="flex items-center justify-between gap-2 text-12-medium">
++                            <span class="truncate text-text-strong">{cat.purpose}</span>
++                            <span class="shrink-0 font-mono text-[11px] tabular-nums text-text-weak">
++                              {cat.percent}% · {cat.calls}×
++                            </span>
++                          </div>
++                          <div class="flex items-center justify-between font-mono text-[11px] tabular-nums">
++                            <span class="text-[#3b82f6]">↑ Input: {fmtTok(cat.inputTokens)} tok</span>
++                            <span class="text-[#10b981]">↓ Output: {fmtTok(cat.outputTokens)} tok</span>
++                          </div>
++                          <div class="flex h-2 w-full overflow-hidden rounded-full bg-surface-raised-base">
++                            <div class="h-full bg-[#3b82f6]" style={{ width: `${inPct}%` }} />
++                            <div class="h-full bg-[#10b981]" style={{ width: `${100 - inPct}%` }} />
++                          </div>
++                        </div>
++                      )
++                    }}
++                  </For>
++                </div>
++              </div>
++
++              {/* File Attention Heatmap */}
++              <Show when={props.state.heatmap.length > 0}>
++                <div class="rounded-lg border border-border-weak-base bg-surface-base/50 p-2.5">
++                  <div class="mb-2 text-12-medium text-text-strong">{ctx.t("heatmap.heading")}</div>
++                  <div class="flex flex-col gap-1.5">
++                    <For each={props.state.heatmap}>
++                      {(item) => (
++                        <div class="flex flex-col gap-0.5">
++                          <div class="flex items-center justify-between gap-2 font-mono text-[11px]">
++                            <span class="truncate text-text-base">{item.file}</span>
++                            <span class="shrink-0 tabular-nums text-text-weak">
++                              {item.touches}× · {fmtTok(item.tokens)} tok
++                            </span>
++                          </div>
++                          <div class="h-1.5 w-full overflow-hidden rounded-full bg-surface-raised-base">
++                            <div
++                              class="h-full rounded-full bg-[#3b82f6]"
++                              style={{ width: `${Math.round((item.touches / maxTouches()) * 100)}%` }}
++                            />
++                          </div>
++                        </div>
++                      )}
++                    </For>
++                  </div>
++                </div>
++              </Show>
++            </div>
++          </Show>
++
++          <Show when={tab() === "flow"}>
++            <div class="flex flex-col gap-2">
++              <div class="flex flex-col gap-1.5">
++                <For each={[...props.state.events].reverse()}>
++                  {(ev, idx) => (
++                    <button
++                      type="button"
++                      onClick={() => setSelectedId(ev.id)}
++                      classList={{
++                        [`flex w-full flex-col gap-1 rounded-lg border border-l-[4px] p-2 text-left transition-colors ${categoryBorder(ev.category, ev.status)}`]: true,
++                        "border-border-strong-base bg-surface-raised-base": selected()?.id === ev.id,
++                        "border-border-weak-base bg-surface-base/50 hover:bg-surface-raised-base/60":
++                          selected()?.id !== ev.id,
++                      }}
++                    >
++                      <div class="flex items-center justify-between gap-2">
++                        <div class="flex min-w-0 items-center gap-1.5">
++                          <span class={`size-2 shrink-0 rounded-full ${statusDot(ev.status)}`} />
++                          <span class="font-mono text-[11px] font-bold uppercase text-text-strong">
++                            #{props.state.events.length - idx()} {ev.tool}
++                          </span>
++                          <span class="truncate font-mono text-[11px] text-text-weak">{ev.target}</span>
++                        </div>
++                        <span class="shrink-0 font-mono text-[10px] tabular-nums text-text-weak">
++                          {fmtDur(ev.durationMs)}
++                        </span>
++                      </div>
++                      <div class="flex items-center justify-between gap-2 text-[10px]">
++                        <span class="truncate text-text-weak">{ev.purpose}</span>
++                        <span class="shrink-0 font-mono tabular-nums">
++                          <span class="text-[#3b82f6]">↑{fmtTok(ev.inputTokens)}</span>{" "}
++                          <span class="text-[#10b981]">↓{fmtTok(ev.outputTokens)}</span>
++                        </span>
++                      </div>
++                    </button>
++                  )}
++                </For>
++              </div>
++
++              <Show when={selected()}>
++                {(ev) => (
++                  <div class="mt-1 rounded-lg border border-border-weak-base bg-surface-raised-stronger-non-alpha p-2.5">
++                    <div class="mb-1 text-12-medium text-text-strong">
++                      {ctx.t("inspector.heading")}: <span class="font-mono uppercase">{ev().tool}</span>
++                    </div>
++                    <div class="mb-1.5 text-[11px] text-[#f5a524]">{ev().purpose}</div>
++                    <div class="mb-2 flex gap-3 font-mono text-[11px]">
++                      <span class="text-[#3b82f6]">↑ Input: {fmtTok(ev().inputTokens)} tok</span>
++                      <span class="text-[#10b981]">↓ Output: {fmtTok(ev().outputTokens)} tok</span>
++                    </div>
++                    <Show when={ev().inputPreview}>
++                      <div class="mb-1 text-[10px] uppercase text-text-weak">Input</div>
++                      <pre class="mb-2 max-h-28 overflow-auto rounded bg-surface-base p-1.5 font-mono text-[10px] whitespace-pre-wrap break-all text-text-base">
++                        {ev().inputPreview}
++                      </pre>
++                    </Show>
++                    <Show when={ev().outputPreview}>
++                      <div class="mb-1 text-[10px] uppercase text-text-weak">Output</div>
++                      <pre class="max-h-28 overflow-auto rounded bg-surface-base p-1.5 font-mono text-[10px] whitespace-pre-wrap break-all text-text-base">
++                        {ev().outputPreview}
++                      </pre>
++                    </Show>
++                  </div>
++                )}
++              </Show>
++            </div>
++          </Show>
++        </Show>
++      </div>
++    </div>
++  )
++}
+diff --git a/packages/gui-plugins/src/workflow/renderer.tsx b/packages/gui-plugins/src/workflow/renderer.tsx
+new file mode 100644
+index 0000000..17de1f6
+--- /dev/null
++++ b/packages/gui-plugins/src/workflow/renderer.tsx
+@@ -0,0 +1,124 @@
++import { createMemo } from "solid-js"
++import {
++  Command,
++  ComposerPill,
++  Panel,
++  type ComposerPillView,
++  type MountedSession,
++  type PanelTab,
++  type Plugin,
++} from "@opencode/plugin/gui"
++import { WorkflowLive, type WorkflowState } from "./contract"
++import WorkflowSidePanel, { fmtTok, WorkflowPopoverContent } from "./panel"
++import type definition from "./index"
++
++const EMPTY_STATE: WorkflowState = {
++  updatedAt: 0,
++  totalSteps: 0,
++  errorCount: 0,
++  totalDurationMs: 0,
++  totalInputTokens: 0,
++  totalOutputTokens: 0,
++  categories: [],
++  heatmap: [],
++  events: [],
++}
++
++/**
++ * Native PuxCode AI Workflow & Token Breakdown UI:
++ * - Composer pill (`Workflow · ↑In ↓Out`) with instant popover showing what Input/Output tokens are spent on
++ * - Dedicated side panel (`Ctrl+Alt+W`) with Live Flow Graph, Token Breakdown by Purpose, and File Heatmap
++ */
++const setup: Plugin.Setup<typeof definition> = (ctx) => {
++  const ipc = ctx.use(WorkflowLive)
++  const key = `${ctx.id}:main`
++
++  const state = createMemo<WorkflowState>(() => {
++    const live = ipc()
++    return live.status === "active" ? live.value.state() : EMPTY_STATE
++  })
++
++  const refresh = () => {
++    const live = ipc()
++    if (live.status === "active") void live.value.refresh()
++  }
++
++  const clear = () => {
++    const live = ipc()
++    if (live.status === "active") void live.value.clear()
++  }
++
++  const shown = (session: MountedSession) => ctx.layout.state(key, session) === "visible"
++  const toggle = (session: MountedSession) =>
++    shown(session) ? ctx.layout.hide(key, session) : ctx.layout.open(key, session)
++
++  const tab: PanelTab = {
++    id: "main",
++    get title() {
++      return ctx.t("tab.title")
++    },
++  }
++
++  ctx.add(
++    Command,
++    (): Command => ({
++      id: "toggle",
++      title: ctx.t("command.title"),
++      description: ctx.t("command.description"),
++      keywords: "workflow tokens input output graph heatmap luồng ai",
++      group: ctx.t("command.category"),
++      section: "session",
++      bind: "mod+alt+w",
++      enabled: !!ctx.sessions.current(),
++      run: () => {
++        const session = ctx.sessions.current()
++        if (session) toggle(session)
++      },
++    }),
++  )
++
++  ctx.add(ComposerPill, {
++    id: "workflow",
++    order: 56,
++    show: (input): ComposerPillView => {
++      const s = state()
++      const hasTokens = s.totalInputTokens > 0 || s.totalOutputTokens > 0
++      const label = hasTokens
++        ? `${ctx.t("pill.label")} · ↑${fmtTok(s.totalInputTokens)} ↓${fmtTok(s.totalOutputTokens)}`
++        : s.totalSteps > 0
++          ? `${ctx.t("pill.label")} · ${s.totalSteps}`
++          : ctx.t("pill.label")
++
++      return {
++        label,
++        title: ctx.t("pill.title"),
++        icon: "layout-right",
++        tone: s.errorCount > 0 ? "warning" : shown(input.session) ? "success" : undefined,
++      }
++    },
++    menu: (input) => (
++      <WorkflowPopoverContent
++        state={state()}
++        panelOpen={shown(input.session)}
++        onTogglePanel={() => toggle(input.session)}
++        onRefresh={refresh}
++        onClear={clear}
++        onClose={() => input.close()}
++      />
++    ),
++  })
++
++  ctx.add(
++    Panel,
++    (): Panel => ({
++      id: "main",
++      region: "side",
++      width: 520,
++      mobile: { title: ctx.t("mobile.title"), order: 65, kind: "menu", icon: "status" },
++      list: (input) => (input.open.includes("main") ? [tab] : []),
++      render: () => <WorkflowSidePanel state={state()} onRefresh={refresh} onClear={clear} />,
++    }),
++  )
 +}
 +
 +export default setup
