@@ -271,11 +271,14 @@ $timer.Add_Tick({
     return
   }
 
-  # puxcode ends on its own once it has started the app; only a failed run, or an app that never shows, is an error.
+  # puxcode ends on its own once it has started the app, so a clean exit is success: the window may still be
+  # starting (first launch after an update takes longer). Only a failed run, or an app that never appears, is an error.
   if ($script:process.HasExited) {
     if (-not $script:exitedAt) { $script:exitedAt = Get-Date }
+    $waited = ((Get-Date) - $script:exitedAt).TotalSeconds
+    $appRunning = [bool](Get-Process PuxCode -ErrorAction SilentlyContinue)
     $failed = $script:process.ExitCode -ne 0
-    if ($failed -or ((Get-Date) - $script:exitedAt).TotalSeconds -gt 90) {
+    if ($failed -or ($waited -gt 90 -and -not $appRunning) -or $waited -gt 300) {
       $err = if (Test-Path $ErrLog) { (Get-Content -Encoding UTF8 $ErrLog -ErrorAction SilentlyContinue | Where-Object { $_.Trim() } | Select-Object -First 1) } else { $null }
       $failedLine = $lines | Where-Object { $_ -match 'failed|✗|missing|required|error' } | Select-Object -Last 1
       $fallback = if ($failed) { 'puxcode stopped before PuxCode opened.' } else { 'PuxCode did not open.' }
