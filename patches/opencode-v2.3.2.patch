@@ -3779,10 +3779,10 @@ index 0000000..a15b32a
 +})
 diff --git a/packages/gui-plugins/src/usage/main.ts b/packages/gui-plugins/src/usage/main.ts
 new file mode 100644
-index 0000000..8a43121
+index 0000000..f86e173
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/main.ts
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,614 @@
 +import { execFile } from "node:child_process"
 +import fs from "node:fs"
 +import os from "node:os"
@@ -4070,6 +4070,166 @@ index 0000000..8a43121
 +  }
 +}
 +
++function fmtResetShort(iso: string | undefined | null): string {
++  if (!iso) return ""
++  try {
++    const d = new Date(iso)
++    if (Number.isNaN(d.getTime())) return ""
++    const now = Date.now()
++    const diffMs = d.getTime() - now
++    if (diffMs > 0 && diffMs < 24 * 60 * 60 * 1000) {
++      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
++    }
++    return d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
++  } catch {
++    return ""
++  }
++}
++
++async function fetchClaudeOAuthUsage(): Promise<ProviderUsageItem | undefined> {
++  const credsPath = path.join(os.homedir(), ".claude", ".credentials.json")
++  const creds = readJsonSafe(credsPath) as {
++    claudeAiOauth?: {
++      accessToken?: string
++      subscriptionType?: string
++      rateLimitTier?: string
++    }
++  }
++  const token = creds.claudeAiOauth?.accessToken?.trim()
++  if (!token) return undefined
++
++  const plan = creds.claudeAiOauth?.subscriptionType ? cap(creds.claudeAiOauth.subscriptionType) : "Account"
++
++  try {
++    const res = await fetch("https://api.anthropic.com/api/oauth/usage", {
++      headers: {
++        Authorization: `Bearer ${token}`,
++        "anthropic-beta": "oauth-2025-04-20",
++        "User-Agent": "claude-code/2.1.0",
++      },
++      signal: AbortSignal.timeout(4500),
++    })
++    if (!res.ok) throw new Error(`HTTP ${res.status}`)
++    const data = (await res.json()) as {
++      five_hour?: { utilization?: number; resets_at?: string | null }
++      seven_day?: { utilization?: number; resets_at?: string | null }
++      seven_day_opus?: { utilization?: number; resets_at?: string | null } | null
++      seven_day_sonnet?: { utilization?: number; resets_at?: string | null } | null
++      extra_usage?: { is_enabled?: boolean; used_credits?: number | null; monthly_limit?: number | null; currency?: string | null } | null
++      seven_day_breakdown?: {
++        rows?: Array<{ key: string; display_name: string; percent: number; percent_of_limit: number }>
++      } | null
++    }
++
++    const metrics: UsageMetric[] = []
++    let fiveRem: number | null = null
++    let sevenRem: number | null = null
++    let primaryReset: string | null = null
++
++    if (typeof data.five_hour?.utilization === "number") {
++      const used = Math.round(data.five_hour.utilization * 10) / 10
++      fiveRem = Math.max(0, Math.min(100, Math.round((100 - used) * 10) / 10))
++      const resetTxt = fmtResetShort(data.five_hour.resets_at)
++      if (!primaryReset && resetTxt) primaryReset = `5h: ${resetTxt}`
++      metrics.push({
++        label: "5h Session",
++        value: `${fiveRem}% left (${used}% used)${resetTxt ? ` · ${resetTxt}` : ""}`,
++        percent: fiveRem,
++        tone: toneForPercent(fiveRem),
++      })
++    }
++
++    if (typeof data.seven_day?.utilization === "number") {
++      const used = Math.round(data.seven_day.utilization * 10) / 10
++      sevenRem = Math.max(0, Math.min(100, Math.round((100 - used) * 10) / 10))
++      const resetTxt = fmtResetShort(data.seven_day.resets_at)
++      if (resetTxt) primaryReset = primaryReset ? `${primaryReset} · 7d: ${resetTxt}` : `7d: ${resetTxt}`
++      metrics.push({
++        label: "7d Weekly",
++        value: `${sevenRem}% left (${used}% used)${resetTxt ? ` · ${resetTxt}` : ""}`,
++        percent: sevenRem,
++        tone: toneForPercent(sevenRem),
++      })
++    }
++
++    if (data.seven_day_sonnet && typeof data.seven_day_sonnet.utilization === "number") {
++      const rem = Math.max(0, Math.min(100, Math.round((100 - data.seven_day_sonnet.utilization) * 10) / 10))
++      metrics.push({
++        label: "7d Sonnet",
++        value: `${rem}% left`,
++        percent: rem,
++        tone: toneForPercent(rem),
++      })
++    }
++
++    if (data.seven_day_opus && typeof data.seven_day_opus.utilization === "number") {
++      const rem = Math.max(0, Math.min(100, Math.round((100 - data.seven_day_opus.utilization) * 10) / 10))
++      metrics.push({
++        label: "7d Opus",
++        value: `${rem}% left`,
++        percent: rem,
++        tone: toneForPercent(rem),
++      })
++    }
++
++    const breakdown = data.seven_day_breakdown?.rows?.filter((r) => r.percent_of_limit > 0) ?? []
++    if (breakdown.length > 0) {
++      metrics.push({
++        label: "7d Breakdown",
++        value: breakdown.map((r) => `${r.display_name} ${r.percent_of_limit}%`).join(" · "),
++        percent: null,
++        tone: "muted",
++      })
++    }
++
++    if (data.extra_usage) {
++      metrics.push({
++        label: "Extra usage",
++        value: data.extra_usage.is_enabled
++          ? `${data.extra_usage.used_credits ?? 0} / ${data.extra_usage.monthly_limit ?? "∞"} ${data.extra_usage.currency ?? ""}`.trim()
++          : "Disabled",
++        percent: null,
++        tone: "muted",
++      })
++    }
++
++    const primaryPercent =
++      fiveRem !== null && sevenRem !== null ? Math.min(fiveRem, sevenRem) : (sevenRem ?? fiveRem)
++    const summaryParts: string[] = []
++    if (fiveRem !== null) summaryParts.push(`5h: ${fiveRem}%`)
++    if (sevenRem !== null) summaryParts.push(`7d: ${sevenRem}%`)
++    const summary = summaryParts.join(" · ") || plan
++
++    return {
++      id: "claude",
++      name: "Claude",
++      badge: plan,
++      status: toneForPercent(primaryPercent),
++      percent: primaryPercent,
++      summary,
++      detail: `Claude ${plan} · ${summary}${primaryReset ? ` · Resets ${primaryReset}` : ""}`,
++      modelsReady: 0,
++      modelsTotal: 0,
++      resetDate: primaryReset,
++      metrics,
++    }
++  } catch {
++    return {
++      id: "claude",
++      name: "Claude",
++      badge: plan,
++      status: "warn",
++      percent: null,
++      summary: "Auth expired / offline",
++      detail: `Claude ${plan} · Could not fetch live usage from Anthropic OAuth`,
++      modelsReady: 0,
++      modelsTotal: 0,
++      resetDate: null,
++      metrics: [{ label: "Status", value: "Could not refresh Claude usage", percent: null, tone: "warn" }],
++    }
++  }
++}
++
 +async function collectAllProviders(): Promise<ProviderUsageState> {
 +  const { configPath, scriptsDir, authPath } = getPaths()
 +  const config = readJsonSafe(configPath)
@@ -4092,8 +4252,9 @@ index 0000000..8a43121
 +    (freellmCfg?.options as { baseURL?: string } | undefined)?.baseURL ?? "http://localhost:3001/v1"
 +  const freellmKey = auth.freellmapi?.key
 +
-+  const [copilot, freellmapi] = await Promise.all([
++  const [copilot, claude, freellmapi] = await Promise.all([
 +    fetchCopilotProxy(copilotBaseUrl),
++    fetchClaudeOAuthUsage(),
 +    fetchFreeLLMAPI(freellmBaseUrl, freellmKey, scriptsDir),
 +  ])
 +
@@ -4117,6 +4278,10 @@ index 0000000..8a43121
 +    })
 +  }
 +
++  if (claude) {
++    items.push(claude)
++  }
++
 +  if (freellmapi) {
 +    items.push(freellmapi)
 +  } else if (freellmCfg) {
@@ -4135,10 +4300,11 @@ index 0000000..8a43121
 +    })
 +  }
 +
-+  // Also include any other major configured providers in opencode.json or auth.json
++  // Also include any other distinct major configured providers in opencode.json or auth.json
 +  const extraIds = new Set<string>([...Object.keys(providerMap), ...Object.keys(auth)])
 +  extraIds.delete("copilot-proxy")
 +  extraIds.delete("freellmapi")
++  if (claude) extraIds.delete("claude")
 +
 +  const normOrigin = (u: string | undefined) => {
 +    if (!u) return ""
@@ -4157,41 +4323,9 @@ index 0000000..8a43121
 +    const baseURL = (cfg?.options as { baseURL?: string } | undefined)?.baseURL
 +    const hasAuth = Boolean(auth[id]?.key || (cfg?.options as { apiKey?: string } | undefined)?.apiKey)
 +
-+    // If this provider routes through the same copilot-proxy server (e.g. copilot-claude),
-+    // mirror the live GitHub Copilot quota pool + list its models so clicking it shows full details.
++    // Skip secondary aliases that route to the exact same copilot-proxy origin (e.g. copilot-claude)
++    // so we don't duplicate GitHub Copilot's quota bar or confuse it with a real Claude Pro account.
 +    if (copilot && baseURL && normOrigin(baseURL) === copilotOrigin) {
-+      const sampleModels = models.slice(0, 4).join(", ") + (models.length > 4 ? ` +${models.length - 4}` : "")
-+      items.push({
-+        id,
-+        name: displayName,
-+        badge: `${copilot.badge} · Shared`,
-+        status: copilot.status,
-+        percent: copilot.percent,
-+        summary: copilot.summary,
-+        detail: `${displayName} · Shares ${copilot.detail}${models.length ? ` · ${models.length} models` : ""}`,
-+        modelsReady: models.length || copilot.modelsReady,
-+        modelsTotal: models.length || copilot.modelsTotal,
-+        resetDate: copilot.resetDate,
-+        metrics: [
-+          ...copilot.metrics,
-+          {
-+            label: "Quota pool",
-+            value: `Shared with GitHub Copilot (${copilot.badge})`,
-+            percent: null,
-+            tone: "muted",
-+          },
-+          ...(models.length > 0
-+            ? [
-+                {
-+                  label: `Models (${models.length})`,
-+                  value: sampleModels,
-+                  percent: null,
-+                  tone: "muted" as const,
-+                },
-+              ]
-+            : []),
-+        ],
-+      })
 +      continue
 +    }
 +
