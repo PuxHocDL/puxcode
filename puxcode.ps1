@@ -318,6 +318,9 @@ if ((Get-Marker $patchedMarker) -ne $patchHash) {
 $pokemonPlugin = Join-Path $OpenCode 'packages\gui-plugins\src\pokemon'
 foreach ($folder in 'sprites', 'font') { New-Item -ItemType Directory -Force (Join-Path $pokemonPlugin $folder) | Out-Null }
 Copy-Item (Join-Path $Pokimg 'images\*.png') (Join-Path $pokemonPlugin 'sprites') -Force
+# On top of pokimg's #1-898: Hisui, Gen 9, and the Mega, Gigantamax and regional forms (assets\sprite-manifest.json),
+# downloaded once into .deps\sprites. Offline, the missing ones are skipped and the build goes on.
+Invoke-Native 'Fetching extra sprites' { node (Join-Path $Root 'tools\fetch-sprites.mjs') --cache (Join-Path $Deps 'sprites') --out (Join-Path $pokemonPlugin 'sprites') }
 Copy-Item (Join-Path $Root 'assets\fonts\PixelifySans.ttf') (Join-Path $pokemonPlugin 'font') -Force
 
 if ($Rebuild -or (Get-Marker $builtMarker) -ne $patchHash) {
