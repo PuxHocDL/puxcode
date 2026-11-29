@@ -5027,10 +5027,10 @@ index 0000000..71f2019
 +})
 diff --git a/packages/gui-plugins/src/usage/main.ts b/packages/gui-plugins/src/usage/main.ts
 new file mode 100644
-index 0000000..4acc19b
+index 0000000..8218d07
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/main.ts
-@@ -0,0 +1,821 @@
+@@ -0,0 +1,924 @@
 +import { execFile } from "node:child_process"
 +import fs from "node:fs"
 +import os from "node:os"
@@ -5586,6 +5586,104 @@ index 0000000..4acc19b
 +    }
 +  })
 +}
++type CodexQuota = {
++  installed: boolean
++  signedIn: boolean
++  email?: string
++  plan?: string
++  windows: Array<{ label: string; usedPercent: number; resetsAt: number | null }>
++  resetCredits: number
++  error?: string
++}
++
++// The script asks Codex's own app-server (the protocol the Codex app uses) and caches its answer for 3 minutes.
++function readCodexQuota(scriptsDir: string): Promise<CodexQuota | undefined> {
++  const scriptPath = path.join(scriptsDir, "codex-quota.mjs")
++
++  if (!fs.existsSync(scriptPath)) return Promise.resolve(undefined)
++
++  return new Promise((resolve) => {
++    execFile("node", [scriptPath], { timeout: 40_000, windowsHide: true }, (err, stdout) => {
++      if (err || !stdout.trim()) return resolve(undefined)
++
++      try {
++        // SAFETY: codex-quota.mjs, installed by puxcode beside this app, prints exactly the CodexQuota shape.
++        resolve(JSON.parse(stdout.trim()) as CodexQuota)
++      } catch {
++        resolve(undefined)
++      }
++    })
++  })
++}
++
++// The ChatGPT plan's 5-hour and weekly windows; the bar shows what is left of the tighter one.
++function codexItem(quota: CodexQuota): ProviderUsageItem | undefined {
++  if (!quota.installed) return undefined
++
++  const plan = quota.plan ? cap(quota.plan) : "Codex"
++
++  if (!quota.signedIn) {
++    return {
++      id: "codex",
++      name: "Codex",
++      badge: "Not signed in",
++      status: "warn",
++      percent: null,
++      summary: quota.error ? "Could not read usage" : "Not signed in",
++      detail: quota.error ?? "Open Codex from the Harness pill (or /codex) and sign in to see its usage here.",
++      modelsReady: 0,
++      modelsTotal: 0,
++      resetDate: null,
++      metrics: [{ label: "Status", value: quota.error ?? "Sign in to Codex", percent: null, tone: "warn" }],
++    }
++  }
++
++  const left = (used: number) => Math.max(0, Math.min(100, Math.round((100 - used) * 10) / 10))
++  const lowest = quota.windows.length ? Math.min(...quota.windows.map((w) => left(w.usedPercent))) : null
++  const resetAt = (seconds: number | null) => (seconds ? new Date(seconds * 1000) : undefined)
++
++  const when = (date: Date | undefined) =>
++    date ? date.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : undefined
++
++  const tightest = quota.windows.find((w) => left(w.usedPercent) === lowest)
++
++  return {
++    id: "codex",
++    name: quota.email ? `Codex · ${quota.email}` : "Codex",
++    badge: plan,
++    status: lowest === null ? "ok" : lowest < 10 ? "low" : lowest < 30 ? "warn" : "ok",
++    percent: lowest,
++    summary: lowest === null ? `${plan} plan` : `${lowest}% left${tightest ? ` (${tightest.label.toLowerCase()})` : ""}`,
++    detail: `Codex usage on the ChatGPT ${plan} plan${quota.email ? ` of ${quota.email}` : ""}, from Codex itself.`,
++    modelsReady: 0,
++    modelsTotal: 0,
++    resetDate: resetAt(tightest?.resetsAt ?? null)?.toISOString() ?? null,
++    metrics: [
++      ...quota.windows.map((w) => {
++        const remaining = left(w.usedPercent)
++        const reset = when(resetAt(w.resetsAt))
++
++        return {
++          label: w.label,
++          value: `${remaining}% left${reset ? ` · resets ${reset}` : ""}`,
++          percent: remaining,
++          tone: toneForPercent(remaining),
++        }
++      }),
++      ...(quota.resetCredits > 0
++        ? [
++            {
++              label: "Reset credits",
++              value: `${quota.resetCredits} free reset${quota.resetCredits === 1 ? "" : "s"} available in Codex`,
++              percent: null,
++              tone: "ok" as const,
++            },
++          ]
++        : []),
++    ],
++  }
++}
++
 +// Any plugin that keeps a pool of signed-in accounts in `<name>-accounts.json` (Antigravity does) gets its own entry,
 +// so a newly installed account plugin shows up here without a code change.
 +async function fetchAccountPools(configDir: string, scriptsDir: string): Promise<ProviderUsageItem[]> {
@@ -5684,7 +5782,7 @@ index 0000000..4acc19b
 +  }
 +  const copilotIds = (copilotAccounts.accounts ?? []).map((a) => a.id)
 +  const multiCopilot = copilotIds.length > 1
-+  const [copilot, claude, freellmapi, otherCopilot] = await Promise.all([
++  const [copilot, claude, freellmapi, otherCopilot, codex] = await Promise.all([
 +    fetchCopilotProxy(
 +      copilotBaseUrl,
 +      undefined,
@@ -5699,6 +5797,7 @@ index 0000000..4acc19b
 +            .map((id) => fetchCopilotProxy(copilotBaseUrl, id, `GitHub Copilot · ${id}`))
 +        : [],
 +    ),
++    readCodexQuota(scriptsDir),
 +  ])
 +
 +  const items: ProviderUsageItem[] = []
@@ -5726,6 +5825,10 @@ index 0000000..4acc19b
 +  if (claude) {
 +    items.push(claude)
 +  }
++
++  const codexUsage = codex ? codexItem(codex) : undefined
++
++  if (codexUsage) items.push(codexUsage)
 +
 +  if (freellmapi) {
 +    items.push(freellmapi)
