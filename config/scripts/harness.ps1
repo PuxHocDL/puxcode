@@ -70,7 +70,13 @@ if ($Account) {
   else {
     # Creates the account's folder on first use and gives it the shared skills, MCP servers and working agreement.
     node (Join-Path $PuxcodeRoot 'tools\install-harnesses.mjs') --account "${Name}:$Account"
-    if ($Name -eq 'codex') { $env:CODEX_HOME = Join-Path $env:USERPROFILE ".codex-accounts\$Account" }
+    if ($Name -eq 'codex') {
+      $env:CODEX_HOME = Join-Path $env:USERPROFILE ".codex-accounts\$Account"
+      # Codex shares one background app-server between its clients, and an extra account's settings differ from the
+      # running one, so Codex would stop to ask whether to restart it with other shared settings (which can break the
+      # Codex app or VS Code extension). Its own --no-daemon runs this session on a private server instead.
+      $Rest = @('--no-daemon') + @($Rest | Where-Object { $_ })
+    }
     if ($Name -eq 'claude') { $env:CLAUDE_CONFIG_DIR = Join-Path $env:USERPROFILE ".claude-accounts\$Account" }
     $title = "$title - $Account"
   }

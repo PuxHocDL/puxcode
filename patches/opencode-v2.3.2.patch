@@ -2114,10 +2114,10 @@ index 0000000..615a335
 +export default setup
 diff --git a/packages/gui-plugins/src/harness/i18n/en.ts b/packages/gui-plugins/src/harness/i18n/en.ts
 new file mode 100644
-index 0000000..dadb461
+index 0000000..101a2ca
 --- /dev/null
 +++ b/packages/gui-plugins/src/harness/i18n/en.ts
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,11 @@
 +export default {
 +  "pill.label": "Harness",
 +  "pill.title": "Open a provider's own agent in this folder",
@@ -2125,13 +2125,16 @@ index 0000000..dadb461
 +  "command.description": "Opens {{name}} in a terminal tab, in this session's folder",
 +  "open.failed": "Could not open {{name}}",
 +  "open.remote": "Harnesses run only on this computer's sessions",
++  "account.main": "main",
++  "row.show": "show",
++  "row.auto": "{{account}} · {{percent}}% left",
 +}
 diff --git a/packages/gui-plugins/src/harness/i18n/vi.ts b/packages/gui-plugins/src/harness/i18n/vi.ts
 new file mode 100644
-index 0000000..5b461db
+index 0000000..156a5c6
 --- /dev/null
 +++ b/packages/gui-plugins/src/harness/i18n/vi.ts
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,11 @@
 +export default {
 +  "pill.label": "Harness",
 +  "pill.title": "Mở agent gốc của nhà cung cấp trong thư mục này",
@@ -2139,6 +2142,9 @@ index 0000000..5b461db
 +  "command.description": "Mở {{name}} trong một tab terminal, ở thư mục của phiên này",
 +  "open.failed": "Không mở được {{name}}",
 +  "open.remote": "Harness chỉ chạy với các phiên trên máy này",
++  "account.main": "chính",
++  "row.show": "xem",
++  "row.auto": "{{account}} · còn {{percent}}%",
 +}
 diff --git a/packages/gui-plugins/src/harness/index.ts b/packages/gui-plugins/src/harness/index.ts
 new file mode 100644
@@ -2158,12 +2164,23 @@ index 0000000..c176e5b
 +})
 diff --git a/packages/gui-plugins/src/harness/renderer.tsx b/packages/gui-plugins/src/harness/renderer.tsx
 new file mode 100644
-index 0000000..9698de5
+index 0000000..e818945
 --- /dev/null
 +++ b/packages/gui-plugins/src/harness/renderer.tsx
-@@ -0,0 +1,101 @@
-+import { onCleanup } from "solid-js"
-+import { Command, ComposerPill, type ComposerPillView, type MountedSession, type Plugin } from "@opencode/plugin/gui"
+@@ -0,0 +1,235 @@
++import { getOwner, onCleanup, runWithOwner } from "solid-js"
++import { createStore } from "solid-js/store"
++import {
++  Command,
++  ComposerPill,
++  createKeyed,
++  type ComposerPillRow,
++  type ComposerPillView,
++  type MountedSession,
++  type Plugin,
++  type ServerRef,
++} from "@opencode/plugin/gui"
++import { ProviderUsage } from "../usage/contract"
 +import type definition from "./index"
 +
 +/** The providers' own agents. `id` is what `harness.ps1` (installed by puxcode into the OpenCode scripts folder) runs. */
@@ -2175,18 +2192,107 @@ index 0000000..9698de5
 +
 +type Harness = (typeof HARNESSES)[number]
 +
++// The tab names this plugin and the usage bar give agent terminals: "Codex · codex2", "Claude Code · main".
++const AGENT_TAB = /^(Claude Code|Codex|Antigravity)( · .+)?$/
++
 +/**
 + * Runs a provider's own agent (Claude Code, Codex, Antigravity CLI) in a terminal tab beside the chat, in the
 + * session's folder. The agent keeps its own harness, sign-in and subscription; puxcode only installs it and shares
-+ * the skills, MCP servers and working agreement. The terminal is a persistent server PTY, so the built-in terminal
-+ * plugin lists it as one of its tabs. `-NoExit` leaves a PowerShell prompt behind when the agent quits.
++ * the skills, MCP servers and working agreement. Claude Code and Codex start on the signed-in account with the most
++ * quota left, read from the usage bar, and the Harness pill shows which agent and account each open tab runs. The
++ * terminal is a persistent server PTY, so the built-in terminal plugin lists it as one of its tabs. `-NoExit` leaves
++ * a PowerShell prompt behind when the agent quits.
 + */
 +const setup: Plugin.Setup<typeof definition> = (ctx) => {
++  const owner = getOwner()
++  const usage = ctx.use(ProviderUsage)
 +  const timers = new Set<ReturnType<typeof setTimeout>>()
-+  onCleanup(() => timers.forEach(clearTimeout))
++  const watched = new Map<string, { data: ServerRef["data"]; stop: () => void }>()
 +
-+  const launcher = (harness: Harness) =>
-+    `& (Join-Path $(if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $env:USERPROFILE '.config' }) 'opencode\\scripts\\harness.ps1') ${harness.id}`
++  // Agent terminals open in each session, by `${server id}\n${session id}`.
++  const [running, setRunning] = createStore<{ [session: string]: Array<{ id: string; label: string }> }>({})
++
++  onCleanup(() => {
++    timers.forEach(clearTimeout)
++    watched.forEach((entry) => entry.stop())
++  })
++
++  const keyOf = (serverID: string, sessionID: string) => `${serverID}\n${sessionID}`
++
++  const adopt = (key: string, id: string, label: string) =>
++    setRunning(key, (list = []) => (list.some((entry) => entry.id === id) ? list : [...list, { id, label }]))
++
++  // Follows the server's terminals, so tabs the usage bar opens and tabs that exit update the pill too.
++  const watch = (server: ServerRef) => {
++    const data = server.data
++
++    if (watched.get(server.id)?.data === data) return
++
++    watched.get(server.id)?.stop()
++
++    const stops =
++      runWithOwner(owner, () => [
++        data.on("persistent-pty.added", (event) => {
++          const label = event.data.terminal.userTitle ?? event.data.terminal.title
++
++          if (AGENT_TAB.test(label)) adopt(keyOf(server.id, event.data.sessionID), event.data.terminal.id, label)
++        }),
++        data.on("persistent-pty.removed", (event) =>
++          setRunning(keyOf(server.id, event.data.sessionID), (list = []) => list.filter((entry) => entry.id !== event.data.ptyID)),
++        ),
++      ]) ?? []
++
++    watched.set(server.id, { data, stop: () => stops.forEach((stop) => stop()) })
++  }
++
++  // Agent tabs opened before this window loaded: read the routed session's terminals once.
++  createKeyed(
++    () => ctx.sessions.current()?.key,
++    () => {
++      const session = ctx.sessions.current()
++
++      if (!session) return
++
++      watch(session.server)
++
++      void session.server.client.experimental.persistentPty
++        .list({ sessionID: session.id })
++        .then((list) => {
++          if (ctx.signal.aborted) return
++
++          setRunning(
++            keyOf(session.server.id, session.id),
++            list.flatMap((info) => {
++              const label = info.userTitle ?? info.title
++
++              return AGENT_TAB.test(label) ? [{ id: info.id, label }] : []
++            }),
++          )
++        })
++        .catch(() => undefined)
++    },
++  )
++
++  // The signed-in account with the most quota left, from the usage bar; undefined before it has read any.
++  const pick = (harness: Harness) => {
++    const live = usage()
++
++    // Another plugin's contract may be missing (usage disabled) even while active.
++    const providers = live.status === "active" ? live.value?.state()?.providers : undefined
++
++    if (harness.id === "agy" || !providers) return undefined
++
++    return providers
++      .filter((item) => (item.id === harness.id || item.id.startsWith(`${harness.id}:`)) && item.percent !== null)
++      .reduce<{ account?: string; percent: number } | undefined>((best, item) => {
++        const percent = item.percent ?? 0
++
++        return best && best.percent >= percent ? best : { account: item.id.split(":")[1], percent }
++      }, undefined)
++  }
++
++  const launcher = (harness: Harness, account: string | undefined) =>
++    `& (Join-Path $(if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $env:USERPROFILE '.config' }) 'opencode\\scripts\\harness.ps1') ${harness.id}${account ? ` -Account ${account}` : ""}`
 +
 +  // The terminal plugin adds the new PTY to the strip once the server's `persistent-pty.added` event refreshes its
 +  // list; until then the tab is unknown and `open` stores nothing, so retry briefly until the tab shows.
@@ -2210,17 +2316,28 @@ index 0000000..9698de5
 +      return
 +    }
 +
-+    void session.server.client.experimental.persistentPty
++    const account = pick(harness)?.account
++    const label = harness.id === "agy" ? harness.name : `${harness.name} · ${account ?? ctx.t("account.main")}`
++    const pty = session.server.client.experimental.persistentPty
++
++    watch(session.server)
++
++    void pty
 +      .create({
 +        sessionID: session.id,
 +        command: "powershell.exe",
-+        args: ["-NoLogo", "-NoProfile", "-NoExit", "-ExecutionPolicy", "Bypass", "-Command", launcher(harness)],
++        args: ["-NoLogo", "-NoProfile", "-NoExit", "-ExecutionPolicy", "Bypass", "-Command", launcher(harness, account)],
 +        cwd: session.directory,
-+        title: harness.name,
++        title: label,
 +        env: {},
 +      })
 +      .then((info) => {
-+        if (!ctx.signal.aborted) reveal(session, `terminal:${info.id}`, 20)
++        if (ctx.signal.aborted) return
++
++        adopt(keyOf(session.server.id, session.id), info.id, label)
++        // The agent renames its terminal as it runs; the user title keeps the tab named after the agent and account.
++        void pty.update({ ptyID: info.id, title: label }).catch(() => undefined)
++        reveal(session, `terminal:${info.id}`, 20)
 +      })
 +      .catch(() => ctx.toast.show({ variant: "error", title: ctx.t("open.failed", { name: harness.name }) }))
 +  }
@@ -2248,17 +2365,40 @@ index 0000000..9698de5
 +  ctx.add(ComposerPill, {
 +    id: "open",
 +    order: 45,
-+    show: (input): ComposerPillView => ({
-+      label: ctx.t("pill.label"),
-+      title: ctx.t("pill.title"),
-+      icon: "terminal",
-+      rows: HARNESSES.map((harness) => ({
-+        id: harness.id,
-+        label: harness.name,
-+        detail: `/${harness.id}`,
-+        run: () => open(input.session, harness),
-+      })),
-+    }),
++    show: (input): ComposerPillView => {
++      const open_ = running[keyOf(input.session.server.id, input.session.id)] ?? []
++      const first = open_[0]
++
++      const shown: ComposerPillRow[] = open_.map((entry) => ({
++        id: `show:${entry.id}`,
++        label: entry.label,
++        icon: "terminal",
++        tone: "success",
++        detail: ctx.t("row.show"),
++        run: () => reveal(input.session, `terminal:${entry.id}`, 0),
++      }))
++
++      const launch: ComposerPillRow[] = HARNESSES.map((harness) => {
++        const best = pick(harness)
++
++        return {
++          id: harness.id,
++          label: harness.name,
++          detail: best
++            ? ctx.t("row.auto", { account: best.account ?? ctx.t("account.main"), percent: Math.round(best.percent) })
++            : `/${harness.id}`,
++          run: () => open(input.session, harness),
++        }
++      })
++
++      return {
++        label: first ? `${first.label}${open_.length > 1 ? ` +${open_.length - 1}` : ""}` : ctx.t("pill.label"),
++        title: ctx.t("pill.title"),
++        icon: "terminal",
++        tone: first ? "success" : undefined,
++        rows: [...shown, ...launch],
++      }
++    },
 +  })
 +}
 +
@@ -4668,10 +4808,10 @@ index 8043466..9b851b8 100644
    const runPromise = Effect.runPromiseWith(context)
 diff --git a/packages/gui-plugins/src/usage/bar.tsx b/packages/gui-plugins/src/usage/bar.tsx
 new file mode 100644
-index 0000000..2ea6784
+index 0000000..5b71061
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/bar.tsx
-@@ -0,0 +1,368 @@
+@@ -0,0 +1,373 @@
 +import { createSignal, For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
 +import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
@@ -4806,16 +4946,21 @@ index 0000000..2ea6784
 +
 +// The usage item's provider, as the id of its logo in OpenCode's provider sprite. Items are `<provider>` or
 +// `<provider>:<account>`; API-key accounts are `<provider>-<name>`.
-+const LOGOS = new Map([
-+  ["copilot-proxy", "github-copilot"],
-+  ["claude", "anthropic"],
-+  ["codex", "openai"],
-+  ["antigravity", "google"],
-+])
++function logoAlias(base: string) {
++  if (base === "copilot-proxy") return "github-copilot"
++
++  if (base === "claude") return "anthropic"
++
++  if (base === "codex") return "openai"
++
++  if (base === "antigravity") return "google"
++
++  return undefined
++}
 +
 +function logoFor(id: string) {
 +  const base = id.split(":")[0] ?? id
-+  const candidates = [LOGOS.get(base), base, base.split("-")[0]]
++  const candidates = [logoAlias(base), base, base.split("-")[0]]
 +
 +  return candidates.find((name): name is string => !!name && hasProviderIcon(name))
 +}
@@ -6091,10 +6236,10 @@ index 0000000..edd84a5
 +export default setup
 diff --git a/packages/gui-plugins/src/usage/renderer.tsx b/packages/gui-plugins/src/usage/renderer.tsx
 new file mode 100644
-index 0000000..d4ec806
+index 0000000..298ecb3
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/renderer.tsx
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,291 @@
 +import { createMemo, createSignal, onCleanup, Show } from "solid-js"
 +import { Command, ComposerPill, Slot, type ComposerPillView, type MountedSession, type Plugin } from "@opencode/plugin/gui"
 +import { ProviderUsage, type ProviderUsageItem, type ProviderUsageState } from "./contract"
@@ -6292,7 +6437,9 @@ index 0000000..d4ec806
 +
 +    const launcher = `& (Join-Path $(if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $env:USERPROFILE '.config' }) 'opencode\\scripts\\harness.ps1') ${args}`
 +
-+    void session.server.client.experimental.persistentPty
++    const pty = session.server.client.experimental.persistentPty
++
++    void pty
 +      .create({
 +        sessionID: session.id,
 +        command: "powershell.exe",
@@ -6302,10 +6449,21 @@ index 0000000..d4ec806
 +        env: {},
 +      })
 +      .then((info) => {
-+        if (!ctx.signal.aborted) reveal(session, `terminal:${info.id}`, 20)
++        if (ctx.signal.aborted) return
++
++        // The agent renames its terminal as it runs; the user title keeps the tab named after the agent and account,
++        // which is also how the Harness pill shows what runs in this session.
++        void pty.update({ ptyID: info.id, title }).catch(() => undefined)
++        reveal(session, `terminal:${info.id}`, 20)
 +      })
 +      .catch(() => ctx.toast.show({ variant: "error", title: ctx.t("account.failed") }))
 +  }
++
++  // Tab names match the Harness plugin's ("Codex · work"), so its pill lists what each session runs.
++  const AGENT_NAMES = new Map([
++    ["codex", "Codex"],
++    ["claude", "Claude Code"],
++  ])
 +
 +  const PROVIDERS = [
 +    { value: "codex", title: "Codex (ChatGPT)" },
@@ -6344,7 +6502,7 @@ index 0000000..d4ec806
 +      return
 +    }
 +
-+    runHarness(`${picked} -Account ${account}`, `${title} · ${account}`)
++    runHarness(`${picked} -Account ${account}`, `${AGENT_NAMES.get(picked) ?? title} · ${account}`)
 +  }
 +
 +  const openAccount = (item: ProviderUsageItem) => {
@@ -6353,7 +6511,7 @@ index 0000000..d4ec806
 +    if (!agent) return
 +
 +    const account = item.id.split(":")[1]
-+    runHarness(account ? `${agent} -Account ${account}` : agent, item.name)
++    runHarness(account ? `${agent} -Account ${account}` : agent, `${AGENT_NAMES.get(agent) ?? agent} · ${account ?? "main"}`)
 +  }
 +
 +  ctx.add(Slot, {

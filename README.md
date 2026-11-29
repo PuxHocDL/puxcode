@@ -173,6 +173,8 @@ Every `.\puxcode` run sets these up; there is nothing to do by hand.
 | Claude Code | `~\.claude-accounts\<name>` (its `CLAUDE_CONFIG_DIR`) | Claude Code asks to sign in when it first starts in the terminal tab |
 | Antigravity | the plugin's pool, `antigravity-accounts.json` | `opencode auth login google` in a terminal tab; pick **Google OAuth (Antigravity)** |
 
+**The best account, picked for you.** The Harness pill and `/codex`, `/claude` start Codex and Claude Code on the signed-in account with the most quota left; each launcher row in the pill says which (`codex2 · 100% left`). The pill then shows what runs in the session, such as **Codex · codex2**, and its menu lists every agent tab open there. Tabs keep that name while the agent runs.
+
 Each account gets its own logo in the usage bar (a small letter marks which). **Open** in an account's details starts that agent on that account, in the session's folder. Extra Codex and Claude accounts share the same skills, MCP servers and working agreement, refreshed on every `.\puxcode` run; from a terminal, `harness.ps1 codex -Account work` does the same. GitHub Copilot accounts keep `.\puxcode -CopilotAddAccount`.
 
 **Codex in the usage bar.** `config\scripts\codex-quota.mjs` asks Codex's own app-server (no tokens are read) what is left of the 5-hour and weekly windows, when each resets, and how many free resets you have, and caches the answer for 3 minutes.
