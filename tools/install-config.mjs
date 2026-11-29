@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { installSkills } from './skills.mjs';
 
 const args = process.argv.slice(2);
 const arg = (name) => {
@@ -157,38 +158,7 @@ if (config) {
 
 // 3. skills: every skill in config/skills whose LICENSE.txt is Apache 2.0 or MIT
 if (SKILLS_SRC && fs.existsSync(SKILLS_SRC)) {
-  const base = fs.existsSync(path.join(SKILLS_SRC, 'skills')) ? path.join(SKILLS_SRC, 'skills') : SKILLS_SRC;
-  fs.mkdirSync(SKILLS, { recursive: true });
-  const installed = [];
-  const skipped = [];
-  // Every installed skill's description rides along in each request, so niche ones stay out unless asked for.
-  const OPTIONAL = new Set(['algorithmic-art', 'slack-gif-creator', 'canvas-design', 'brand-guidelines', 'theme-factory', 'internal-comms', 'academy-guide', 'discernment-nudge']);
-  const allSkills = process.env.PUXCODE_ALL_SKILLS === '1';
-  for (const name of fs.readdirSync(base)) {
-    const src = path.join(base, name);
-    if (OPTIONAL.has(name) && !allSkills) {
-      const old = path.join(SKILLS, name);
-      if (fs.existsSync(path.join(old, '.puxcode'))) fs.rmSync(old, { recursive: true, force: true });
-      skipped.push(`${name} (optional, set PUXCODE_ALL_SKILLS=1)`);
-      continue;
-    }
-    const license = path.join(src, 'LICENSE.txt');
-    if (!fs.existsSync(path.join(src, 'SKILL.md'))) continue;
-    const licenseText = fs.existsSync(license) ? fs.readFileSync(license, 'utf8') : '';
-    if (!licenseText.includes('Apache License') && !licenseText.includes('MIT License')) {
-      skipped.push(`${name} (no Apache/MIT license)`);
-      continue;
-    }
-    const dest = path.join(SKILLS, name);
-    if (fs.existsSync(dest) && !fs.existsSync(path.join(dest, '.puxcode'))) {
-      skipped.push(`${name} (you have your own copy)`);
-      continue;
-    }
-    fs.rmSync(dest, { recursive: true, force: true });
-    fs.cpSync(src, dest, { recursive: true });
-    fs.writeFileSync(path.join(dest, '.puxcode'), 'Installed by puxcode (Apache-2.0 / MIT).\n');
-    installed.push(name);
-  }
+  const { installed, skipped } = installSkills(SKILLS_SRC, SKILLS);
   log(`skills   : ${installed.length} → ${SKILLS}`);
   log(`           ${installed.join(', ')}`);
   if (skipped.length) log(`  skipped: ${skipped.join(', ')}`);

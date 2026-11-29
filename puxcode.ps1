@@ -365,6 +365,13 @@ if (-not $Web -and ($Rebuild -or -not (Test-Path $AppExe) -or (Get-Marker $deskt
 Write-Step 'Configuring OpenCode'
 Invoke-Native 'Installing the configuration' { node (Join-Path $Root 'tools\install-config.mjs') --freellmapi $FreeLLMAPI --skills $Skills }
 
+# ── 4b. The providers' own agents: Claude Code, Codex, Antigravity CLI ───────
+# Installed when missing and given the same skills, MCP servers and working agreement; PuxCode opens them in a
+# terminal tab (Harness pill, /claude, /codex, /agy). A failure here never stops PuxCode from starting.
+Write-Step 'Claude Code, Codex and Antigravity CLI (their own harnesses)'
+node (Join-Path $Root 'tools\install-harnesses.mjs') --skills $Skills
+if ($LASTEXITCODE -ne 0) { Write-Note 'some agents could not be set up; puxcode tries again next run' }
+
 if ($InstallOnly) {
   Write-Step 'Installed (-InstallOnly: nothing started)'
   exit 0

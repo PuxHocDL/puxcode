@@ -2112,6 +2112,157 @@ index 0000000..615a335
 +}
 +
 +export default setup
+diff --git a/packages/gui-plugins/src/harness/i18n/en.ts b/packages/gui-plugins/src/harness/i18n/en.ts
+new file mode 100644
+index 0000000..dadb461
+--- /dev/null
++++ b/packages/gui-plugins/src/harness/i18n/en.ts
+@@ -0,0 +1,8 @@
++export default {
++  "pill.label": "Harness",
++  "pill.title": "Open a provider's own agent in this folder",
++  "command.category": "Harness",
++  "command.description": "Opens {{name}} in a terminal tab, in this session's folder",
++  "open.failed": "Could not open {{name}}",
++  "open.remote": "Harnesses run only on this computer's sessions",
++}
+diff --git a/packages/gui-plugins/src/harness/i18n/vi.ts b/packages/gui-plugins/src/harness/i18n/vi.ts
+new file mode 100644
+index 0000000..5b461db
+--- /dev/null
++++ b/packages/gui-plugins/src/harness/i18n/vi.ts
+@@ -0,0 +1,8 @@
++export default {
++  "pill.label": "Harness",
++  "pill.title": "Mở agent gốc của nhà cung cấp trong thư mục này",
++  "command.category": "Harness",
++  "command.description": "Mở {{name}} trong một tab terminal, ở thư mục của phiên này",
++  "open.failed": "Không mở được {{name}}",
++  "open.remote": "Harness chỉ chạy với các phiên trên máy này",
++}
+diff --git a/packages/gui-plugins/src/harness/index.ts b/packages/gui-plugins/src/harness/index.ts
+new file mode 100644
+index 0000000..c176e5b
+--- /dev/null
++++ b/packages/gui-plugins/src/harness/index.ts
+@@ -0,0 +1,10 @@
++import { builtinCatalog } from "@opencode/plugin/gui/builtin"
++import { Plugin } from "@opencode/plugin/gui"
++import en from "./i18n/en"
++
++export default Plugin.define({
++  i18n: builtinCatalog({
++    en,
++    vi: () => import("./i18n/vi"),
++  }),
++})
+diff --git a/packages/gui-plugins/src/harness/renderer.tsx b/packages/gui-plugins/src/harness/renderer.tsx
+new file mode 100644
+index 0000000..9698de5
+--- /dev/null
++++ b/packages/gui-plugins/src/harness/renderer.tsx
+@@ -0,0 +1,101 @@
++import { onCleanup } from "solid-js"
++import { Command, ComposerPill, type ComposerPillView, type MountedSession, type Plugin } from "@opencode/plugin/gui"
++import type definition from "./index"
++
++/** The providers' own agents. `id` is what `harness.ps1` (installed by puxcode into the OpenCode scripts folder) runs. */
++const HARNESSES = [
++  { id: "claude", name: "Claude Code" },
++  { id: "codex", name: "Codex" },
++  { id: "agy", name: "Antigravity" },
++] as const
++
++type Harness = (typeof HARNESSES)[number]
++
++/**
++ * Runs a provider's own agent (Claude Code, Codex, Antigravity CLI) in a terminal tab beside the chat, in the
++ * session's folder. The agent keeps its own harness, sign-in and subscription; puxcode only installs it and shares
++ * the skills, MCP servers and working agreement. The terminal is a persistent server PTY, so the built-in terminal
++ * plugin lists it as one of its tabs. `-NoExit` leaves a PowerShell prompt behind when the agent quits.
++ */
++const setup: Plugin.Setup<typeof definition> = (ctx) => {
++  const timers = new Set<ReturnType<typeof setTimeout>>()
++  onCleanup(() => timers.forEach(clearTimeout))
++
++  const launcher = (harness: Harness) =>
++    `& (Join-Path $(if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $env:USERPROFILE '.config' }) 'opencode\\scripts\\harness.ps1') ${harness.id}`
++
++  // The terminal plugin adds the new PTY to the strip once the server's `persistent-pty.added` event refreshes its
++  // list; until then the tab is unknown and `open` stores nothing, so retry briefly until the tab shows.
++  const reveal = (session: MountedSession, key: string, tries: number) => {
++    ctx.layout.open(key, session, { tab: "select" })
++
++    if (tries <= 0 || ctx.layout.state(key, session) !== "closed") return
++
++    const timer = setTimeout(() => {
++      timers.delete(timer)
++      reveal(session, key, tries - 1)
++    }, 150)
++
++    timers.add(timer)
++  }
++
++  const open = (session: MountedSession, harness: Harness) => {
++    if (!session.local) {
++      ctx.toast.show({ variant: "error", title: ctx.t("open.remote") })
++
++      return
++    }
++
++    void session.server.client.experimental.persistentPty
++      .create({
++        sessionID: session.id,
++        command: "powershell.exe",
++        args: ["-NoLogo", "-NoProfile", "-NoExit", "-ExecutionPolicy", "Bypass", "-Command", launcher(harness)],
++        cwd: session.directory,
++        title: harness.name,
++        env: {},
++      })
++      .then((info) => {
++        if (!ctx.signal.aborted) reveal(session, `terminal:${info.id}`, 20)
++      })
++      .catch(() => ctx.toast.show({ variant: "error", title: ctx.t("open.failed", { name: harness.name }) }))
++  }
++
++  HARNESSES.forEach((harness) =>
++    ctx.add(
++      Command,
++      (): Command => ({
++        id: harness.id,
++        title: harness.name,
++        description: ctx.t("command.description", { name: harness.name }),
++        group: ctx.t("command.category"),
++        section: "session",
++        slash: { name: harness.id },
++        enabled: !!ctx.sessions.current(),
++        run: () => {
++          const session = ctx.sessions.current()
++
++          if (session) open(session, harness)
++        },
++      }),
++    ),
++  )
++
++  ctx.add(ComposerPill, {
++    id: "open",
++    order: 45,
++    show: (input): ComposerPillView => ({
++      label: ctx.t("pill.label"),
++      title: ctx.t("pill.title"),
++      icon: "terminal",
++      rows: HARNESSES.map((harness) => ({
++        id: harness.id,
++        label: harness.name,
++        detail: `/${harness.id}`,
++        run: () => open(input.session, harness),
++      })),
++    }),
++  })
++}
++
++export default setup
 diff --git a/packages/gui-plugins/src/main.ts b/packages/gui-plugins/src/main.ts
 index 76cfe0c..9dfcaa7 100644
 --- a/packages/gui-plugins/src/main.ts
@@ -4465,10 +4616,10 @@ index 0000000..1df1b12
 +  )
 +}
 diff --git a/packages/gui-plugins/src/renderer.ts b/packages/gui-plugins/src/renderer.ts
-index 5c131e2..27067ed 100644
+index 5c131e2..1ab6566 100644
 --- a/packages/gui-plugins/src/renderer.ts
 +++ b/packages/gui-plugins/src/renderer.ts
-@@ -29,6 +29,18 @@ import sources from "./sources"
+@@ -29,6 +29,20 @@ import sources from "./sources"
  import sourcesRenderer from "./sources/renderer"
  import goal from "./goal"
  import goalRenderer from "./goal/renderer"
@@ -4484,10 +4635,12 @@ index 5c131e2..27067ed 100644
 +import usageRenderer from "./usage/renderer"
 +import workflow from "./workflow"
 +import workflowRenderer from "./workflow/renderer"
++import harness from "./harness"
++import harnessRenderer from "./harness/renderer"
  
  // The window renders once every built-in is active, so the small renderer entries load with the app, like the
  // features they replaced. Heavy UI stays behind `lazy()` inside them.
-@@ -52,4 +64,10 @@ export const builtins = compose({
+@@ -52,4 +66,11 @@ export const builtins = compose({
    "microsoft-office": { ...microsoftOffice, windowEntry: eager(microsoftOfficeRenderer) },
    sources: { ...sources, windowEntry: eager(sourcesRenderer) },
    goal: { ...goal, windowEntry: eager(goalRenderer) },
@@ -4497,6 +4650,7 @@ index 5c131e2..27067ed 100644
 +  appearance: { ...appearance, windowEntry: eager(appearanceRenderer) },
 +  usage: { ...usage, windowEntry: eager(usageRenderer) },
 +  workflow: { ...workflow, windowEntry: eager(workflowRenderer) },
++  harness: { ...harness, windowEntry: eager(harnessRenderer) },
  })
 diff --git a/packages/gui-plugins/src/updater/main.ts b/packages/gui-plugins/src/updater/main.ts
 index 8043466..9b851b8 100644

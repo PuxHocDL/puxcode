@@ -32,6 +32,7 @@ One command for a coding agent that runs on **free LLMs**:
   - **Skill Management (`skill_management` tool)**: from [opencode-skill-management](https://github.com/sogeisetsu/opencode-skill-management) — list, inspect, enable or disable installed skills dynamically.
 - **Bundled Skills** (from [anthropics/skills](https://github.com/anthropics/skills), [obra/superpowers](https://github.com/obra/superpowers), [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), [mattpocock/skills](https://github.com/mattpocock/skills) and [wshobson/agents](https://github.com/wshobson/agents); MIT / Apache-2.0). To save tokens, 8 niche skills (art, GIF, branding, themes, internal comms, Academy, discernment, canvas) stay out of every request unless you set `PUXCODE_ALL_SKILLS=1` before running puxcode: Test-Driven Development (TDD), systematic debugging, brainstorming, writing & executing plans, parallel subagent dispatching, git worktrees, code review, Word, Excel, PowerPoint, PDF, front-end design, MCP servers, web app testing…
 - **MCP tools**: Playwright (drives a real browser) and Context7 (current library docs).
+- **The providers' own agents, with their own harness**: [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex) and the [Antigravity CLI](https://antigravity.google) (`agy`). puxcode installs any that are missing and gives each the same skills, MCP servers and working agreement. The **Harness** pill (or `/claude`, `/codex`, `/agy`) opens one in a terminal tab beside the chat, in the session's folder. Each runs exactly as its provider ships it, on your own account and subscription; sign in the first time it starts. See [Provider agents](#provider-agents-claude-code-codex-antigravity).
 - **AGENTS.md**: a working agreement that makes the agent read before it edits, verify before it claims done, save key discoveries to memory, and ask before anything hard to undo.
 
 ## Requirements
@@ -92,6 +93,7 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | | |
 |---|---|
 | **Add folder** pill, or `/folder` | Start a session in any folder |
+| **Harness** pill, or `/claude`, `/codex`, `/agy` | Open Claude Code, Codex or the Antigravity CLI in a terminal tab, in this session's folder |
 | **Partner** pill (its name), or `/partner` | Choose the Pokémon that answers beside you, or a random one; its menu also Mega Evolves, Dynamaxes or reverts it |
 | `/mega`, `/dynamax` | Mega Evolve the partner, or Dynamax/Gigantamax it for three turns (run again to revert) |
 | **FreeLLMAPI** pill, `/quota` or Ctrl+Alt+Q | Show or hide FreeLLMAPI's dashboard beside the chat: models, quota, usage, keys |
@@ -113,6 +115,23 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | `/rmslop` | Strip AI-generated code slop, dead code, and unnecessary boilerplate from recent changes |
 
 Skills and MCP tools load on their own when a task needs them.
+
+## Provider agents (Claude Code, Codex, Antigravity)
+
+Every `.\puxcode` run sets these up; there is nothing to do by hand.
+
+| | Installed with (when missing) | Skills | Working agreement | MCP servers |
+|---|---|---|---|---|
+| Claude Code (`claude`) | `npm install -g @anthropic-ai/claude-code` | `~\.claude\skills` | `~\.claude\CLAUDE.md` | `claude mcp add --scope user` |
+| Codex (`codex`) | `npm install -g @openai/codex` | `~\.codex\skills` | `~\.codex\AGENTS.md` | `~\.codex\config.toml` |
+| Antigravity CLI (`agy`) | Google's installer, `antigravity.google/cli/install.ps1` | `~\.gemini\config\skills` | `~\.gemini\GEMINI.md` | `~\.gemini\config\mcp_config.json` |
+
+- The skills are the same bundled set OpenCode gets. A skill folder of your own with the same name is never replaced.
+- The working agreement (`config\HARNESS.md`) sits between `<!-- puxcode:begin -->` and `<!-- puxcode:end -->` in each instructions file. A rerun replaces only that block; what you wrote around it stays.
+- MCP servers: Playwright, Context7, DeepWiki and sequential thinking, added only when the agent has no server of that name.
+- Each agent signs in with your own account the first time it starts: a Claude subscription or API key, ChatGPT or an OpenAI key, a Google account.
+- The Harness pill runs `~\.config\opencode\scripts\harness.ps1 <claude|codex|agy>`, which installs a missing agent on the spot. Quitting the agent leaves a PowerShell prompt in the tab.
+- `PUXCODE_NO_AGENT_INSTALL=1` sets up only the agents you already have.
 
 ## Options
 
@@ -160,7 +179,7 @@ Everything listens on your machine only. OpenCode's configuration lives in `%USE
 .\puxcode -Stop
 ```
 
-Close the FreeLLMAPI window and delete the `puxcode` folder. To remove the configuration too, delete the folders in `%USERPROFILE%\.config\opencode\skills\` that contain a `.puxcode` file, and the `freellmapi`, `playwright` and `context7` entries in `opencode.json`.
+Close the FreeLLMAPI window and delete the `puxcode` folder. To remove the configuration too, delete the folders in `%USERPROFILE%\.config\opencode\skills\` that contain a `.puxcode` file, and the `freellmapi`, `playwright` and `context7` entries in `opencode.json`. For the provider agents, delete the `.puxcode` skill folders in their skills folders and the `puxcode:begin` … `puxcode:end` block in their instructions files (see [Provider agents](#provider-agents-claude-code-codex-antigravity)); uninstall an agent itself with `npm uninstall -g @anthropic-ai/claude-code` or `@openai/codex`.
 
 ## Repository layout
 
@@ -169,12 +188,13 @@ puxcode.cmd / puxcode.ps1   installer and launcher
 launcher.vbs / launcher.ps1 desktop shortcut: loading screen, then the PuxCode app window
 assets/                     PuxCode icon, Pixelify Sans font (OFL), pokimg Pokémon sprites, sprite-manifest.json
 patches/                    OpenCode 2.3.2 patch (FreeLLMAPI and Add folder plugins, PuxCode branding and desktop identity, Windows fixes)
-config/scripts/             model filter, quota as text
+config/scripts/             model filter, quota as text, harness.ps1 (starts Claude Code, Codex or agy)
+config/HARNESS.md           working agreement for Claude Code, Codex and agy
 config/commands/            /free-models, /free-quota, /memory, /commit, /rmslop, /ponytail…
 config/plugins/             OpenCode V2 plugins: ponytail, slim-context, tool-guardrails, project-memory, git-memory, skill-management
 config/skills/              bundled skills (Ponytail, Superpowers TDD/debugging/planning/review, Anthropic Office/PDF/MCP/Web)
 config/AGENTS.md            working agreement for the agent
-tools/                      config installer, OpenCode ↔ FreeLLMAPI connection and key sync, setup status
+tools/                      config installer, provider agents installer (install-harnesses.mjs), OpenCode ↔ FreeLLMAPI connection and key sync, setup status
 ```
 
 FreeLLMAPI and OpenCode versions are pinned in `puxcode.ps1`.
