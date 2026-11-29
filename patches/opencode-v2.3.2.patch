@@ -267,10 +267,19 @@ index 067bcda..e47a806 100644
  
    const snapIn = (dt: number) => {
 diff --git a/packages/app/src/runtime/i18n/en.ts b/packages/app/src/runtime/i18n/en.ts
-index 0921724..f369989 100644
+index 0921724..72d00b5 100644
 --- a/packages/app/src/runtime/i18n/en.ts
 +++ b/packages/app/src/runtime/i18n/en.ts
-@@ -723,6 +723,7 @@ export const dict = {
+@@ -1,6 +1,8 @@
+ import { DESKTOP_NATIVE_ENGLISH } from "./desktop-native"
+ 
+ export const dict = {
++  "composer.harness.choose": "Choose harness",
++  "composer.harness.session": "One harness per conversation. Start a new session to change it.",
+   "experiment.voiceCalls": "Voice calls",
+   "voice.call": "Call",
+   "voice.mute": "Mute",
+@@ -723,6 +725,7 @@ export const dict = {
    "session.new.project.new": "New project",
    "session.new.project.search": "Search projects",
    "session.new.project.other.search": "Search other projects",
@@ -2114,15 +2123,15 @@ index 0000000..615a335
 +export default setup
 diff --git a/packages/gui-plugins/src/harness/i18n/en.ts b/packages/gui-plugins/src/harness/i18n/en.ts
 new file mode 100644
-index 0000000..101a2ca
+index 0000000..fd6aae1
 --- /dev/null
 +++ b/packages/gui-plugins/src/harness/i18n/en.ts
 @@ -0,0 +1,11 @@
 +export default {
 +  "pill.label": "Harness",
-+  "pill.title": "Open a provider's own agent in this folder",
++  "pill.title": "Choose the harness for this conversation",
 +  "command.category": "Harness",
-+  "command.description": "Opens {{name}} in a terminal tab, in this session's folder",
++  "command.description": "Use {{name}} in this conversation",
 +  "open.failed": "Could not open {{name}}",
 +  "open.remote": "Harnesses run only on this computer's sessions",
 +  "account.main": "main",
@@ -2131,15 +2140,15 @@ index 0000000..101a2ca
 +}
 diff --git a/packages/gui-plugins/src/harness/i18n/vi.ts b/packages/gui-plugins/src/harness/i18n/vi.ts
 new file mode 100644
-index 0000000..156a5c6
+index 0000000..e470616
 --- /dev/null
 +++ b/packages/gui-plugins/src/harness/i18n/vi.ts
 @@ -0,0 +1,11 @@
 +export default {
 +  "pill.label": "Harness",
-+  "pill.title": "Mở agent gốc của nhà cung cấp trong thư mục này",
++  "pill.title": "Chọn harness cho cuộc trò chuyện này",
 +  "command.category": "Harness",
-+  "command.description": "Mở {{name}} trong một tab terminal, ở thư mục của phiên này",
++  "command.description": "Dùng {{name}} trong cuộc trò chuyện này",
 +  "open.failed": "Không mở được {{name}}",
 +  "open.remote": "Harness chỉ chạy với các phiên trên máy này",
 +  "account.main": "chính",
@@ -2164,242 +2173,28 @@ index 0000000..c176e5b
 +})
 diff --git a/packages/gui-plugins/src/harness/renderer.tsx b/packages/gui-plugins/src/harness/renderer.tsx
 new file mode 100644
-index 0000000..e818945
+index 0000000..b2b31a3
 --- /dev/null
 +++ b/packages/gui-plugins/src/harness/renderer.tsx
-@@ -0,0 +1,235 @@
-+import { getOwner, onCleanup, runWithOwner } from "solid-js"
-+import { createStore } from "solid-js/store"
-+import {
-+  Command,
-+  ComposerPill,
-+  createKeyed,
-+  type ComposerPillRow,
-+  type ComposerPillView,
-+  type MountedSession,
-+  type Plugin,
-+  type ServerRef,
-+} from "@opencode/plugin/gui"
-+import { ProviderUsage } from "../usage/contract"
+@@ -0,0 +1,21 @@
++import { Command, type Plugin } from "@opencode/plugin/gui"
++import { selectHarness } from "./select"
 +import type definition from "./index"
 +
-+/** The providers' own agents. `id` is what `harness.ps1` (installed by puxcode into the OpenCode scripts folder) runs. */
-+const HARNESSES = [
-+  { id: "claude", name: "Claude Code" },
-+  { id: "codex", name: "Codex" },
-+  { id: "agy", name: "Antigravity" },
-+] as const
-+
-+type Harness = (typeof HARNESSES)[number]
-+
-+// The tab names this plugin and the usage bar give agent terminals: "Codex · codex2", "Claude Code · main".
-+const AGENT_TAB = /^(Claude Code|Codex|Antigravity)( · .+)?$/
-+
-+/**
-+ * Runs a provider's own agent (Claude Code, Codex, Antigravity CLI) in a terminal tab beside the chat, in the
-+ * session's folder. The agent keeps its own harness, sign-in and subscription; puxcode only installs it and shares
-+ * the skills, MCP servers and working agreement. Claude Code and Codex start on the signed-in account with the most
-+ * quota left, read from the usage bar, and the Harness pill shows which agent and account each open tab runs. The
-+ * terminal is a persistent server PTY, so the built-in terminal plugin lists it as one of its tabs. `-NoExit` leaves
-+ * a PowerShell prompt behind when the agent quits.
-+ */
++// Harness selection runs in the chat composer; slash commands use the same model selection.
 +const setup: Plugin.Setup<typeof definition> = (ctx) => {
-+  const owner = getOwner()
-+  const usage = ctx.use(ProviderUsage)
-+  const timers = new Set<ReturnType<typeof setTimeout>>()
-+  const watched = new Map<string, { data: ServerRef["data"]; stop: () => void }>()
-+
-+  // Agent terminals open in each session, by `${server id}\n${session id}`.
-+  const [running, setRunning] = createStore<{ [session: string]: Array<{ id: string; label: string }> }>({})
-+
-+  onCleanup(() => {
-+    timers.forEach(clearTimeout)
-+    watched.forEach((entry) => entry.stop())
-+  })
-+
-+  const keyOf = (serverID: string, sessionID: string) => `${serverID}\n${sessionID}`
-+
-+  const adopt = (key: string, id: string, label: string) =>
-+    setRunning(key, (list = []) => (list.some((entry) => entry.id === id) ? list : [...list, { id, label }]))
-+
-+  // Follows the server's terminals, so tabs the usage bar opens and tabs that exit update the pill too.
-+  const watch = (server: ServerRef) => {
-+    const data = server.data
-+
-+    if (watched.get(server.id)?.data === data) return
-+
-+    watched.get(server.id)?.stop()
-+
-+    const stops =
-+      runWithOwner(owner, () => [
-+        data.on("persistent-pty.added", (event) => {
-+          const label = event.data.terminal.userTitle ?? event.data.terminal.title
-+
-+          if (AGENT_TAB.test(label)) adopt(keyOf(server.id, event.data.sessionID), event.data.terminal.id, label)
-+        }),
-+        data.on("persistent-pty.removed", (event) =>
-+          setRunning(keyOf(server.id, event.data.sessionID), (list = []) => list.filter((entry) => entry.id !== event.data.ptyID)),
-+        ),
-+      ]) ?? []
-+
-+    watched.set(server.id, { data, stop: () => stops.forEach((stop) => stop()) })
++  for (const harness of [{ id: "opencode", name: "OpenCode" }, { id: "codex", name: "Codex" }, { id: "claude", name: "Claude Agent" }] as const) {
++    ctx.add(Command, (): Command => ({
++      id: harness.id,
++      title: harness.name,
++      description: ctx.t("command.description", { name: harness.name }),
++      group: ctx.t("command.category"),
++      section: "session",
++      slash: { name: harness.id },
++      enabled: !!ctx.sessions.current(),
++      run: () => { void selectHarness(ctx, harness.id).catch((error) => ctx.toast.show({ variant: "error", title: error.message })) },
++    }))
 +  }
-+
-+  // Agent tabs opened before this window loaded: read the routed session's terminals once.
-+  createKeyed(
-+    () => ctx.sessions.current()?.key,
-+    () => {
-+      const session = ctx.sessions.current()
-+
-+      if (!session) return
-+
-+      watch(session.server)
-+
-+      void session.server.client.experimental.persistentPty
-+        .list({ sessionID: session.id })
-+        .then((list) => {
-+          if (ctx.signal.aborted) return
-+
-+          setRunning(
-+            keyOf(session.server.id, session.id),
-+            list.flatMap((info) => {
-+              const label = info.userTitle ?? info.title
-+
-+              return AGENT_TAB.test(label) ? [{ id: info.id, label }] : []
-+            }),
-+          )
-+        })
-+        .catch(() => undefined)
-+    },
-+  )
-+
-+  // The signed-in account with the most quota left, from the usage bar; undefined before it has read any.
-+  const pick = (harness: Harness) => {
-+    const live = usage()
-+
-+    // Another plugin's contract may be missing (usage disabled) even while active.
-+    const providers = live.status === "active" ? live.value?.state()?.providers : undefined
-+
-+    if (harness.id === "agy" || !providers) return undefined
-+
-+    return providers
-+      .filter((item) => (item.id === harness.id || item.id.startsWith(`${harness.id}:`)) && item.percent !== null)
-+      .reduce<{ account?: string; percent: number } | undefined>((best, item) => {
-+        const percent = item.percent ?? 0
-+
-+        return best && best.percent >= percent ? best : { account: item.id.split(":")[1], percent }
-+      }, undefined)
-+  }
-+
-+  const launcher = (harness: Harness, account: string | undefined) =>
-+    `& (Join-Path $(if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $env:USERPROFILE '.config' }) 'opencode\\scripts\\harness.ps1') ${harness.id}${account ? ` -Account ${account}` : ""}`
-+
-+  // The terminal plugin adds the new PTY to the strip once the server's `persistent-pty.added` event refreshes its
-+  // list; until then the tab is unknown and `open` stores nothing, so retry briefly until the tab shows.
-+  const reveal = (session: MountedSession, key: string, tries: number) => {
-+    ctx.layout.open(key, session, { tab: "select" })
-+
-+    if (tries <= 0 || ctx.layout.state(key, session) !== "closed") return
-+
-+    const timer = setTimeout(() => {
-+      timers.delete(timer)
-+      reveal(session, key, tries - 1)
-+    }, 150)
-+
-+    timers.add(timer)
-+  }
-+
-+  const open = (session: MountedSession, harness: Harness) => {
-+    if (!session.local) {
-+      ctx.toast.show({ variant: "error", title: ctx.t("open.remote") })
-+
-+      return
-+    }
-+
-+    const account = pick(harness)?.account
-+    const label = harness.id === "agy" ? harness.name : `${harness.name} · ${account ?? ctx.t("account.main")}`
-+    const pty = session.server.client.experimental.persistentPty
-+
-+    watch(session.server)
-+
-+    void pty
-+      .create({
-+        sessionID: session.id,
-+        command: "powershell.exe",
-+        args: ["-NoLogo", "-NoProfile", "-NoExit", "-ExecutionPolicy", "Bypass", "-Command", launcher(harness, account)],
-+        cwd: session.directory,
-+        title: label,
-+        env: {},
-+      })
-+      .then((info) => {
-+        if (ctx.signal.aborted) return
-+
-+        adopt(keyOf(session.server.id, session.id), info.id, label)
-+        // The agent renames its terminal as it runs; the user title keeps the tab named after the agent and account.
-+        void pty.update({ ptyID: info.id, title: label }).catch(() => undefined)
-+        reveal(session, `terminal:${info.id}`, 20)
-+      })
-+      .catch(() => ctx.toast.show({ variant: "error", title: ctx.t("open.failed", { name: harness.name }) }))
-+  }
-+
-+  HARNESSES.forEach((harness) =>
-+    ctx.add(
-+      Command,
-+      (): Command => ({
-+        id: harness.id,
-+        title: harness.name,
-+        description: ctx.t("command.description", { name: harness.name }),
-+        group: ctx.t("command.category"),
-+        section: "session",
-+        slash: { name: harness.id },
-+        enabled: !!ctx.sessions.current(),
-+        run: () => {
-+          const session = ctx.sessions.current()
-+
-+          if (session) open(session, harness)
-+        },
-+      }),
-+    ),
-+  )
-+
-+  ctx.add(ComposerPill, {
-+    id: "open",
-+    order: 45,
-+    show: (input): ComposerPillView => {
-+      const open_ = running[keyOf(input.session.server.id, input.session.id)] ?? []
-+      const first = open_[0]
-+
-+      const shown: ComposerPillRow[] = open_.map((entry) => ({
-+        id: `show:${entry.id}`,
-+        label: entry.label,
-+        icon: "terminal",
-+        tone: "success",
-+        detail: ctx.t("row.show"),
-+        run: () => reveal(input.session, `terminal:${entry.id}`, 0),
-+      }))
-+
-+      const launch: ComposerPillRow[] = HARNESSES.map((harness) => {
-+        const best = pick(harness)
-+
-+        return {
-+          id: harness.id,
-+          label: harness.name,
-+          detail: best
-+            ? ctx.t("row.auto", { account: best.account ?? ctx.t("account.main"), percent: Math.round(best.percent) })
-+            : `/${harness.id}`,
-+          run: () => open(input.session, harness),
-+        }
-+      })
-+
-+      return {
-+        label: first ? `${first.label}${open_.length > 1 ? ` +${open_.length - 1}` : ""}` : ctx.t("pill.label"),
-+        title: ctx.t("pill.title"),
-+        icon: "terminal",
-+        tone: first ? "success" : undefined,
-+        rows: [...shown, ...launch],
-+      }
-+    },
-+  })
 +}
 +
 +export default setup
@@ -5603,7 +5398,7 @@ new file mode 100644
 index 0000000..136a340
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/collect.ts
-@@ -0,0 +1,929 @@
+@@ -0,0 +1,930 @@
 +import { execFile } from "node:child_process"
 +import fs from "node:fs"
 +import os from "node:os"
@@ -6486,6 +6281,7 @@ index 0000000..136a340
 +    const displayName = (typeof cfg?.name === "string" && cfg.name.trim()) || PROVIDER_LABELS[id] || cap(id)
 +    const baseURL = (cfg?.options as { baseURL?: string } | undefined)?.baseURL
 +    const hasAuth = Boolean(auth[id]?.key || (cfg?.options as { apiKey?: string } | undefined)?.apiKey)
++    if (id === "openai" && !hasAuth) continue
 +
 +    // Skip secondary aliases that route to the exact same copilot-proxy origin (e.g. copilot-claude)
 +    // so we don't duplicate GitHub Copilot's quota bar or confuse it with a real Claude Pro account.
@@ -6684,15 +6480,16 @@ index 0000000..81304f5
 +export default setup
 diff --git a/packages/gui-plugins/src/usage/renderer.tsx b/packages/gui-plugins/src/usage/renderer.tsx
 new file mode 100644
-index 0000000..b6b786f
+index 0000000..b38517d
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/renderer.tsx
-@@ -0,0 +1,307 @@
+@@ -0,0 +1,304 @@
 +import { createMemo, createSignal, onCleanup, Show } from "solid-js"
 +import { Command, ComposerPill, Slot, type ComposerPillView, type MountedSession, type Plugin } from "@opencode/plugin/gui"
 +import { ProviderUsage, type ProviderUsageItem, type ProviderUsageState } from "./contract"
 +import UsageBar, { terminalAgent, UsageDialog } from "./bar"
 +import type definition from "./index"
++import { selectHarness } from "../harness/select"
 +
 +function fmtCompact(v: number): string {
 +  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`
@@ -6923,17 +6720,13 @@ index 0000000..b6b786f
 +      .catch(() => ctx.toast.show({ variant: "error", title: ctx.t("account.failed") }))
 +  }
 +
-+  // Tab names match the Harness plugin's ("Codex · work"), so its pill lists what each session runs.
-+  const AGENT_NAMES = new Map([
-+    ["codex", "Codex"],
-+    ["claude", "Claude Code"],
-+  ])
-+
 +  const PROVIDERS = [
 +    { value: "codex", title: "Codex (ChatGPT)" },
 +    { value: "claude", title: "Claude Code" },
 +    { value: "antigravity", title: "Antigravity (Google)" },
 +  ]
++
++  const AGENT_NAMES = new Map<string, string>([["codex", "Codex"], ["claude", "Claude Agent"]])
 +
 +  const addAccount = async (provider?: string) => {
 +    const picked =
@@ -6975,7 +6768,7 @@ index 0000000..b6b786f
 +    if (!agent) return
 +
 +    const account = item.id.split(":")[1]
-+    runHarness(account ? `${agent} -Account ${account}` : agent, `${AGENT_NAMES.get(agent) ?? agent} · ${account ?? "main"}`)
++    void selectHarness(ctx, agent, account).catch((error) => ctx.toast.show({ variant: "error", title: error.message }))
 +  }
 +
 +  ctx.add(Slot, {
@@ -8141,5 +7934,216 @@ index 0000000..cb2e2c1
 +      "markdown-image-text": "#6b9bff",
 +      "markdown-code-block": "#f2f2f2"
 +    }
++  }
++}
+diff --git a/packages/app/src/composer/composer.tsx b/packages/app/src/composer/composer.tsx
+index f469517..cb08731 100644
+--- a/packages/app/src/composer/composer.tsx
++++ b/packages/app/src/composer/composer.tsx
+@@ -14,6 +14,7 @@ import { formatKeybind, useCommand } from "@/shell/commands/command"
+ import { useLanguage } from "@/runtime/i18n/language"
+ import type { ComposerModel } from "./model"
+ import type { ComposerModelLabel } from "./model-label"
++import { HarnessControl } from "./harness-control"
+ import {
+   createModelChipState,
+   selectModelChipPending,
+@@ -72,6 +73,8 @@ export function Composer(props: {
+         exitShellKeybind={[formatKeybind("esc", language.t)]}
+         suggestionBoundary={props.suggestionBoundary}
+         modelControl={
++          <>
++          <HarnessControl model={props.model.model.selection} />
+           <ComposerModelControl
+             loading={props.model.model.loading}
+             preview={!!props.model.model.preview}
+@@ -83,6 +86,7 @@ export function Composer(props: {
+             onClose={props.model.restoreFocus}
+             onUnpaidClick={() => dialog.show(() => <DialogSelectModelUnpaid model={props.model.model.selection} />)}
+           />
++          </>
+         }
+       />
+     </div>
+diff --git a/packages/app/src/composer/harness-control.tsx b/packages/app/src/composer/harness-control.tsx
+new file mode 100644
+index 0000000..84938f1
+--- /dev/null
++++ b/packages/app/src/composer/harness-control.tsx
+@@ -0,0 +1,30 @@
++import { createMemo } from "solid-js"
++import { Select } from "@opencode/ui/select"
++import { useLanguage } from "@/runtime/i18n/language"
++import type { ModelSelection } from "@/providers/models/selection"
++import { harnessForProvider, type Harness } from "@/providers/models/harness"
++
++const labels = { opencode: "OpenCode", codex: "Codex", claude: "Claude Agent" }
++
++export function HarnessControl(props: { model: ModelSelection }) {
++  const language = useLanguage()
++  const current = () => harnessForProvider(props.model.current()?.provider.id ?? "")
++  const options = createMemo(() => [...new Set(props.model.list().map((m) => harnessForProvider(m.provider.id)))])
++
++  return (
++    <Select
++      aria-label={language.t("composer.harness.choose")}
++      title={language.t("composer.harness.session")}
++      options={options()}
++      current={current()}
++      label={(harness) => labels[harness]}
++      appearance="inline"
++      disabled={options().length < 2}
++      onSelect={(harness: Harness | null) => {
++        if (!harness || harness === current()) return
++        const model = props.model.list().find((m) => harnessForProvider(m.provider.id) === harness)
++        if (model) props.model.set({ providerID: model.provider.id, modelID: model.id }, { recent: true })
++      }}
++    />
++  )
++}
+diff --git a/packages/app/src/providers/models/harness.ts b/packages/app/src/providers/models/harness.ts
+new file mode 100644
+index 0000000..fb7e763
+--- /dev/null
++++ b/packages/app/src/providers/models/harness.ts
+@@ -0,0 +1,15 @@
++export type Harness = "opencode" | "codex" | "claude"
++
++export const harnessForProvider = (id: string): Harness =>
++  id === "claude-agent" ? "claude" : id === "codex-agent" || id.startsWith("codex-agent-") ? "codex" : "opencode"
++
++type Session = { metadata?: Record<string, unknown>; time: { idle?: number } }
++
++export function allowsHarnessModel(session: Session | undefined, providerID: string, modelID = "") {
++  const value = session?.metadata?.puxcodeHarness
++  const owner = value && typeof value === "object" && "id" in value ? value : undefined
++  if (!owner) return session?.time.idle == null || harnessForProvider(providerID) === "opencode"
++  if (owner.id !== harnessForProvider(providerID)) return false
++  if (owner.id === "claude" && "account" in owner && owner.account !== (modelID.includes("/") ? modelID.split("/")[0] : "main")) return false
++  return owner.id === "opencode" || !("providerID" in owner) || owner.providerID === providerID
++}
+diff --git a/packages/app/src/providers/models/harness.test.ts b/packages/app/src/providers/models/harness.test.ts
+new file mode 100644
+index 0000000..7154498
+--- /dev/null
++++ b/packages/app/src/providers/models/harness.test.ts
+@@ -0,0 +1,21 @@
++import { expect, test } from "bun:test"
++import { allowsHarnessModel, harnessForProvider } from "./harness"
++
++test("ordinary models use OpenCode; native providers use their own harness", () => {
++  expect(harnessForProvider("openai")).toBe("opencode")
++  expect(harnessForProvider("codex-agent-work")).toBe("codex")
++  expect(harnessForProvider("claude-agent")).toBe("claude")
++})
++
++test("drafts can choose any harness while existing sessions retain their harness and native account", () => {
++  expect(allowsHarnessModel(undefined, "codex-agent")).toBe(true)
++  expect(allowsHarnessModel({ time: { idle: 1 } }, "codex-agent")).toBe(false)
++  expect(allowsHarnessModel({ time: { idle: 1 } }, "copilot-proxy")).toBe(true)
++  const session = { time: {}, metadata: { puxcodeHarness: { id: "codex", providerID: "codex-agent-work" } } }
++  expect(allowsHarnessModel(session, "codex-agent-work")).toBe(true)
++  expect(allowsHarnessModel(session, "codex-agent")).toBe(false)
++  expect(allowsHarnessModel(session, "claude-agent")).toBe(false)
++  const claude = { time: {}, metadata: { puxcodeHarness: { id: "claude", providerID: "claude-agent", account: "claude2" } } }
++  expect(allowsHarnessModel(claude, "claude-agent", "claude2/sonnet")).toBe(true)
++  expect(allowsHarnessModel(claude, "claude-agent", "sonnet")).toBe(false)
++})
+diff --git a/packages/app/src/providers/models/selection.tsx b/packages/app/src/providers/models/selection.tsx
+index 93591a5..ab0dc3b 100644
+--- a/packages/app/src/providers/models/selection.tsx
++++ b/packages/app/src/providers/models/selection.tsx
+@@ -42,6 +42,7 @@ import { normalizeAgentList } from "@/runtime/server/global-sync/utils"
+ import { useServerSDK } from "@/runtime/server/client"
+ import { ScopedKey, type ServerScope } from "@/runtime/server/scope"
+ import { useConfiguredModel } from "./configured"
++import { allowsHarnessModel } from "./harness"
+ 
+ const ModelKeySchema = Schema.Struct({
+   providerID: Schema.String,
+@@ -361,7 +362,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
+     const validModel = (model: Pick<ModelKey, "providerID" | "modelID">) => {
+       const provider = providers.all().get(model.providerID)
+ 
+-      return !!provider?.models[model.modelID] && connected().has(model.providerID)
++      return !!provider?.models[model.modelID] && connected().has(model.providerID) && allowsHarnessModel(durable(), model.providerID, model.modelID)
+     }
+ 
+     const firstModel = (...items: Array<() => ModelKey | undefined>) => {
+@@ -403,7 +404,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
+ 
+     const fallback = createMemo(() => firstModel(configuredModel, recentModel, defaultModel))
+ 
+-    const durable = () => {
++    function durable() {
+       const session = id()
+ 
+       return session ? data.session.get(session) : undefined
+@@ -564,7 +565,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
+       current,
+       recent,
+       favorite: { list: favorite, toggle: models.favorite.toggle },
+-      list: models.list,
++      list: () => models.list().filter((item) => allowsHarnessModel(durable(), item.provider.id, item.id)),
+       trackSessionCommit(sessionID: string, selection: { agent: string; model: ModelKey; variant?: string }) {
+         const target = workspace()
+ 
+diff --git a/packages/app/src/runtime/i18n/vi.ts b/packages/app/src/runtime/i18n/vi.ts
+index 6e6a686..f7d62b9 100644
+--- a/packages/app/src/runtime/i18n/vi.ts
++++ b/packages/app/src/runtime/i18n/vi.ts
+@@ -1,4 +1,6 @@
+ export const dict = {
++  "composer.harness.choose": "Chọn harness",
++  "composer.harness.session": "Mỗi cuộc trò chuyện dùng một harness. Mở phiên mới để đổi.",
+   "desktop.menu.app": "OpenCode",
+   "desktop.menu.file": "Tệp",
+   "desktop.menu.edit": "Chỉnh sửa",
+diff --git a/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts b/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts
+index 23cacce..7dc8ca9 100644
+--- a/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts
++++ b/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts
+@@ -37,6 +37,7 @@ export function connectionEnv(connection: {
+ }): Record<string, string> {
+   const env: Record<string, string> = {}
+   const settings = connection.settings ?? {}
++  if (typeof settings.claudeConfigDir === "string") env.CLAUDE_CONFIG_DIR = settings.claudeConfigDir
+   if (typeof settings.baseURL === "string") env.ANTHROPIC_BASE_URL = settings.baseURL
+   if (typeof settings.apiKey === "string") env.ANTHROPIC_API_KEY = settings.apiKey
+   if (typeof settings.authToken === "string") env.ANTHROPIC_AUTH_TOKEN = settings.authToken
+diff --git a/packages/core/test/plugin/provider/claude-agent/claude/query-options-account.test.ts b/packages/core/test/plugin/provider/claude-agent/claude/query-options-account.test.ts
+new file mode 100644
+index 0000000..7969919
+--- /dev/null
++++ b/packages/core/test/plugin/provider/claude-agent/claude/query-options-account.test.ts
+@@ -0,0 +1,7 @@
++import { expect, test } from "bun:test"
++import { ClaudeQueryOptions } from "@opencode/core/plugin/provider/claude-agent/claude/query-options"
++
++test("a Claude model can select an existing account without copying its login", () => {
++  expect(ClaudeQueryOptions.connectionEnv({ settings: { claudeConfigDir: "C:/accounts/claude2" } }))
++    .toEqual({ CLAUDE_CONFIG_DIR: "C:/accounts/claude2" })
++})
+diff --git a/packages/gui-plugins/src/harness/select.ts b/packages/gui-plugins/src/harness/select.ts
+new file mode 100644
+index 0000000..46f062a
+--- /dev/null
++++ b/packages/gui-plugins/src/harness/select.ts
+@@ -0,0 +1,17 @@
++import type { Plugin } from "@opencode/plugin/gui"
++
++type Context = Pick<Parameters<Plugin.Setup>[0], "sessions" | "screen">
++
++export async function selectHarness(ctx: Context, harness: "opencode" | "codex" | "claude", account?: string) {
++  const session = ctx.sessions.current()
++  if (!session) throw new Error("Open a conversation first")
++  const provider = harness === "claude" ? "claude-agent" : harness === "codex" ? `codex-agent${account ? `-${account}` : ""}` : undefined
++  const response = await session.server.client.model.list({ location: session.location })
++  if (ctx.sessions.current()?.key !== session.key) return
++  const model = response.data.find((m) => provider ? m.providerID === provider && (harness !== "claude" || (account ? m.id.startsWith(`${account}/`) : !m.id.includes("/")))
++    : m.providerID !== "claude-agent" && !m.providerID.startsWith("codex-agent"))
++  if (!model) throw new Error(`${harness} is not connected. Sign in and restart PuxCode.`)
++  if (!ctx.screen.current()?.composer.setModel({ providerID: model.providerID, modelID: model.id })) {
++    throw new Error("This conversation keeps its harness and account. Start a new session to change them.")
 +  }
 +}

@@ -369,8 +369,8 @@ Write-Step 'Configuring OpenCode'
 Invoke-Native 'Installing the configuration' { node (Join-Path $Root 'tools\install-config.mjs') --freellmapi $FreeLLMAPI --skills $Skills }
 
 # ── 4b. The providers' own agents: Claude Code, Codex, Antigravity CLI ───────
-# Installed when missing and given the same skills, MCP servers and working agreement; PuxCode opens them in a
-# terminal tab (Harness pill, /claude, /codex, /agy). A failure here never stops PuxCode from starting.
+# Install missing agents and share the skills, MCP servers and working agreement.
+# PuxCode uses the local Codex and Claude logins for chat. Setup failures do not stop startup.
 Write-Step 'Claude Code, Codex and Antigravity CLI (their own harnesses)'
 node (Join-Path $Root 'tools\install-harnesses.mjs') --skills $Skills
 if ($LASTEXITCODE -ne 0) { Write-Note 'some agents could not be set up; puxcode tries again next run' }
@@ -452,6 +452,10 @@ if (Test-Port 4399) {
 # A bad accounts file must not stop PuxCode from starting, so this only warns.
 node (Join-Path $Root 'tools\connect-accounts.mjs') --optional
 if ($LASTEXITCODE -ne 0) { Write-Note 'extra accounts skipped: fix ~\.config\opencode\puxcode-accounts.json and run puxcode again' }
+
+# Local Codex ChatGPT accounts: models here, credentials through the local API once OpenCode starts.
+node (Join-Path $Root 'tools\connect-codex.mjs')
+if ($LASTEXITCODE -ne 0) { Write-Note 'Codex models skipped: check opencode.json and sign in with Codex again' }
 
 # ── 7. First-time setup guide ────────────────────────────────────────────────
 $status = node (Join-Path $Root 'tools\setup-status.mjs') --freellmapi $FreeLLMAPI | ConvertFrom-Json

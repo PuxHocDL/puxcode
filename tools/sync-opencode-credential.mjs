@@ -14,6 +14,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readCodexAccounts, syncCodexCredentials } from './connect-codex.mjs';
+import { claudeLoggedIn, syncClaudeHarness } from './connect-chat-harnesses.mjs';
 
 const args = process.argv.slice(2);
 const arg = (name) => {
@@ -65,10 +67,13 @@ async function syncProviderKey(service, list, integrationID, label, key) {
 }
 
 async function main() {
-  const authJson = JSON.parse(fs.readFileSync(path.join(dataHome, 'opencode', 'auth.json'), 'utf8'));
+  const authFile = path.join(dataHome, 'opencode', 'auth.json');
+  const authJson = fs.existsSync(authFile) ? JSON.parse(fs.readFileSync(authFile, 'utf8')) : {};
   const key = authJson.freellmapi?.key;
   const copilotKey = authJson['copilot-proxy']?.key;
-  if (!key && !copilotKey) {
+  const codexAccounts = readCodexAccounts();
+  const claudeReady = claudeLoggedIn();
+  if (!key && !copilotKey && !codexAccounts.length && !claudeReady) {
     console.error('    ✗ auth.json has no FreeLLMAPI or Copilot Proxy key; run puxcode to connect OpenCode first.');
     return 1;
   }
@@ -103,6 +108,8 @@ async function main() {
 
   await syncProviderKey(service, list, 'freellmapi', 'FreeLLMAPI', key);
   await syncProviderKey(service, list, 'copilot-proxy', 'GitHub Copilot Proxy', copilotKey);
+  await syncCodexCredentials(service, list, codexAccounts);
+  await syncClaudeHarness(service, list, claudeReady);
   return 0;
 }
 

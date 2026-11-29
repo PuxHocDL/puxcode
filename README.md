@@ -56,7 +56,7 @@ After that, double-click **PuxCode** on your desktop every day.
 > The first install takes 10–20 minutes and about 5 GB of disk, depending on your machine and connection. `bun` is installed for you when it is missing. Prefer the browser? `.\puxcode -Web` runs OpenCode web on http://127.0.0.1:4096 instead of the app.
 
 > [!WARNING]
-> The Antigravity models inside PuxCode come through `opencode-antigravity-auth`, an unofficial community client: Google may restrict accounts that use it, so prefer an account you can afford to lose. The Antigravity CLI behind the **Harness** pill is Google's own and has no such risk.
+> The Antigravity models inside PuxCode come through `opencode-antigravity-auth`, an unofficial community client: Google may restrict accounts that use it, so prefer an account you can afford to lose.
 
 ## How it works
 
@@ -79,11 +79,13 @@ After that, double-click **PuxCode** on your desktop every day.
 
 `models` limits the list (OpenRouter alone has hundreds), `baseURL` overrides the endpoint, and an account removed from the file leaves the picker. Providers that sign in with OAuth (ChatGPT, Claude Pro) keep OpenCode's own *Add account*, which stores several but uses one at a time.
 
+**Codex models in the chat.** If Codex is already signed in with ChatGPT, `.\puxcode` adds the visible models from its local `models_cache.json` to the **OpenAI** model picker and imports the login into OpenCode's credential store. This also reads extra accounts in `~/.codex-accounts/`; switch between them in OpenAI's account selector. Existing OpenAI accounts and model overrides stay in place. If an OpenAI account is already selected, select the imported **Codex** account to use your ChatGPT plan. No API key is needed. Run Codex once if its model cache is missing, then relaunch PuxCode.
+
 **A real desktop app.** PuxCode is [OpenCode](https://github.com/sst/opencode) Desktop 2.3.2 (Electron), rebuilt from source under its own name and a pixel Poké Ball icon. A desktop shortcut shows an animated loading screen (a random Pokémon greets you) while FreeLLMAPI starts in the background; if something fails, it shows the error with **Open log** and **Try again**. FreeLLMAPI keeps running hidden after you close the app, so the next start is instant.
 
 **A pixel partner.** A Pokédex color theme, pixel type on the app's chrome, and the chat and composer framed like a handheld RPG text box. A partner Pokémon answers beside you and hops above the new-session wordmark: all 1025 species (Gen 1–9) plus 132 Mega, Gigantamax, Alolan, Galarian and Hisuian forms, filterable by generation and form. It can **Mega Evolve** (kept until you revert) or **Dynamax**/**Gigantamax** for the agent's next three turns, each with a short transformation scene. Up to 8 **pets** walk along the chat box, hop, nap, dance and talk in speech bubbles; click one for a reaction (three quick clicks make it cross), right-click to let it go. A sun/moon button beside Search (Ctrl+Alt+T) toggles light and dark, and 15 more color themes sit in Settings › Appearance.
 
-**The providers' own harnesses.** [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex) and the [Antigravity CLI](https://antigravity.google) (`agy`) are installed when missing and given the same skills, MCP servers and working agreement. The **Harness** pill (or `/claude`, `/codex`, `/agy`) opens one in a terminal tab beside the chat, in the session's folder. Each runs exactly as its provider ships it, on your own account and subscription. See [Provider agents](#provider-agents).
+**The providers' own harnesses.** Choose OpenCode, Codex or Claude Agent in the new-session composer, then send messages in PuxCode. Codex and Claude run in the background with your local login. The first message fixes the harness for that session. Start a new session to switch. See [Provider agents](#provider-agents).
 
 **Small token bills.** [Ponytail](https://github.com/DietrichGebert/ponytail) (*"The best code is the code you never wrote"*) injects a lazy senior dev ruleset at the active intensity (`lite`, `full`, `ultra`, `off`), cutting output tokens by about 45% and lines of code by about 53% while keeping tests and security. **Slim Context** (from [openslimedit](https://github.com/ASidorenkoCode/openslimedit) and [pangkas](https://github.com/sukirman1901/pangkas)) lets the model edit by line range (`oldString: "55-64"`) instead of echoing long code, and tunes background compaction and tool-output truncation. **Tool Guardrails** keeps `shell`, `read`, `edit`, `write`, `grep` and `glob` as direct tools, repairs tool and parameter names free models get wrong (`read_file` → `read`, `old_string` → `oldString`…), and keeps a compaction-proof tool cheat-sheet in context.
 
@@ -118,7 +120,7 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | GitHub Copilot | copilot-proxy on `:4399`, `.\puxcode -CopilotAuth` | plan and quota, one chip per account |
 | Antigravity | `opencode-antigravity-auth`, `opencode auth login google` | quota per account |
 | API-key accounts | `puxcode-accounts.json` | OpenRouter credit; others connected |
-| Codex (ChatGPT plan) | the Codex CLI, through the **Harness** pill | 5-hour and weekly windows, reset times |
+| Codex (ChatGPT plan) | **OpenAI** in the model picker or **Codex** in the harness selector | 5-hour and weekly windows, reset times |
 
 **FreeLLMAPI** needs no account beyond its dashboard. **Copilot**, **Antigravity** and **Codex** sign in with your own accounts. The usage bar (Ctrl+Alt+U) refreshes every 30 seconds.
 
@@ -127,7 +129,7 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | Command | What it does |
 |---|---|
 | **Add folder** pill, `/folder` | Start a session in any folder |
-| **Harness** pill, `/claude`, `/codex`, `/agy` | Open Claude Code, Codex or the Antigravity CLI in a terminal tab, in this session's folder |
+| Harness selector | Choose OpenCode, Codex or Claude Agent for a new chat |
 | **Partner** pill, `/partner` | Choose the Pokémon that answers beside you, or a random one; its menu also Mega Evolves, Dynamaxes or reverts it |
 | `/mega`, `/dynamax` | Mega Evolve the partner, or Dynamax/Gigantamax it for three turns (run again to revert) |
 | **FreeLLMAPI** pill, `/quota`, Ctrl+Alt+Q | Show or hide FreeLLMAPI's dashboard beside the chat |
@@ -166,7 +168,7 @@ Every `.\puxcode` run sets these up; there is nothing to do by hand.
 
 **You sign in once.** Each agent asks for your own account the first time it starts: a Claude subscription or API key, ChatGPT or an OpenAI key, a Google account.
 
-**The pill installs on demand.** It runs `~\.config\opencode\scripts\harness.ps1 <claude|codex|agy>`, which installs a missing agent on the spot. Quitting the agent leaves a PowerShell prompt in the tab. Set `PUXCODE_NO_AGENT_INSTALL=1` to set up only the agents you already have.
+**Installation.** The launcher sets up missing agents. Set `PUXCODE_NO_AGENT_INSTALL=1` to set up only the agents you already have.
 
 **More than one account.** The **+** at the end of the usage bar (or **Add account** in a provider's details) signs in another account:
 
@@ -176,9 +178,7 @@ Every `.\puxcode` run sets these up; there is nothing to do by hand.
 | Claude Code | `~\.claude-accounts\<name>` (its `CLAUDE_CONFIG_DIR`) | Claude Code asks to sign in when it first starts in the terminal tab |
 | Antigravity | the plugin's pool, `antigravity-accounts.json` | `opencode auth login google` in a terminal tab; pick **Google OAuth (Antigravity)** |
 
-**The best account, picked for you.** The Harness pill and `/codex`, `/claude` start Codex and Claude Code on the signed-in account with the most quota left; each launcher row in the pill says which (`codex2 · 100% left`). The pill then shows what runs in the session, such as **Codex · codex2**, and its menu lists every agent tab open there. Tabs keep that name while the agent runs.
-
-Each account gets its own logo in the usage bar (a small letter marks which). **Open** in an account's details starts that agent on that account, in the session's folder. Extra Codex and Claude accounts share the same skills, MCP servers and working agreement, refreshed on every `.\puxcode` run; from a terminal, `harness.ps1 codex -Account work` does the same. GitHub Copilot accounts keep `.\puxcode -CopilotAddAccount`.
+Each account gets its own logo in the usage bar (a small letter marks which). **Open** in a Codex or Claude account's details selects that account for chat when the session can use it. Extra accounts share the same skills, MCP servers and working agreement, refreshed on every `.\puxcode` run. GitHub Copilot accounts use `.\puxcode -CopilotAddAccount`.
 
 **Codex in the usage bar.** `config\scripts\codex-quota.mjs` asks Codex's own app-server (no tokens are read) what is left of the 5-hour and weekly windows, when each resets, and how many free resets you have, and caches the answer for 3 minutes.
 
@@ -221,7 +221,7 @@ Everything listens on your machine only. OpenCode's configuration lives in `%USE
 | The FreeLLMAPI tab asks you to sign in | It keeps its own sign-in, separate from a browser tab. Sign in once with your FreeLLMAPI account. |
 | The FreeLLMAPI tab is blank | FreeLLMAPI is not running. Start PuxCode again. |
 | "Invalid API key" in a chat | OpenCode holds an old FreeLLMAPI key. Starting PuxCode fixes it (`tools\sync-opencode-credential.mjs`). |
-| "Couldn't load terminals" on a Harness tab | The app's server was still starting. Click **Try again**. |
+| Codex or Claude Agent is missing from the harness selector | Sign in to the agent and restart PuxCode. |
 | The loading screen shows an error | Click **Open log**, or read `.deps\puxcode.log` and `.deps\freellmapi.log`. |
 
 ## Uninstall
