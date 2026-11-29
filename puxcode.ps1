@@ -375,6 +375,13 @@ Write-Step 'Claude Code, Codex and Antigravity CLI (their own harnesses)'
 node (Join-Path $Root 'tools\install-harnesses.mjs') --skills $Skills
 if ($LASTEXITCODE -ne 0) { Write-Note 'some agents could not be set up; puxcode tries again next run' }
 
+# The commit this install matches. The desktop launcher runs puxcode again (and so builds what changed) whenever the
+# clone's HEAD moves past it: after a pull, its own or yours.
+$installedCommit = & { $ErrorActionPreference = 'Continue'; git -C $Root rev-parse HEAD 2>$null }
+if ($LASTEXITCODE -eq 0 -and $installedCommit) {
+  Set-Content -Path (Join-Path $Deps 'installed-commit') -Value "$installedCommit".Trim() -Encoding ascii
+}
+
 if ($InstallOnly) {
   Write-Step 'Installed (-InstallOnly: nothing started)'
   exit 0
