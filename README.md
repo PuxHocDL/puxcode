@@ -50,7 +50,7 @@ The first run installs everything into `.deps\` and builds the PuxCode app (`.de
 5. puts a **PuxCode** shortcut on your desktop,
 6. opens the **PuxCode** app.
 
-After that, double-click **PuxCode** on your desktop every day.
+After that, double-click **PuxCode** on your desktop every day. It keeps itself up to date: each start pulls new commits from GitHub (fast-forward only, and never while you have uncommitted or unpushed work), and when the code changed, from that pull or one of your own, it rebuilds before opening the app, closing an open PuxCode first if it has to.
 
 > [!TIP]
 > The first install takes 10–20 minutes and about 5 GB of disk, depending on your machine and connection. `bun` is installed for you when it is missing. Prefer the browser? `.\puxcode -Web` runs OpenCode web on http://127.0.0.1:4096 instead of the app.
@@ -236,7 +236,7 @@ Close the FreeLLMAPI window and delete the `puxcode` folder. To remove the confi
 
 ```
 puxcode.cmd / puxcode.ps1   installer and launcher
-launcher.vbs / launcher.ps1 desktop shortcut: loading screen, then the PuxCode app window
+launcher.vbs / launcher.ps1 desktop shortcut: pull updates, rebuild if needed (loading screen), then the PuxCode app window
 assets/                     PuxCode icon, Pixelify Sans font (OFL), pokimg Pokémon sprites, sprite-manifest.json
 patches/                    OpenCode 2.3.2 patch (plugins, PuxCode branding and desktop identity, Windows fixes)
 config/scripts/             model filter, quota as text, codex-quota.mjs, harness.ps1 (starts Claude Code, Codex or agy)

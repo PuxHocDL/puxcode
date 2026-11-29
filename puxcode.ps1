@@ -36,6 +36,16 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Deps = Join-Path $Root '.deps'
 
+# Every download cache the build uses (bun, npm, Electron) lives in .deps\cache, next to what it builds: one folder
+# to move or delete instead of caches spread over the user profile and other drives, and on the same drive as
+# node_modules, so bun hardlinks instead of copying. Set for this run and what it starts; the machine's own settings
+# stay as they are.
+$Cache = Join-Path $Deps 'cache'
+$env:BUN_INSTALL_CACHE_DIR = Join-Path $Cache 'bun'
+$env:npm_config_cache = Join-Path $Cache 'npm'
+$env:ELECTRON_CACHE = Join-Path $Cache 'electron'
+$env:ELECTRON_BUILDER_CACHE = Join-Path $Cache 'electron-builder'
+
 # Pinned versions, so everyone runs the same thing.
 $Pins = @{
   FreeLLMAPIRepo   = 'https://github.com/tashfeenahmed/freellmapi.git'
@@ -252,6 +262,15 @@ if (-not (Get-Command bun -ErrorAction SilentlyContinue)) {
 Write-Note "node $(node -v) · bun $(bun --version) · $(git --version)"
 New-Item -ItemType Directory -Force $Deps | Out-Null
 
+# The platform this machine builds for, as bun itself reports it (os: win32, darwin, linux; cpu: x64, arm64): the
+# same values its installer picks native packages by and the CLI build's --single picks its target by. Every bun
+# install below passes them, so it fetches this platform's native binaries alone, never every platform's.
+$BuildPlatform = & { $ErrorActionPreference = 'Continue'; bun -e "process.stdout.write(process.platform + ' ' + process.arch)" 2>$null }
+$BuildOs, $BuildCpu = "$BuildPlatform".Trim() -split ' '
+if (-not $BuildOs -or -not $BuildCpu) { throw "Could not tell this machine's platform from bun (got '$BuildPlatform')." }
+$PlatformArgs = @("--os=$BuildOs", "--cpu=$BuildCpu")
+Write-Note "platform $BuildOs-$BuildCpu (native packages for this platform only)"
+
 # ── 2. FreeLLMAPI ────────────────────────────────────────────────────────────
 Write-Step 'FreeLLMAPI'
 if (-not (Test-Path (Join-Path $FreeLLMAPI '.git'))) {
@@ -276,7 +295,7 @@ if (-not (Test-Path (Join-Path $CopilotProxy '.git'))) {
 if ($Rebuild -or -not (Test-Path (Join-Path $CopilotProxy 'node_modules'))) {
   Push-Location $CopilotProxy
   try {
-    Invoke-Native 'bun install (copilot-proxy)' { bun install }
+    Invoke-Native 'bun install (copilot-proxy)' { bun install @PlatformArgs }
   } finally { Pop-Location }
 }
 Write-Note 'installed'
@@ -327,7 +346,7 @@ Copy-Item (Join-Path $Root 'assets\fonts\PixelifySans.ttf') (Join-Path $pokemonP
 if ($Rebuild -or (Get-Marker $builtMarker) -ne $patchHash) {
   Push-Location $OpenCode
   try {
-    Invoke-Native 'bun install (OpenCode)' { bun install }
+    Invoke-Native 'bun install (OpenCode)' { bun install @PlatformArgs }
     Push-Location (Join-Path $OpenCode 'packages\app')
     try { Invoke-Native 'Building the OpenCode web app' { bun run build } } finally { Pop-Location }
   } finally { Pop-Location }
@@ -346,7 +365,10 @@ if (-not $Web -and ($Rebuild -or -not (Test-Path $AppExe) -or (Get-Marker $deskt
     Push-Location (Join-Path $OpenCode 'packages\cli')
     # With the web app inside: the app's background service then serves PuxCode's web UI, which a phone opens through
     # remote access (the Phone pill). Built with --skip-web-ui, a paired phone's browser got only a 404.
-    try { Invoke-Native 'Building the OpenCode CLI' { Invoke-Bun run script/build.ts --single --baseline } } finally { Pop-Location }
+    # --skip-install: OpenCode's release build first runs `bun install --os="*" --cpu="*"` so it can build every
+    # platform, which fills node_modules with ~7.6 GB of Linux, macOS and ARM binaries. This builds Windows x64 only
+    # (--single), and the `bun install` above already installed this platform's native packages.
+    try { Invoke-Native 'Building the OpenCode CLI' { Invoke-Bun run script/build.ts --single --baseline --skip-install } } finally { Pop-Location }
     Push-Location (Join-Path $OpenCode 'packages\desktop')
     try {
       Invoke-Native 'Building the desktop app' { Invoke-Bun run script/build.ts }
@@ -361,6 +383,12 @@ if (-not $Web -and ($Rebuild -or -not (Test-Path $AppExe) -or (Get-Marker $deskt
     } finally { Pop-Location }
   } finally { Remove-Item Env:OPENCODE_CHANNEL -ErrorAction SilentlyContinue }
   Set-Content -Path $desktopMarker -Value $patchHash -Encoding ascii
+  # The packaged app (dist\desktop\app) holds everything it runs. The build's own copies of it are ~1.8 GB of
+  # leftovers: electron-builder's win-unpacked, the CLI binaries, and the CLI copy staged for packaging. Every build
+  # makes them again.
+  foreach ($leftover in 'packages\desktop\dist', 'packages\cli\dist', 'packages\desktop\resources\opencode-cli.exe') {
+    Remove-Item (Join-Path $OpenCode $leftover) -Recurse -Force -ErrorAction SilentlyContinue
+  }
   Write-Note $AppExe
 }
 
@@ -374,6 +402,13 @@ Invoke-Native 'Installing the configuration' { node (Join-Path $Root 'tools\inst
 Write-Step 'Claude Code, Codex and Antigravity CLI (their own harnesses)'
 node (Join-Path $Root 'tools\install-harnesses.mjs') --skills $Skills
 if ($LASTEXITCODE -ne 0) { Write-Note 'some agents could not be set up; puxcode tries again next run' }
+
+# The commit this install matches. The desktop launcher runs puxcode again (and so builds what changed) whenever the
+# clone's HEAD moves past it: after a pull, its own or yours.
+$installedCommit = & { $ErrorActionPreference = 'Continue'; git -C $Root rev-parse HEAD 2>$null }
+if ($LASTEXITCODE -eq 0 -and $installedCommit) {
+  Set-Content -Path (Join-Path $Deps 'installed-commit') -Value "$installedCommit".Trim() -Encoding ascii
+}
 
 if ($InstallOnly) {
   Write-Step 'Installed (-InstallOnly: nothing started)'

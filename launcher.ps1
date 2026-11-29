@@ -1,6 +1,7 @@
 ﻿# PuxCode launcher: the desktop shortcut runs this (through launcher.vbs, so no console flashes).
-# Shows an animated loading screen while puxcode updates, starts FreeLLMAPI in the background and
-# opens the PuxCode desktop app. When FreeLLMAPI already runs, it opens the app at once.
+# First pulls new commits from GitHub (fast-forward only, never over local work). Then, when everything
+# already runs and the app is built from this very code, it opens the app at once; otherwise it shows an
+# animated loading screen while puxcode builds what changed, starts FreeLLMAPI and opens the app.
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
@@ -24,8 +25,54 @@ function Test-AppWindow {
   return [bool](Get-Process PuxCode -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })
 }
 
-# Everything already runs: open (or bring forward) the app without the loading screen.
-if ((Test-Port 3001) -and (Test-Port 5173) -and (Test-Path $AppExe)) {
+# Brings the clone up to date with GitHub before anything starts. The fetch is bounded, so being offline costs a few
+# seconds at most. It only fast-forwards, and only a clean tree with nothing unpushed, so work in progress is never
+# touched. Returns how many commits it pulled (0 when there was nothing new or it skipped).
+function Update-FromGitHub {
+  $ErrorActionPreference = 'Continue'
+  if (-not (Test-Path (Join-Path $Root '.git')) -or -not (Get-Command git -ErrorAction SilentlyContinue)) { return 0 }
+  try {
+    $env:GIT_TERMINAL_PROMPT = '0'
+    $fetch = Start-Process git -WindowStyle Hidden -PassThru -ArgumentList @(
+      '-C', "`"$Root`"", '-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=8', 'fetch', '--quiet', 'origin')
+    if (-not $fetch.WaitForExit(15000)) { $fetch.Kill(); return 0 }
+    if ($fetch.ExitCode -ne 0) { return 0 }
+    $upstream = git -C $Root rev-parse --abbrev-ref '@{u}' 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $upstream) { return 0 }
+    if (git -C $Root status --porcelain 2>$null) { return 0 }
+    $ahead = [int](git -C $Root rev-list --count '@{u}..HEAD' 2>$null)
+    $behind = [int](git -C $Root rev-list --count 'HEAD..@{u}' 2>$null)
+    if ($ahead -gt 0 -or $behind -eq 0) { return 0 }
+    git -C $Root merge --ff-only --quiet '@{u}' 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { return 0 }
+    return $behind
+  } catch {
+    return 0
+  }
+}
+
+# Whether the built app matches this clone: puxcode last installed this very commit (installed-commit), and the
+# desktop app was packaged from the current patch. Otherwise the loading screen runs puxcode, which builds what changed.
+function Test-InstallCurrent {
+  $ErrorActionPreference = 'Continue'
+  try {
+    $installed = Join-Path $Deps 'installed-commit'
+    $marker = Join-Path $Deps 'opencode\.puxcode-desktop'
+    $patch = Get-ChildItem (Join-Path $Root 'patches') -Filter 'opencode-*.patch' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not (Test-Path $installed) -or -not (Test-Path $marker) -or -not $patch) { return $false }
+    $head = git -C $Root rev-parse HEAD 2>$null
+    if ((Get-Content -Raw $installed).Trim() -ne "$head".Trim()) { return $false }
+    return (Get-Content -Raw $marker).Trim() -eq (Get-FileHash $patch.FullName -Algorithm SHA256).Hash
+  } catch {
+    return $false
+  }
+}
+
+$pulled = Update-FromGitHub
+
+# Everything already runs and the app is built from this very code: open (or bring forward) the app without the
+# loading screen. After an update, the loading screen runs puxcode instead, which rebuilds and reopens the app.
+if ((Test-Port 3001) -and (Test-Port 5173) -and (Test-Path $AppExe) -and (Test-InstallCurrent)) {
   Start-Process -FilePath $AppExe -WorkingDirectory $AppDir
   exit 0
 }
@@ -206,6 +253,8 @@ function Close-Animated {
 
 # ── Background run ───────────────────────────────────────────────────────────
 $Steps = @('Checking for updates', 'Starting FreeLLMAPI', 'Loading free models', 'Opening PuxCode')
+# Pulled from GitHub just now: say so while puxcode builds the update.
+if ($pulled -gt 0) { $Steps[0] = "Installing the update ($pulled new commit$(if ($pulled -ne 1) { 's' }))" }
 $script:process = $null
 $script:started = $null
 $script:step = 0
