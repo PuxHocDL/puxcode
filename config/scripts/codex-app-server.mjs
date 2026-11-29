@@ -195,16 +195,17 @@ export class CodexHarnessModel {
     return { stream };
   }
 
-  async run(options, signal, emit) {
+  async run(options, signal, emit, rebuildHistory = false) {
     const primary = options.headers?.['x-puxcode-harness-kind'] === 'primary';
     const sessionID = primary ? options.headers?.['x-opencode-session-id'] : undefined;
     if (primary && !sessionID) throw new Error('Codex harness needs an OpenCode session');
     const key = sessionID && `thread:${sessionID}`;
-    const saved = key ? await this.storage.get(key) : undefined;
+    const saved = key && !rebuildHistory ? await this.storage.get(key) : undefined;
     if (saved && (saved.home !== this.home || saved.directory !== this.directory)) throw new Error('This Codex session belongs to another account or folder. Start a new session.');
     const server = this.openServer({ home: this.home, cwd: this.directory });
     let threadID;
     let turnID;
+    let turnActivity = false;
     const text = new Map();
     const reasoning = new Set();
     const tools = new Map();
@@ -221,7 +222,7 @@ export class CodexHarnessModel {
     signal.addEventListener('abort', interrupt, { once: true });
     try {
       signal.throwIfAborted();
-      emit({ type: 'stream-start', warnings: [] });
+      if (!rebuildHistory) emit({ type: 'stream-start', warnings: [] });
       await server.call('initialize', { clientInfo: { name: 'puxcode', title: 'PuxCode', version: '1.0.0' }, capabilities: { experimentalApi: true, requiredHumanApproval: true, requestAttestation: false } }, signal);
       server.notify('initialized');
       const settings = { model: this.modelId, cwd: this.directory, sandbox: primary ? 'workspace-write' : 'read-only', approvalPolicy: primary ? 'on-request' : 'never',
@@ -230,9 +231,13 @@ export class CodexHarnessModel {
         ? await server.call('thread/resume', { threadId: saved.threadID, ...settings }, signal)
         : await server.call('thread/start', { ...settings, ephemeral: !primary }, signal);
       threadID = thread.thread.id;
-      if (key) await this.storage.set(key, { threadID, home: this.home, directory: this.directory });
-      server.onRequest = (method, params) => codexApproval(method, params, { sessionID, threadID, assertPermission: this.assertPermission, changes: tools.get(params.itemId)?.changes ?? [] });
+      if (key && !rebuildHistory) await this.storage.set(key, { threadID, home: this.home, directory: this.directory });
+      server.onRequest = (method, params) => {
+        turnActivity = true;
+        return codexApproval(method, params, { sessionID, threadID, assertPermission: this.assertPermission, changes: tools.get(params.itemId)?.changes ?? [] });
+      };
       const startText = (id) => {
+        turnActivity = true;
         if (!text.has(id)) { text.set(id, ''); emit({ type: 'text-start', id }); }
       };
       server.onNotification = (method, params) => {
@@ -243,6 +248,7 @@ export class CodexHarnessModel {
           text.set(params.itemId, text.get(params.itemId) + params.delta);
           emit({ type: 'text-delta', id: params.itemId, delta: params.delta });
         } else if (method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/textDelta') {
+          turnActivity = true;
           const id = params.itemId;
           if (!reasoning.has(id)) { reasoning.add(id); emit({ type: 'reasoning-start', id }); }
           emit({ type: 'reasoning-delta', id, delta: params.delta });
@@ -257,6 +263,7 @@ export class CodexHarnessModel {
           else {
             const tool = toolItem(item);
             if (!tool) return;
+            turnActivity = true;
             if (!tools.has(item.id)) emit({ type: 'tool-call', toolCallId: item.id, toolName: tool.name, input: JSON.stringify(tool.input), providerExecuted: true });
             tools.set(item.id, item);
             if (method === 'item/completed') emit({ type: 'tool-result', toolCallId: item.id, toolName: tool.name, result: tool.result, isError: tool.error });
@@ -271,6 +278,7 @@ export class CodexHarnessModel {
       };
       const result = await server.call('turn/start', { threadId: threadID, model: this.modelId, input: codexInput(options.prompt, !saved), effort: options.providerOptions?.[this.provider]?.reasoningEffort ?? null }, signal);
       turnID = result.turn.id;
+      if (key && rebuildHistory) await this.storage.set(key, { threadID, home: this.home, directory: this.directory });
       await Promise.race([completed, server.stopped.then((error) => { throw error; })]);
       signal.throwIfAborted();
       for (const id of text.keys()) emit({ type: 'text-end', id });
@@ -279,9 +287,14 @@ export class CodexHarnessModel {
         inputTokens: { total: usage.inputTokens, noCache: usage.inputTokens == null ? undefined : usage.inputTokens - (usage.cachedInputTokens ?? 0), cacheRead: usage.cachedInputTokens, cacheWrite: usage.cacheWriteInputTokens },
         outputTokens: { total: usage.outputTokens, text: usage.outputTokens == null ? undefined : usage.outputTokens - (usage.reasoningOutputTokens ?? 0), reasoning: usage.reasoningOutputTokens },
       } });
+      return;
+    } catch (error) {
+      // Legacy threads can replay malformed image URLs even on a text-only follow-up.
+      if (!saved || !turnID || turnActivity || signal.aborted || !error?.message?.includes('input_image image_url normalization error')) throw error;
     } finally {
       signal.removeEventListener('abort', interrupt);
       server.close();
     }
+    return this.run(options, signal, emit, true);
   }
 }

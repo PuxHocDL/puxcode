@@ -47,7 +47,7 @@ test('Codex transport rejects pending calls on abort and process exit', async ()
   client.close();
 });
 
-function modelFixture(events = []) {
+function modelFixture(events = [], { corruptThread } = {}) {
   const calls = [];
   const store = new Map();
   const servers = [];
@@ -64,6 +64,12 @@ function modelFixture(events = []) {
         if (method === 'thread/start' || method === 'thread/resume') return { thread: { id: params.threadId ?? 'thread-one' } };
         if (method === 'turn/start') {
           if (!pending) setTimeout(() => {
+            if (params.threadId === corruptThread) {
+              server.onNotification('turn/completed', { threadId: params.threadId, turn: {
+                id: 'turn-one', status: 'failed', error: { message: 'invalid_request_error: input_image image_url normalization error' },
+              } });
+              return;
+            }
             for (const [method, params] of events) server.onNotification(method, { threadId: 'thread-one', turnId: 'turn-one', ...params });
             server.onNotification('turn/completed', { threadId: 'thread-one', turn: { id: 'turn-one', status: 'completed' } });
           }, 0);
@@ -125,6 +131,32 @@ test('Codex sends both pasted images as inline base64 data URLs', async () => {
     { type: 'image', url: 'data:image/png;base64,AQID' },
     { type: 'image', url: 'data:image/jpeg;base64,BAUG' },
   ]);
+});
+
+test('Codex recovers an existing chat whose saved thread contains malformed images', async () => {
+  const f = modelFixture([], { corruptThread: 'old-thread' });
+  f.store.set('thread:session-one', { threadID: 'old-thread', home: 'test-home', directory: 'test-project' });
+  const options = f.options();
+  options.prompt.unshift({ role: 'user', content: [
+    { type: 'file', mediaType: 'image/png', data: 'AQID' },
+    { type: 'file', mediaType: 'image/jpeg', data: 'BAUG' },
+  ] });
+
+  const { stream } = await f.model().doStream(options);
+  const parts = await Array.fromAsync(stream);
+
+  assert.deepEqual(f.calls.filter(([method]) => method === 'turn/start').map(([, params]) => params.input), [
+    [{ type: 'text', text: 'Hello', text_elements: [] }],
+    [
+      { type: 'image', url: 'data:image/png;base64,AQID' },
+      { type: 'image', url: 'data:image/jpeg;base64,BAUG' },
+      { type: 'text', text: 'Hello', text_elements: [] },
+    ],
+  ]);
+  assert.equal(parts.filter((part) => part.type === 'stream-start').length, 1);
+  assert.equal(parts.at(-1).type, 'finish');
+  assert.equal(f.store.get('thread:session-one').threadID, 'thread-one');
+  assert.equal(f.servers.every((server) => server.closed), true);
 });
 
 test('Codex cancellation interrupts the running turn and closes its process', async () => {
