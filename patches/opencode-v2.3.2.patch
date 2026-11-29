@@ -24,6 +24,71 @@ index 7808353..c1ccc57 100644
        <Font />
        <ThemeProvider onThemeApplied={(mode, scheme) => props.onThemeApplied?.(mode, scheme)}>
          <LanguageProvider locale={props.locale} onNativeTranslations={props.onNativeTranslations}>
+diff --git a/packages/app/src/composer/composer.tsx b/packages/app/src/composer/composer.tsx
+index f469517..cb08731 100644
+--- a/packages/app/src/composer/composer.tsx
++++ b/packages/app/src/composer/composer.tsx
+@@ -14,6 +14,7 @@ import { formatKeybind, useCommand } from "@/shell/commands/command"
+ import { useLanguage } from "@/runtime/i18n/language"
+ import type { ComposerModel } from "./model"
+ import type { ComposerModelLabel } from "./model-label"
++import { HarnessControl } from "./harness-control"
+ import {
+   createModelChipState,
+   selectModelChipPending,
+@@ -72,6 +73,8 @@ export function Composer(props: {
+         exitShellKeybind={[formatKeybind("esc", language.t)]}
+         suggestionBoundary={props.suggestionBoundary}
+         modelControl={
++          <>
++          <HarnessControl model={props.model.model.selection} />
+           <ComposerModelControl
+             loading={props.model.model.loading}
+             preview={!!props.model.model.preview}
+@@ -83,6 +86,7 @@ export function Composer(props: {
+             onClose={props.model.restoreFocus}
+             onUnpaidClick={() => dialog.show(() => <DialogSelectModelUnpaid model={props.model.model.selection} />)}
+           />
++          </>
+         }
+       />
+     </div>
+diff --git a/packages/app/src/composer/harness-control.tsx b/packages/app/src/composer/harness-control.tsx
+new file mode 100644
+index 0000000..84938f1
+--- /dev/null
++++ b/packages/app/src/composer/harness-control.tsx
+@@ -0,0 +1,30 @@
++import { createMemo } from "solid-js"
++import { Select } from "@opencode/ui/select"
++import { useLanguage } from "@/runtime/i18n/language"
++import type { ModelSelection } from "@/providers/models/selection"
++import { harnessForProvider, type Harness } from "@/providers/models/harness"
++
++const labels = { opencode: "OpenCode", codex: "Codex", claude: "Claude Agent" }
++
++export function HarnessControl(props: { model: ModelSelection }) {
++  const language = useLanguage()
++  const current = () => harnessForProvider(props.model.current()?.provider.id ?? "")
++  const options = createMemo(() => [...new Set(props.model.list().map((m) => harnessForProvider(m.provider.id)))])
++
++  return (
++    <Select
++      aria-label={language.t("composer.harness.choose")}
++      title={language.t("composer.harness.session")}
++      options={options()}
++      current={current()}
++      label={(harness) => labels[harness]}
++      appearance="inline"
++      disabled={options().length < 2}
++      onSelect={(harness: Harness | null) => {
++        if (!harness || harness === current()) return
++        const model = props.model.list().find((m) => harnessForProvider(m.provider.id) === harness)
++        if (model) props.model.set({ providerID: model.provider.id, modelID: model.id }, { recent: true })
++      }}
++    />
++  )
++}
 diff --git a/packages/app/src/new-session/hidden-projects.ts b/packages/app/src/new-session/hidden-projects.ts
 new file mode 100644
 index 0000000..cbfcc85
@@ -266,8 +331,95 @@ index 067bcda..e47a806 100644
    }
  
    const snapIn = (dt: number) => {
+diff --git a/packages/app/src/providers/models/harness.test.ts b/packages/app/src/providers/models/harness.test.ts
+new file mode 100644
+index 0000000..7154498
+--- /dev/null
++++ b/packages/app/src/providers/models/harness.test.ts
+@@ -0,0 +1,21 @@
++import { expect, test } from "bun:test"
++import { allowsHarnessModel, harnessForProvider } from "./harness"
++
++test("ordinary models use OpenCode; native providers use their own harness", () => {
++  expect(harnessForProvider("openai")).toBe("opencode")
++  expect(harnessForProvider("codex-agent-work")).toBe("codex")
++  expect(harnessForProvider("claude-agent")).toBe("claude")
++})
++
++test("drafts can choose any harness while existing sessions retain their harness and native account", () => {
++  expect(allowsHarnessModel(undefined, "codex-agent")).toBe(true)
++  expect(allowsHarnessModel({ time: { idle: 1 } }, "codex-agent")).toBe(false)
++  expect(allowsHarnessModel({ time: { idle: 1 } }, "copilot-proxy")).toBe(true)
++  const session = { time: {}, metadata: { puxcodeHarness: { id: "codex", providerID: "codex-agent-work" } } }
++  expect(allowsHarnessModel(session, "codex-agent-work")).toBe(true)
++  expect(allowsHarnessModel(session, "codex-agent")).toBe(false)
++  expect(allowsHarnessModel(session, "claude-agent")).toBe(false)
++  const claude = { time: {}, metadata: { puxcodeHarness: { id: "claude", providerID: "claude-agent", account: "claude2" } } }
++  expect(allowsHarnessModel(claude, "claude-agent", "claude2/sonnet")).toBe(true)
++  expect(allowsHarnessModel(claude, "claude-agent", "sonnet")).toBe(false)
++})
+diff --git a/packages/app/src/providers/models/harness.ts b/packages/app/src/providers/models/harness.ts
+new file mode 100644
+index 0000000..fb7e763
+--- /dev/null
++++ b/packages/app/src/providers/models/harness.ts
+@@ -0,0 +1,15 @@
++export type Harness = "opencode" | "codex" | "claude"
++
++export const harnessForProvider = (id: string): Harness =>
++  id === "claude-agent" ? "claude" : id === "codex-agent" || id.startsWith("codex-agent-") ? "codex" : "opencode"
++
++type Session = { metadata?: Record<string, unknown>; time: { idle?: number } }
++
++export function allowsHarnessModel(session: Session | undefined, providerID: string, modelID = "") {
++  const value = session?.metadata?.puxcodeHarness
++  const owner = value && typeof value === "object" && "id" in value ? value : undefined
++  if (!owner) return session?.time.idle == null || harnessForProvider(providerID) === "opencode"
++  if (owner.id !== harnessForProvider(providerID)) return false
++  if (owner.id === "claude" && "account" in owner && owner.account !== (modelID.includes("/") ? modelID.split("/")[0] : "main")) return false
++  return owner.id === "opencode" || !("providerID" in owner) || owner.providerID === providerID
++}
+diff --git a/packages/app/src/providers/models/selection.tsx b/packages/app/src/providers/models/selection.tsx
+index 93591a5..ab0dc3b 100644
+--- a/packages/app/src/providers/models/selection.tsx
++++ b/packages/app/src/providers/models/selection.tsx
+@@ -42,6 +42,7 @@ import { normalizeAgentList } from "@/runtime/server/global-sync/utils"
+ import { useServerSDK } from "@/runtime/server/client"
+ import { ScopedKey, type ServerScope } from "@/runtime/server/scope"
+ import { useConfiguredModel } from "./configured"
++import { allowsHarnessModel } from "./harness"
+ 
+ const ModelKeySchema = Schema.Struct({
+   providerID: Schema.String,
+@@ -361,7 +362,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
+     const validModel = (model: Pick<ModelKey, "providerID" | "modelID">) => {
+       const provider = providers.all().get(model.providerID)
+ 
+-      return !!provider?.models[model.modelID] && connected().has(model.providerID)
++      return !!provider?.models[model.modelID] && connected().has(model.providerID) && allowsHarnessModel(durable(), model.providerID, model.modelID)
+     }
+ 
+     const firstModel = (...items: Array<() => ModelKey | undefined>) => {
+@@ -403,7 +404,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
+ 
+     const fallback = createMemo(() => firstModel(configuredModel, recentModel, defaultModel))
+ 
+-    const durable = () => {
++    function durable() {
+       const session = id()
+ 
+       return session ? data.session.get(session) : undefined
+@@ -564,7 +565,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
+       current,
+       recent,
+       favorite: { list: favorite, toggle: models.favorite.toggle },
+-      list: models.list,
++      list: () => models.list().filter((item) => allowsHarnessModel(durable(), item.provider.id, item.id)),
+       trackSessionCommit(sessionID: string, selection: { agent: string; model: ModelKey; variant?: string }) {
+         const target = workspace()
+ 
 diff --git a/packages/app/src/runtime/i18n/en.ts b/packages/app/src/runtime/i18n/en.ts
-index 0921724..72d00b5 100644
+index 0921724..4abddb2 100644
 --- a/packages/app/src/runtime/i18n/en.ts
 +++ b/packages/app/src/runtime/i18n/en.ts
 @@ -1,6 +1,8 @@
@@ -287,6 +439,99 @@ index 0921724..72d00b5 100644
    "session.new.project.add": "Add project",
    "project.start.reconnect": "Reconnect",
    "session.new.project.trigger.tooltip": "Choose project",
+@@ -1202,6 +1205,7 @@ export const dict = {
+   "sound.option.yup03": "Yup 03",
+   "sound.option.yup04": "Yup 04",
+   "sound.option.yup05": "Yup 05",
++  "sound.option.pokemon": "Pokémon jingle",
+   "sound.option.yup06": "Yup 06",
+ 
+   "settings.general.notifications.agent.title": "Agent",
+diff --git a/packages/app/src/runtime/i18n/vi.ts b/packages/app/src/runtime/i18n/vi.ts
+index 6e6a686..f7d62b9 100644
+--- a/packages/app/src/runtime/i18n/vi.ts
++++ b/packages/app/src/runtime/i18n/vi.ts
+@@ -1,4 +1,6 @@
+ export const dict = {
++  "composer.harness.choose": "Chọn harness",
++  "composer.harness.session": "Mỗi cuộc trò chuyện dùng một harness. Mở phiên mới để đổi.",
+   "desktop.menu.app": "OpenCode",
+   "desktop.menu.file": "Tệp",
+   "desktop.menu.edit": "Chỉnh sửa",
+diff --git a/packages/app/src/runtime/platform/web.ts b/packages/app/src/runtime/platform/web.ts
+index 28944b0..730acc0 100644
+--- a/packages/app/src/runtime/platform/web.ts
++++ b/packages/app/src/runtime/platform/web.ts
+@@ -28,7 +28,7 @@ export function createWebPlatform(version: string) {
+ 
+       const notification = new Notification(title, {
+         body: description ?? "",
+-        icon: "https://opencode.ai/favicon-96x96-v3.png",
++        icon: document.documentElement.dataset.notificationIcon ?? "https://opencode.ai/favicon-96x96-v3.png",
+       })
+ 
+       notification.onclick = () => {
+diff --git a/packages/app/src/session/composer/composer-lane.css b/packages/app/src/session/composer/composer-lane.css
+index 64dfc14..396e4e9 100644
+--- a/packages/app/src/session/composer/composer-lane.css
++++ b/packages/app/src/session/composer/composer-lane.css
+@@ -85,3 +85,10 @@
+     transform: translateY(4px) scale(0.98);
+   }
+ }
++
++/* An icon-only pill is a square capsule; its tooltip carries the label. */
++[data-composer-pill][data-icon-only] {
++  justify-content: center;
++  padding-inline: 0;
++  width: 32px;
++}
+diff --git a/packages/app/src/session/composer/plugin-pills.tsx b/packages/app/src/session/composer/plugin-pills.tsx
+index 86f71ce..ae85fcf 100644
+--- a/packages/app/src/session/composer/plugin-pills.tsx
++++ b/packages/app/src/session/composer/plugin-pills.tsx
+@@ -83,6 +83,8 @@ function PluginPill(props: { pill: ComposerPill; input: ComposerPillProps; align
+               data-slot="session-plugin-pill"
+               aria-label={current().title}
+               data-composer-pill
++              data-icon-only={current().iconOnly && current().icon ? "" : undefined}
++              title={current().iconOnly ? (current().title ?? current().label) : undefined}
+               onClick={() => current().run?.()}
+             >
+               <Content view={current()} />
+@@ -103,6 +105,8 @@ function PluginPill(props: { pill: ComposerPill; input: ComposerPillProps; align
+                   data-slot="session-plugin-pill"
+                   aria-label={current().title}
+                   data-composer-pill
++                  data-icon-only={current().iconOnly && current().icon ? "" : undefined}
++                  title={current().iconOnly ? (current().title ?? current().label) : undefined}
+                 >
+                   <Content view={current()} />
+                 </Popover.Trigger>
+@@ -144,6 +148,8 @@ function PluginPill(props: { pill: ComposerPill; input: ComposerPillProps; align
+                   data-slot="session-plugin-pill"
+                   aria-label={current().title}
+                   data-composer-pill
++                  data-icon-only={current().iconOnly && current().icon ? "" : undefined}
++                  title={current().iconOnly ? (current().title ?? current().label) : undefined}
+                 >
+                   <Content view={current()} />
+                 </Menu.Trigger>
+@@ -186,9 +192,11 @@ function Content(props: { view: ComposerPillView }): JSX.Element {
+   return (
+     <>
+       <PillIcon name={props.view.icon} tone={props.view.tone} />
+-      <span dir="auto" class="min-w-0 max-w-[260px] truncate">
+-        {props.view.label}
+-      </span>
++      <Show when={!(props.view.iconOnly && props.view.icon)}>
++        <span dir="auto" class="min-w-0 max-w-[260px] truncate">
++          {props.view.label}
++        </span>
++      </Show>
+     </>
+   )
+ }
 diff --git a/packages/app/src/session/route.tsx b/packages/app/src/session/route.tsx
 index 99fbce2..da0d443 100644
 --- a/packages/app/src/session/route.tsx
@@ -301,10 +546,10 @@ index 99fbce2..da0d443 100644
    )
  }
 diff --git a/packages/app/src/settings/model.test.ts b/packages/app/src/settings/model.test.ts
-index 38abd6c..a1aa71e 100644
+index 38abd6c..ba092b6 100644
 --- a/packages/app/src/settings/model.test.ts
 +++ b/packages/app/src/settings/model.test.ts
-@@ -108,7 +108,7 @@ describe("settings schema", () => {
+@@ -108,15 +108,15 @@ describe("settings schema", () => {
          sans: "",
          terminal: "",
          tabLayout: "horizontal",
@@ -313,6 +558,16 @@ index 38abd6c..a1aa71e 100644
        },
        keybinds: {},
        permissions: { autoApprove: false, autoApproveProjects: {} },
+       workspaces: { defaultDestination: "last-used", lastUsed: {} },
+-      notifications: { agent: false, permissions: true, questions: true, errors: false },
++      notifications: { agent: true, permissions: true, questions: true, errors: false },
+       sounds: {
+         agentEnabled: true,
+-        agent: "staplebops-01",
++        agent: "pokemon",
+         permissionsEnabled: true,
+         permissions: "staplebops-02",
+         questionsEnabled: true,
 @@ -174,7 +174,7 @@ describe("settings schema", () => {
        sans: "",
        terminal: "",
@@ -323,10 +578,10 @@ index 38abd6c..a1aa71e 100644
      expect(settings.permissions).toEqual({ autoApprove: true, autoApproveProjects: { on: true, off: false } })
      expect(settings.workspaces).toEqual({ defaultDestination: "new", lastUsed: { good: "workspace" } })
 diff --git a/packages/app/src/settings/model.tsx b/packages/app/src/settings/model.tsx
-index cea40b0..f85e614 100644
+index cea40b0..ca4fe99 100644
 --- a/packages/app/src/settings/model.tsx
 +++ b/packages/app/src/settings/model.tsx
-@@ -311,7 +311,8 @@ export const defaultSettings: Settings = {
+@@ -311,14 +311,15 @@ export const defaultSettings: Settings = {
      mobileTitlebarPosition: "top",
      followUpBehavior: "steer",
    },
@@ -336,6 +591,15 @@ index cea40b0..f85e614 100644
    keybinds: {},
    permissions: { autoApprove: false, autoApproveProjects: {} },
    workspaces: { defaultDestination: "last-used", lastUsed: {} },
+-  notifications: { agent: false, permissions: true, questions: true, errors: false },
++  notifications: { agent: true, permissions: true, questions: true, errors: false },
+   sounds: {
+     agentEnabled: true,
+-    agent: "staplebops-01",
++    agent: "pokemon",
+     permissionsEnabled: true,
+     permissions: "staplebops-02",
+     questionsEnabled: true,
 @@ -375,6 +376,9 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
        if (typeof document === "undefined") return
        const reduce = reduceMotion() === "system" ? systemReducedMotion() : reduceMotion() === "on"
@@ -421,6 +685,60 @@ index b02d884..5fa9dfe 100644
                        />
                      )}
                    </Key>
+diff --git a/packages/app/src/shell/notifications/sound.ts b/packages/app/src/shell/notifications/sound.ts
+index 4d89381..4ee5201 100644
+--- a/packages/app/src/shell/notifications/sound.ts
++++ b/packages/app/src/shell/notifications/sound.ts
+@@ -13,6 +13,7 @@ function getFiles() {
+ }
+ 
+ export const SOUND_OPTIONS = [
++  { id: "pokemon", label: "sound.option.pokemon" },
+   { id: "alert-01", label: "sound.option.alert01" },
+   { id: "alert-02", label: "sound.option.alert02" },
+   { id: "alert-03", label: "sound.option.alert03" },
+@@ -109,5 +110,41 @@ export function playSound(src: string | undefined) {
+ }
+ 
+ export function playSoundById(id: string | undefined) {
++  if (id === "pokemon") return Promise.resolve(playChiptune())
++
+   return soundSrc(id).then((src) => playSound(src))
+ }
++
++// A short original 8-bit fanfare (square wave, rising arpeggio and a held chord) so the "response ready" cue needs no
++// audio file.
++function playChiptune() {
++  if (typeof AudioContext === "undefined") return
++
++  const audio = new AudioContext()
++  const notes = [
++    { hz: 523.25, at: 0, len: 0.1 },
++    { hz: 659.25, at: 0.1, len: 0.1 },
++    { hz: 783.99, at: 0.2, len: 0.1 },
++    { hz: 1046.5, at: 0.3, len: 0.1 },
++    { hz: 783.99, at: 0.45, len: 0.45 },
++    { hz: 1046.5, at: 0.45, len: 0.45 },
++    { hz: 1318.51, at: 0.45, len: 0.45 },
++  ]
++
++  notes.forEach((note) => {
++    const osc = audio.createOscillator()
++    const gain = audio.createGain()
++    const start = audio.currentTime + note.at
++    osc.type = "square"
++    osc.frequency.value = note.hz
++    gain.gain.setValueAtTime(0.05, start)
++    gain.gain.exponentialRampToValueAtTime(0.0001, start + note.len)
++    osc.connect(gain).connect(audio.destination)
++    osc.start(start)
++    osc.stop(start + note.len)
++  })
++
++  window.setTimeout(() => void audio.close(), 1200)
++
++  return () => void audio.close()
++}
 diff --git a/packages/app/src/shell/titlebar/titlebar.tsx b/packages/app/src/shell/titlebar/titlebar.tsx
 index 86eab87..1479c42 100644
 --- a/packages/app/src/shell/titlebar/titlebar.tsx
@@ -549,6 +867,31 @@ index 38e5983..90c4bab 100644
  }
  
  export * as WebUi from "./web-ui"
+diff --git a/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts b/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts
+index 23cacce..7dc8ca9 100644
+--- a/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts
++++ b/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts
+@@ -37,6 +37,7 @@ export function connectionEnv(connection: {
+ }): Record<string, string> {
+   const env: Record<string, string> = {}
+   const settings = connection.settings ?? {}
++  if (typeof settings.claudeConfigDir === "string") env.CLAUDE_CONFIG_DIR = settings.claudeConfigDir
+   if (typeof settings.baseURL === "string") env.ANTHROPIC_BASE_URL = settings.baseURL
+   if (typeof settings.apiKey === "string") env.ANTHROPIC_API_KEY = settings.apiKey
+   if (typeof settings.authToken === "string") env.ANTHROPIC_AUTH_TOKEN = settings.authToken
+diff --git a/packages/core/test/plugin/provider/claude-agent/claude/query-options-account.test.ts b/packages/core/test/plugin/provider/claude-agent/claude/query-options-account.test.ts
+new file mode 100644
+index 0000000..7969919
+--- /dev/null
++++ b/packages/core/test/plugin/provider/claude-agent/claude/query-options-account.test.ts
+@@ -0,0 +1,7 @@
++import { expect, test } from "bun:test"
++import { ClaudeQueryOptions } from "@opencode/core/plugin/provider/claude-agent/claude/query-options"
++
++test("a Claude model can select an existing account without copying its login", () => {
++  expect(ClaudeQueryOptions.connectionEnv({ settings: { claudeConfigDir: "C:/accounts/claude2" } }))
++    .toEqual({ CLAUDE_CONFIG_DIR: "C:/accounts/claude2" })
++})
 diff --git a/packages/desktop/electron-builder.config.ts b/packages/desktop/electron-builder.config.ts
 index d147662..9d2a386 100644
 --- a/packages/desktop/electron-builder.config.ts
@@ -675,6 +1018,19 @@ index 7233df6..51b9642 100644
                platform={platform}
                drawingPaused={selectDrawingPaused(startup.state())}
                onDrawStart={() => startup.dispatch({ type: "drawing.started" })}
+diff --git a/packages/desktop/src/renderer/platform/notifications.ts b/packages/desktop/src/renderer/platform/notifications.ts
+index 707c323..24dc545 100644
+--- a/packages/desktop/src/renderer/platform/notifications.ts
++++ b/packages/desktop/src/renderer/platform/notifications.ts
+@@ -15,7 +15,7 @@ export function createDesktopNotify(api: DesktopNotifyAPI): Platform["notify"] {
+ 
+     const notification = new Notification(title, {
+       body: description ?? "",
+-      icon: "https://opencode.ai/favicon-96x96-v3.png",
++      icon: globalThis.document?.documentElement.dataset.notificationIcon ?? "https://opencode.ai/favicon-96x96-v3.png",
+       silent: true,
+     })
+ 
 diff --git a/packages/desktop/src/renderer/startup/splash.css b/packages/desktop/src/renderer/startup/splash.css
 index a0f75f1..b05f84e 100644
 --- a/packages/desktop/src/renderer/startup/splash.css
@@ -1880,10 +2236,10 @@ index 0000000..669471f
 +    .at(-1) ?? value
 diff --git a/packages/gui-plugins/src/folder/renderer.tsx b/packages/gui-plugins/src/folder/renderer.tsx
 new file mode 100644
-index 0000000..01ab419
+index 0000000..4171afc
 --- /dev/null
 +++ b/packages/gui-plugins/src/folder/renderer.tsx
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,40 @@
 +import { Command, ComposerPill, type ComposerPillView, type MountedSession, type Plugin } from "@opencode/plugin/gui"
 +import type definition from "./index"
 +import { FolderDialog } from "./dialog"
@@ -1917,6 +2273,7 @@ index 0000000..01ab419
 +    show: (input): ComposerPillView => ({
 +      label: ctx.t("pill.label"),
 +      icon: "folder-add-left",
++      iconOnly: true,
 +      run: () => pick(input.session),
 +    }),
 +  })
@@ -2030,10 +2387,10 @@ index 0000000..2b2fa5c
 +}
 diff --git a/packages/gui-plugins/src/freellmapi/renderer.tsx b/packages/gui-plugins/src/freellmapi/renderer.tsx
 new file mode 100644
-index 0000000..615a335
+index 0000000..ac95de3
 --- /dev/null
 +++ b/packages/gui-plugins/src/freellmapi/renderer.tsx
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,88 @@
 +import { lazy, onCleanup, Suspense } from "solid-js"
 +import {
 +  Command,
@@ -2096,6 +2453,7 @@ index 0000000..615a335
 +      title: ctx.t("pill.title"),
 +      icon: shown(input.session) ? "layout-right-full" : "layout-right",
 +      tone: shown(input.session) ? "success" : undefined,
++      iconOnly: !shown(input.session),
 +      run: () => toggle(input.session),
 +    }),
 +  })
@@ -2198,6 +2556,29 @@ index 0000000..b2b31a3
 +}
 +
 +export default setup
+diff --git a/packages/gui-plugins/src/harness/select.ts b/packages/gui-plugins/src/harness/select.ts
+new file mode 100644
+index 0000000..46f062a
+--- /dev/null
++++ b/packages/gui-plugins/src/harness/select.ts
+@@ -0,0 +1,17 @@
++import type { Plugin } from "@opencode/plugin/gui"
++
++type Context = Pick<Parameters<Plugin.Setup>[0], "sessions" | "screen">
++
++export async function selectHarness(ctx: Context, harness: "opencode" | "codex" | "claude", account?: string) {
++  const session = ctx.sessions.current()
++  if (!session) throw new Error("Open a conversation first")
++  const provider = harness === "claude" ? "claude-agent" : harness === "codex" ? `codex-agent${account ? `-${account}` : ""}` : undefined
++  const response = await session.server.client.model.list({ location: session.location })
++  if (ctx.sessions.current()?.key !== session.key) return
++  const model = response.data.find((m) => provider ? m.providerID === provider && (harness !== "claude" || (account ? m.id.startsWith(`${account}/`) : !m.id.includes("/")))
++    : m.providerID !== "claude-agent" && !m.providerID.startsWith("codex-agent"))
++  if (!model) throw new Error(`${harness} is not connected. Sign in and restart PuxCode.`)
++  if (!ctx.screen.current()?.composer.setModel({ providerID: model.providerID, modelID: model.id })) {
++    throw new Error("This conversation keeps its harness and account. Start a new session to change them.")
++  }
++}
 diff --git a/packages/gui-plugins/src/main.ts b/packages/gui-plugins/src/main.ts
 index 76cfe0c..9dfcaa7 100644
 --- a/packages/gui-plugins/src/main.ts
@@ -3030,11 +3411,11 @@ index 0000000..804a777
 +}
 diff --git a/packages/gui-plugins/src/pokemon/renderer.tsx b/packages/gui-plugins/src/pokemon/renderer.tsx
 new file mode 100644
-index 0000000..bafdb1f
+index 0000000..4ffcf81
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/renderer.tsx
-@@ -0,0 +1,230 @@
-+import { createSignal, For, Show } from "solid-js"
+@@ -0,0 +1,237 @@
++import { createSignal, For, onCleanup, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
 +import { Command, ComposerPill, createKeyed, Slot, Style, type ComposerPillView, type Plugin } from "@opencode/plugin/gui"
 +import type definition from "./index"
@@ -3044,7 +3425,7 @@ index 0000000..bafdb1f
 +import { DEFAULT_PARTNER, displayName, PARTNER_KEY, randomName, readPartner, spriteInfo, SPRITES } from "./sprites"
 +import { pixelStyles } from "./style"
 +import { createPartnerForms, TransformScene } from "./transform"
-+import { createSpriteTrimmer } from "./trim"
++import { createSpriteTrimmer, notificationIcon } from "./trim"
 +import { ChatWalkers } from "./walkers"
 +
 +/**
@@ -3080,9 +3461,14 @@ index 0000000..bafdb1f
 +
 +    document.documentElement.style.setProperty("--pux-partner", `url("${url}")`)
 +    void trim.load(url).then((cropped) => {
-+      if (forms.shown() === name) document.documentElement.style.setProperty("--pux-partner", `url("${cropped}")`)
++      if (forms.shown() !== name) return
++      document.documentElement.style.setProperty("--pux-partner", `url("${cropped}")`)
++      void notificationIcon(cropped).then((icon) => {
++        if (icon && forms.shown() === name) document.documentElement.dataset.notificationIcon = icon
++      })
 +    })
 +  })
++  onCleanup(() => delete document.documentElement.dataset.notificationIcon)
 +
 +  // Each partner choice: remember it.
 +  createKeyed(partner, (name) => {
@@ -3122,6 +3508,7 @@ index 0000000..bafdb1f
 +          : displayName(forms.shown()),
 +      title: ctx.t("pill.title"),
 +      icon: "outline-steer",
++      iconOnly: forms.turns() === 0,
 +    }),
 +    menu: (input) => (
 +      <div class="flex min-w-56 flex-col items-center gap-3 p-2">
@@ -3233,6 +3620,7 @@ index 0000000..bafdb1f
 +      label: petNames().length > 0 ? ctx.t("pill.pets", { count: petNames().length }) : ctx.t("pill.petsEmpty"),
 +      title: ctx.t("pill.petsTitle"),
 +      icon: "plus",
++      iconOnly: true,
 +      run: openPets,
 +    }),
 +  })
@@ -4312,10 +4700,10 @@ index 0000000..60708fa
 +}
 diff --git a/packages/gui-plugins/src/pokemon/trim.ts b/packages/gui-plugins/src/pokemon/trim.ts
 new file mode 100644
-index 0000000..ebe7cce
+index 0000000..9d52827
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/trim.ts
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,113 @@
 +import { createSignal } from "solid-js"
 +
 +/**
@@ -4402,6 +4790,34 @@ index 0000000..ebe7cce
 +
 +  return { load, signal }
 +}
++
++/**
++ * The sprite scaled up with hard pixel edges onto a square canvas, as a data URL, for a system notification's icon
++ * (the system draws it larger than the sprite); undefined when the image cannot be read.
++ */
++export function notificationIcon(url: string): Promise<string | undefined> {
++  return new Promise((resolve) => {
++    const img = new Image()
++    img.onerror = () => resolve(undefined)
++    img.onload = () => {
++      const size = 128
++      const canvas = document.createElement("canvas")
++      canvas.width = size
++      canvas.height = size
++      const g = canvas.getContext("2d")
++
++      if (!g) return resolve(undefined)
++      const scale = Math.min(size / img.naturalWidth, size / img.naturalHeight)
++      const w = Math.round(img.naturalWidth * scale)
++      const h = Math.round(img.naturalHeight * scale)
++      g.imageSmoothingEnabled = false
++      g.drawImage(img, Math.floor((size - w) / 2), size - h, w, h)
++      resolve(canvas.toDataURL())
++    }
++    img.src = url
++  })
++}
+\ No newline at end of file
 diff --git a/packages/gui-plugins/src/pokemon/walkers.tsx b/packages/gui-plugins/src/pokemon/walkers.tsx
 new file mode 100644
 index 0000000..1df1b12
@@ -4898,10 +5314,10 @@ index 0000000..c176e5b
 +})
 diff --git a/packages/gui-plugins/src/remote/renderer.tsx b/packages/gui-plugins/src/remote/renderer.tsx
 new file mode 100644
-index 0000000..7f52d72
+index 0000000..de857f0
 --- /dev/null
 +++ b/packages/gui-plugins/src/remote/renderer.tsx
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,59 @@
 +import { lazy, Suspense } from "solid-js"
 +import { Command, ComposerPill, type ComposerPillView, type Plugin } from "@opencode/plugin/gui"
 +import { Pairing } from "../pairing/contract"
@@ -4954,6 +5370,7 @@ index 0000000..7f52d72
 +      label: ctx.t("pill.label"),
 +      title: ctx.t("pill.title"),
 +      icon: "outline-pair",
++      iconOnly: true,
 +      run: () => void open(),
 +    }),
 +  })
@@ -5471,7 +5888,7 @@ index 0000000..3ae215f
 +}
 diff --git a/packages/gui-plugins/src/usage/collect.ts b/packages/gui-plugins/src/usage/collect.ts
 new file mode 100644
-index 0000000..136a340
+index 0000000..859cbd8
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/collect.ts
 @@ -0,0 +1,930 @@
@@ -7688,10 +8105,10 @@ index 0000000..2a025db
 +}
 diff --git a/packages/gui-plugins/src/workflow/renderer.tsx b/packages/gui-plugins/src/workflow/renderer.tsx
 new file mode 100644
-index 0000000..bfecf7d
+index 0000000..645395d
 --- /dev/null
 +++ b/packages/gui-plugins/src/workflow/renderer.tsx
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,136 @@
 +import { createMemo } from "solid-js"
 +import {
 +  Command,
@@ -7808,6 +8225,7 @@ index 0000000..bfecf7d
 +        title: ctx.t("pill.title"),
 +        icon: "layout-right",
 +        tone: s.errorCount > 0 ? "warning" : shown(input.session) ? "success" : undefined,
++        iconOnly: s.errorCount === 0 && !shown(input.session),
 +        run: openWorkflow,
 +      }
 +    },
@@ -7827,6 +8245,22 @@ index 0000000..bfecf7d
 +}
 +
 +export default setup
+diff --git a/packages/plugin/src/gui/registries.ts b/packages/plugin/src/gui/registries.ts
+index 09481f4..9931dc8 100644
+--- a/packages/plugin/src/gui/registries.ts
++++ b/packages/plugin/src/gui/registries.ts
+@@ -649,6 +649,11 @@ export interface ComposerPillView {
+    * wraps to at most three lines, then truncates.
+    */
+   readonly title?: string
++  /**
++   * Shows only the icon, as a square capsule with `title` (else `label`) as its tooltip, to keep a crowded row short.
++   * Ignored when the pill has no `icon`. Defaults to false.
++   */
++  readonly iconOnly?: boolean
+   /** The menu the pill opens. Omit it for a pill that runs `run` instead. Unused when the pill has a `menu`. */
+   readonly rows?: readonly ComposerPillRow[]
+   /** Runs when the user clicks a pill without `rows` or a `menu`. */
 diff --git a/packages/ui/src/components/logo.tsx b/packages/ui/src/components/logo.tsx
 index 35b4e44..5734d51 100644
 --- a/packages/ui/src/components/logo.tsx
@@ -8010,216 +8444,5 @@ index 0000000..cb2e2c1
 +      "markdown-image-text": "#6b9bff",
 +      "markdown-code-block": "#f2f2f2"
 +    }
-+  }
-+}
-diff --git a/packages/app/src/composer/composer.tsx b/packages/app/src/composer/composer.tsx
-index f469517..cb08731 100644
---- a/packages/app/src/composer/composer.tsx
-+++ b/packages/app/src/composer/composer.tsx
-@@ -14,6 +14,7 @@ import { formatKeybind, useCommand } from "@/shell/commands/command"
- import { useLanguage } from "@/runtime/i18n/language"
- import type { ComposerModel } from "./model"
- import type { ComposerModelLabel } from "./model-label"
-+import { HarnessControl } from "./harness-control"
- import {
-   createModelChipState,
-   selectModelChipPending,
-@@ -72,6 +73,8 @@ export function Composer(props: {
-         exitShellKeybind={[formatKeybind("esc", language.t)]}
-         suggestionBoundary={props.suggestionBoundary}
-         modelControl={
-+          <>
-+          <HarnessControl model={props.model.model.selection} />
-           <ComposerModelControl
-             loading={props.model.model.loading}
-             preview={!!props.model.model.preview}
-@@ -83,6 +86,7 @@ export function Composer(props: {
-             onClose={props.model.restoreFocus}
-             onUnpaidClick={() => dialog.show(() => <DialogSelectModelUnpaid model={props.model.model.selection} />)}
-           />
-+          </>
-         }
-       />
-     </div>
-diff --git a/packages/app/src/composer/harness-control.tsx b/packages/app/src/composer/harness-control.tsx
-new file mode 100644
-index 0000000..84938f1
---- /dev/null
-+++ b/packages/app/src/composer/harness-control.tsx
-@@ -0,0 +1,30 @@
-+import { createMemo } from "solid-js"
-+import { Select } from "@opencode/ui/select"
-+import { useLanguage } from "@/runtime/i18n/language"
-+import type { ModelSelection } from "@/providers/models/selection"
-+import { harnessForProvider, type Harness } from "@/providers/models/harness"
-+
-+const labels = { opencode: "OpenCode", codex: "Codex", claude: "Claude Agent" }
-+
-+export function HarnessControl(props: { model: ModelSelection }) {
-+  const language = useLanguage()
-+  const current = () => harnessForProvider(props.model.current()?.provider.id ?? "")
-+  const options = createMemo(() => [...new Set(props.model.list().map((m) => harnessForProvider(m.provider.id)))])
-+
-+  return (
-+    <Select
-+      aria-label={language.t("composer.harness.choose")}
-+      title={language.t("composer.harness.session")}
-+      options={options()}
-+      current={current()}
-+      label={(harness) => labels[harness]}
-+      appearance="inline"
-+      disabled={options().length < 2}
-+      onSelect={(harness: Harness | null) => {
-+        if (!harness || harness === current()) return
-+        const model = props.model.list().find((m) => harnessForProvider(m.provider.id) === harness)
-+        if (model) props.model.set({ providerID: model.provider.id, modelID: model.id }, { recent: true })
-+      }}
-+    />
-+  )
-+}
-diff --git a/packages/app/src/providers/models/harness.ts b/packages/app/src/providers/models/harness.ts
-new file mode 100644
-index 0000000..fb7e763
---- /dev/null
-+++ b/packages/app/src/providers/models/harness.ts
-@@ -0,0 +1,15 @@
-+export type Harness = "opencode" | "codex" | "claude"
-+
-+export const harnessForProvider = (id: string): Harness =>
-+  id === "claude-agent" ? "claude" : id === "codex-agent" || id.startsWith("codex-agent-") ? "codex" : "opencode"
-+
-+type Session = { metadata?: Record<string, unknown>; time: { idle?: number } }
-+
-+export function allowsHarnessModel(session: Session | undefined, providerID: string, modelID = "") {
-+  const value = session?.metadata?.puxcodeHarness
-+  const owner = value && typeof value === "object" && "id" in value ? value : undefined
-+  if (!owner) return session?.time.idle == null || harnessForProvider(providerID) === "opencode"
-+  if (owner.id !== harnessForProvider(providerID)) return false
-+  if (owner.id === "claude" && "account" in owner && owner.account !== (modelID.includes("/") ? modelID.split("/")[0] : "main")) return false
-+  return owner.id === "opencode" || !("providerID" in owner) || owner.providerID === providerID
-+}
-diff --git a/packages/app/src/providers/models/harness.test.ts b/packages/app/src/providers/models/harness.test.ts
-new file mode 100644
-index 0000000..7154498
---- /dev/null
-+++ b/packages/app/src/providers/models/harness.test.ts
-@@ -0,0 +1,21 @@
-+import { expect, test } from "bun:test"
-+import { allowsHarnessModel, harnessForProvider } from "./harness"
-+
-+test("ordinary models use OpenCode; native providers use their own harness", () => {
-+  expect(harnessForProvider("openai")).toBe("opencode")
-+  expect(harnessForProvider("codex-agent-work")).toBe("codex")
-+  expect(harnessForProvider("claude-agent")).toBe("claude")
-+})
-+
-+test("drafts can choose any harness while existing sessions retain their harness and native account", () => {
-+  expect(allowsHarnessModel(undefined, "codex-agent")).toBe(true)
-+  expect(allowsHarnessModel({ time: { idle: 1 } }, "codex-agent")).toBe(false)
-+  expect(allowsHarnessModel({ time: { idle: 1 } }, "copilot-proxy")).toBe(true)
-+  const session = { time: {}, metadata: { puxcodeHarness: { id: "codex", providerID: "codex-agent-work" } } }
-+  expect(allowsHarnessModel(session, "codex-agent-work")).toBe(true)
-+  expect(allowsHarnessModel(session, "codex-agent")).toBe(false)
-+  expect(allowsHarnessModel(session, "claude-agent")).toBe(false)
-+  const claude = { time: {}, metadata: { puxcodeHarness: { id: "claude", providerID: "claude-agent", account: "claude2" } } }
-+  expect(allowsHarnessModel(claude, "claude-agent", "claude2/sonnet")).toBe(true)
-+  expect(allowsHarnessModel(claude, "claude-agent", "sonnet")).toBe(false)
-+})
-diff --git a/packages/app/src/providers/models/selection.tsx b/packages/app/src/providers/models/selection.tsx
-index 93591a5..ab0dc3b 100644
---- a/packages/app/src/providers/models/selection.tsx
-+++ b/packages/app/src/providers/models/selection.tsx
-@@ -42,6 +42,7 @@ import { normalizeAgentList } from "@/runtime/server/global-sync/utils"
- import { useServerSDK } from "@/runtime/server/client"
- import { ScopedKey, type ServerScope } from "@/runtime/server/scope"
- import { useConfiguredModel } from "./configured"
-+import { allowsHarnessModel } from "./harness"
- 
- const ModelKeySchema = Schema.Struct({
-   providerID: Schema.String,
-@@ -361,7 +362,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
-     const validModel = (model: Pick<ModelKey, "providerID" | "modelID">) => {
-       const provider = providers.all().get(model.providerID)
- 
--      return !!provider?.models[model.modelID] && connected().has(model.providerID)
-+      return !!provider?.models[model.modelID] && connected().has(model.providerID) && allowsHarnessModel(durable(), model.providerID, model.modelID)
-     }
- 
-     const firstModel = (...items: Array<() => ModelKey | undefined>) => {
-@@ -403,7 +404,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
- 
-     const fallback = createMemo(() => firstModel(configuredModel, recentModel, defaultModel))
- 
--    const durable = () => {
-+    function durable() {
-       const session = id()
- 
-       return session ? data.session.get(session) : undefined
-@@ -564,7 +565,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
-       current,
-       recent,
-       favorite: { list: favorite, toggle: models.favorite.toggle },
--      list: models.list,
-+      list: () => models.list().filter((item) => allowsHarnessModel(durable(), item.provider.id, item.id)),
-       trackSessionCommit(sessionID: string, selection: { agent: string; model: ModelKey; variant?: string }) {
-         const target = workspace()
- 
-diff --git a/packages/app/src/runtime/i18n/vi.ts b/packages/app/src/runtime/i18n/vi.ts
-index 6e6a686..f7d62b9 100644
---- a/packages/app/src/runtime/i18n/vi.ts
-+++ b/packages/app/src/runtime/i18n/vi.ts
-@@ -1,4 +1,6 @@
- export const dict = {
-+  "composer.harness.choose": "Chọn harness",
-+  "composer.harness.session": "Mỗi cuộc trò chuyện dùng một harness. Mở phiên mới để đổi.",
-   "desktop.menu.app": "OpenCode",
-   "desktop.menu.file": "Tệp",
-   "desktop.menu.edit": "Chỉnh sửa",
-diff --git a/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts b/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts
-index 23cacce..7dc8ca9 100644
---- a/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts
-+++ b/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts
-@@ -37,6 +37,7 @@ export function connectionEnv(connection: {
- }): Record<string, string> {
-   const env: Record<string, string> = {}
-   const settings = connection.settings ?? {}
-+  if (typeof settings.claudeConfigDir === "string") env.CLAUDE_CONFIG_DIR = settings.claudeConfigDir
-   if (typeof settings.baseURL === "string") env.ANTHROPIC_BASE_URL = settings.baseURL
-   if (typeof settings.apiKey === "string") env.ANTHROPIC_API_KEY = settings.apiKey
-   if (typeof settings.authToken === "string") env.ANTHROPIC_AUTH_TOKEN = settings.authToken
-diff --git a/packages/core/test/plugin/provider/claude-agent/claude/query-options-account.test.ts b/packages/core/test/plugin/provider/claude-agent/claude/query-options-account.test.ts
-new file mode 100644
-index 0000000..7969919
---- /dev/null
-+++ b/packages/core/test/plugin/provider/claude-agent/claude/query-options-account.test.ts
-@@ -0,0 +1,7 @@
-+import { expect, test } from "bun:test"
-+import { ClaudeQueryOptions } from "@opencode/core/plugin/provider/claude-agent/claude/query-options"
-+
-+test("a Claude model can select an existing account without copying its login", () => {
-+  expect(ClaudeQueryOptions.connectionEnv({ settings: { claudeConfigDir: "C:/accounts/claude2" } }))
-+    .toEqual({ CLAUDE_CONFIG_DIR: "C:/accounts/claude2" })
-+})
-diff --git a/packages/gui-plugins/src/harness/select.ts b/packages/gui-plugins/src/harness/select.ts
-new file mode 100644
-index 0000000..46f062a
---- /dev/null
-+++ b/packages/gui-plugins/src/harness/select.ts
-@@ -0,0 +1,17 @@
-+import type { Plugin } from "@opencode/plugin/gui"
-+
-+type Context = Pick<Parameters<Plugin.Setup>[0], "sessions" | "screen">
-+
-+export async function selectHarness(ctx: Context, harness: "opencode" | "codex" | "claude", account?: string) {
-+  const session = ctx.sessions.current()
-+  if (!session) throw new Error("Open a conversation first")
-+  const provider = harness === "claude" ? "claude-agent" : harness === "codex" ? `codex-agent${account ? `-${account}` : ""}` : undefined
-+  const response = await session.server.client.model.list({ location: session.location })
-+  if (ctx.sessions.current()?.key !== session.key) return
-+  const model = response.data.find((m) => provider ? m.providerID === provider && (harness !== "claude" || (account ? m.id.startsWith(`${account}/`) : !m.id.includes("/")))
-+    : m.providerID !== "claude-agent" && !m.providerID.startsWith("codex-agent"))
-+  if (!model) throw new Error(`${harness} is not connected. Sign in and restart PuxCode.`)
-+  if (!ctx.screen.current()?.composer.setModel({ providerID: model.providerID, modelID: model.id })) {
-+    throw new Error("This conversation keeps its harness and account. Start a new session to change them.")
 +  }
 +}
