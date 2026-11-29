@@ -83,6 +83,8 @@ function Write-Note($text) { Write-Host "    $text" -ForegroundColor DarkGray }
 
 function Invoke-Native {
   param([string]$Description, [scriptblock]$Command)
+  # Tools such as bun write progress to stderr; only the exit code decides failure.
+  $ErrorActionPreference = 'Continue'
   & $Command
   if ($LASTEXITCODE -ne 0) { throw "$Description failed (exit code $LASTEXITCODE)." }
 }
@@ -97,6 +99,24 @@ function Stop-PortOwner([int]$Port, [string]$Name) {
     Stop-Process -Id $id -Force -Confirm:$false -ErrorAction SilentlyContinue
     Write-Note "stopped $Name (PID $id)"
   }
+}
+
+# Closes everything running from the built app's folder (the PuxCode window and its bundled CLI service). Packaging
+# replaces that folder, and Windows refuses (EPERM) to delete files a running program holds. The window gets a normal
+# close first so it can save its state; whatever still runs a few seconds later is stopped.
+function Close-BuiltApp {
+  $dist = Join-Path $OpenCode 'dist\desktop'
+  $held = {
+    @(Get-Process -ErrorAction SilentlyContinue |
+      Where-Object { $_.Path -and $_.Path.StartsWith($dist, [StringComparison]::OrdinalIgnoreCase) })
+  }
+  if (-not (& $held)) { return }
+  Write-Note 'closing PuxCode so the new build can replace it (open it again when this run finishes)'
+  & $held | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [void]$_.CloseMainWindow() }
+  for ($i = 0; $i -lt 20 -and (& $held); $i++) { Start-Sleep -Milliseconds 250 }
+  & $held | ForEach-Object { Stop-Process -Id $_.Id -Force -Confirm:$false -ErrorAction SilentlyContinue }
+  for ($i = 0; $i -lt 20 -and (& $held); $i++) { Start-Sleep -Milliseconds 250 }
+  if (& $held) { throw "PuxCode is still running from $dist. Close it, then run puxcode again." }
 }
 
 function Get-Marker([string]$Path) { if (Test-Path $Path) { return (Get-Content -Raw $Path).Trim() } return '' }
@@ -179,11 +199,23 @@ function New-DesktopShortcut {
   $shortcut.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'
   $shortcut.Arguments = "`"$(Join-Path $Root 'launcher.vbs')`""
   $shortcut.WorkingDirectory = $Root
-  # The icon inside PuxCode.exe once it is built: Windows caches icons by file path, so pointing at the rebuilt exe
-  # shows a changed icon at once, where an overwritten .ico keeps showing the old picture.
-  $shortcut.IconLocation = if (Test-Path $AppExe) { "$AppExe,0" } else { Join-Path $Root 'assets\puxcode.ico' }
+  # Windows caches a shortcut's icon by file path, and PuxCode.exe keeps one path across builds, so the desktop kept
+  # showing the exe's first picture (OpenCode's). Point at a copy of the icon named after its content instead: a changed
+  # icon gets a new path, which no cache has seen.
+  $icon = Join-Path $Root 'assets\puxcode.ico'
+  $iconDir = Join-Path $Deps 'icons'
+  $stamped = Join-Path $iconDir "puxcode-$((Get-FileHash $icon -Algorithm SHA256).Hash.Substring(0, 12).ToLower()).ico"
+  if (-not (Test-Path $stamped)) {
+    New-Item -ItemType Directory -Force $iconDir | Out-Null
+    Get-ChildItem $iconDir -Filter 'puxcode-*.ico' | Remove-Item -Force -ErrorAction SilentlyContinue
+    Copy-Item $icon $stamped
+  }
+  $shortcut.IconLocation = "$stamped,0"
   $shortcut.Description = 'PuxCode: coding agent on free LLMs'
   $shortcut.Save()
+  # Ask Explorer to redraw icons now rather than at the next sign-in.
+  $refresh = Join-Path $env:WINDIR 'System32\ie4uinit.exe'
+  if (Test-Path $refresh) { Start-Process -FilePath $refresh -ArgumentList '-show' -WindowStyle Hidden }
   return $link
 }
 
@@ -286,6 +318,9 @@ if ((Get-Marker $patchedMarker) -ne $patchHash) {
 $pokemonPlugin = Join-Path $OpenCode 'packages\gui-plugins\src\pokemon'
 foreach ($folder in 'sprites', 'font') { New-Item -ItemType Directory -Force (Join-Path $pokemonPlugin $folder) | Out-Null }
 Copy-Item (Join-Path $Pokimg 'images\*.png') (Join-Path $pokemonPlugin 'sprites') -Force
+# On top of pokimg's #1-898: Hisui, Gen 9, and the Mega, Gigantamax and regional forms (assets\sprite-manifest.json),
+# downloaded once into .deps\sprites. Offline, the missing ones are skipped and the build goes on.
+Invoke-Native 'Fetching extra sprites' { node (Join-Path $Root 'tools\fetch-sprites.mjs') --cache (Join-Path $Deps 'sprites') --out (Join-Path $pokemonPlugin 'sprites') }
 Copy-Item (Join-Path $Root 'assets\fonts\PixelifySans.ttf') (Join-Path $pokemonPlugin 'font') -Force
 
 if ($Rebuild -or (Get-Marker $builtMarker) -ne $patchHash) {
@@ -304,6 +339,7 @@ Write-Note 'installed'
 $desktopMarker = Join-Path $OpenCode '.puxcode-desktop'
 if (-not $Web -and ($Rebuild -or -not (Test-Path $AppExe) -or (Get-Marker $desktopMarker) -ne $patchHash)) {
   Write-Step 'Building the PuxCode desktop app (a few minutes, once per update)'
+  Close-BuiltApp
   $env:OPENCODE_CHANNEL = 'dev'
   try {
     Push-Location (Join-Path $OpenCode 'packages\cli')

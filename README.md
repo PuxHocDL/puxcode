@@ -16,7 +16,7 @@ One command for a coding agent that runs on **free LLMs**:
 
   `models` limits the list (OpenRouter alone has hundreds), `baseURL` overrides the endpoint, and an account removed from the file is removed from the picker. Providers that sign in with OAuth (ChatGPT, Claude Pro) keep OpenCode's own *Add account*, which stores several but uses one at a time.
 - **PuxCode**, a real Windows desktop app: [OpenCode](https://github.com/sst/opencode) Desktop 2.3.2 (Electron), rebuilt from source under its own name and a pixel Poké Ball icon, with these additions:
-  - **Pixel partner theme**: a Pokédex color theme, pixel type on the app's chrome, chat and composer framed like a handheld RPG text box, and a partner Pokémon that answers beside you and hops above the new-session wordmark. Pick it from the partner pill or `/partner` (898 sprites).
+  - **Pixel partner theme**: a Pokédex color theme, pixel type on the app's chrome, chat and composer framed like a handheld RPG text box, and a partner Pokémon that answers beside you and hops above the new-session wordmark. Pick it from the partner pill or `/partner`: all 1025 species (#1–1025, Gen 9 included) plus 132 Mega, Gigantamax, Alolan, Galarian and Hisuian forms, filterable by generation (Gen 1–9) and form, with Pokédex numbers. The partner can **Mega Evolve** (kept until you revert) or **Dynamax**/**Gigantamax** for the agent's next three turns, each with a short pixel transformation scene.
   - **FreeLLMAPI**: a pill above the chat (or Ctrl+Alt+Q) that shows or hides FreeLLMAPI's own dashboard beside the conversation, with every model's quota, usage and keys.
   - **Pets**: up to 8 small Pokémon you pick walk along the top of the chat box beside the pills, hop, nap, dance and say things in speech bubbles. Click one for a random reaction (three quick clicks make it cross), right-click to let it go; the **Pets** pill, `/pets` or Ctrl+Alt+Z add, remove or hide them.
   - **Appearance**: a sun/moon button beside Search (Ctrl+Alt+T) toggles light and dark, and 15 extra color themes sit in Settings › Appearance.
@@ -92,7 +92,8 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | | |
 |---|---|
 | **Add folder** pill, or `/folder` | Start a session in any folder |
-| **Partner** pill (its name), or `/partner` | Choose the Pokémon that answers beside you, or a random one |
+| **Partner** pill (its name), or `/partner` | Choose the Pokémon that answers beside you, or a random one; its menu also Mega Evolves, Dynamaxes or reverts it |
+| `/mega`, `/dynamax` | Mega Evolve the partner, or Dynamax/Gigantamax it for three turns (run again to revert) |
 | **FreeLLMAPI** pill, `/quota` or Ctrl+Alt+Q | Show or hide FreeLLMAPI's dashboard beside the chat: models, quota, usage, keys |
 | **Usage** pill, `/usage` or Ctrl+Alt+U | Show or hide live usage bars at the bottom of the window for every major provider (GitHub Copilot, FreeLLMAPI, and any other configured provider) |
 | **Pets** pill, `/pets` or Ctrl+Alt+Z | Add, remove or hide the pets on the chat box, or pick random ones |
@@ -166,7 +167,7 @@ Close the FreeLLMAPI window and delete the `puxcode` folder. To remove the confi
 ```
 puxcode.cmd / puxcode.ps1   installer and launcher
 launcher.vbs / launcher.ps1 desktop shortcut: loading screen, then the PuxCode app window
-assets/                     PuxCode icon, Pixelify Sans font (OFL), pokimg Pokémon sprites
+assets/                     PuxCode icon, Pixelify Sans font (OFL), pokimg Pokémon sprites, sprite-manifest.json
 patches/                    OpenCode 2.3.2 patch (FreeLLMAPI and Add folder plugins, PuxCode branding and desktop identity, Windows fixes)
 config/scripts/             model filter, quota as text
 config/commands/            /free-models, /free-quota, /memory, /commit, /rmslop, /ponytail…
@@ -180,7 +181,7 @@ FreeLLMAPI and OpenCode versions are pinned in `puxcode.ps1`.
 
 ## Credits
 
-- Pokémon sprites come from [FuzzyGrim/pokimg](https://github.com/FuzzyGrim/pokimg) (`assets\pokimg`). Pokémon and the Poké Ball are trademarks of Nintendo, Game Freak and The Pokémon Company; this is a private, non-commercial fan setup.
+- Pokémon sprites come from [FuzzyGrim/pokimg](https://github.com/FuzzyGrim/pokimg) (`assets\pokimg`, #1–898). Hisui species and the Mega, Gigantamax and regional forms come from [msikma/pokesprite](https://github.com/msikma/pokesprite), and Gen 9 from [Pokémon Showdown](https://play.pokemonshowdown.com/sprites/gen5/) (Smogon Sprite Project). `tools/fetch-sprites.mjs` downloads them into `.deps\sprites` on each machine (listed in `assets\sprite-manifest.json`, regenerated with `node tools/sprite-manifest.mjs`); they are never committed. Pokémon and the Poké Ball are trademarks of Nintendo, Game Freak and The Pokémon Company; this is a private, non-commercial fan setup.
 - [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) by the Pixelify Sans Project Authors, under the SIL Open Font License (`assets\fonts\OFL.txt`).
 
 ## Limits

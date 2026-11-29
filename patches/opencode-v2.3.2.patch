@@ -24,6 +24,129 @@ index 7808353..c1ccc57 100644
        <Font />
        <ThemeProvider onThemeApplied={(mode, scheme) => props.onThemeApplied?.(mode, scheme)}>
          <LanguageProvider locale={props.locale} onNativeTranslations={props.onNativeTranslations}>
+diff --git a/packages/app/src/new-session/hidden-projects.ts b/packages/app/src/new-session/hidden-projects.ts
+new file mode 100644
+index 0000000..cbfcc85
+--- /dev/null
++++ b/packages/app/src/new-session/hidden-projects.ts
+@@ -0,0 +1,26 @@
++import { sameDirectory } from "@opencode/util/path"
++import { Schema } from "effect"
++import { Persistence } from "@/runtime/persistence/schema"
++import { Persist, persisted } from "@/runtime/persistence/storage"
++
++const HiddenProjects = Persistence.struct({
++  worktrees: Schema.Array(Schema.String),
++})
++
++// Hidden from the project lists only; these folders are never removed from disk.
++const BUILT_IN_HIDDEN = ["C:\\Users\\MSI"]
++
++export function useHiddenProjects() {
++  const [stored, setStored] = persisted(Persist.global("new-session.hidden-projects"), HiddenProjects, {
++    worktrees: [],
++  })
++
++  const hidden = (project: { id?: string; worktree: string }) =>
++    project.id === "global" ||
++    BUILT_IN_HIDDEN.some((worktree) => sameDirectory(worktree, project.worktree)) ||
++    stored.worktrees.includes(project.worktree)
++
++  const hide = (project: { worktree: string }) => setStored("worktrees", (paths) => [...paths, project.worktree])
++
++  return { hidden, hide }
++}
+diff --git a/packages/app/src/new-session/location/dialog.tsx b/packages/app/src/new-session/location/dialog.tsx
+index 2535fb8..5dfd16c 100644
+--- a/packages/app/src/new-session/location/dialog.tsx
++++ b/packages/app/src/new-session/location/dialog.tsx
+@@ -19,6 +19,7 @@ import { getFilename, sameDirectory } from "@opencode/util/path"
+ import { createEffect, createMemo, createResource, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
+ import type { PromptProject, PromptProjectController, PromptServer } from "@/new-session/project/selector"
+ import type { NewSessionWorkspaceController } from "@/new-session/workspace/controller"
++import { useHiddenProjects } from "@/new-session/hidden-projects"
+ import { useLanguage } from "@/runtime/i18n/language"
+ import { useServerSDK } from "@/runtime/server/client"
+ import { ServerConnection, useServers } from "@/runtime/server/registry"
+@@ -145,7 +146,11 @@ function NewSessionLocationDialog(props: {
+         .catch(() => undefined)
+   })
+ 
+-  const otherCount = createMemo(() => props.project.projects().filter((project) => !project.used).length)
++  const { hidden, hide } = useHiddenProjects()
++
++  const otherCount = createMemo(
++    () => props.project.projects().filter((project) => !project.used && !hidden(project)).length,
++  )
+ 
+   const projectEntries = createMemo<LocationEntry[]>(() => {
+     const others = step().type === "others"
+@@ -155,6 +160,7 @@ function NewSessionLocationDialog(props: {
+       ...props.project
+         .projects()
+         .filter((project) => (others ? !project.used : project.used || !!query))
++        .filter((project) => project.used || !hidden(project))
+         // Remote projects also match their server's name, which their tag shows.
+         .filter((project) => matches(displayName(project), project.worktree, tagged(project.server)?.name))
+         .map((project) => ({ id: projectEntryID(project), type: "project" as const, project })),
+@@ -315,6 +321,7 @@ function NewSessionLocationDialog(props: {
+ 
+   const drill = (project: PromptProject) => dispatch({ type: "drilled", project })
+ 
++
+   const back = () => dispatch({ type: "back" })
+ 
+   const handleKeyDown = (event: KeyboardEvent) => {
+@@ -449,12 +456,20 @@ function NewSessionLocationDialog(props: {
+                         <Switch>
+                           <Match when={entry.type === "project" && entry}>
+                             {(item) => (
+-                              <ProjectRow
+-                                project={item().project}
+-                                path={item().project.worktree}
+-                                onDrill={drillable(item().project) ? () => drill(item().project) : undefined}
+-                                drillLabel={language.t("session.new.location.worktrees")}
+-                              />
++                              <>
++                                <ProjectRow
++                                  project={item().project}
++                                  path={item().project.worktree}
++                                  onDrill={drillable(item().project) ? () => drill(item().project) : undefined}
++                                  drillLabel={language.t("session.new.location.worktrees")}
++                                />
++                                <Show when={!item().project.used}>
++                                  <HideButton
++                                    label={language.t("session.new.project.other.hide")}
++                                    onHide={() => hide(item().project)}
++                                  />
++                                </Show>
++                              </>
+                             )}
+                           </Match>
+                           <Match when={entry.type === "other"}>
+@@ -600,6 +615,22 @@ function DrillButton(props: { label: string; onDrill: () => void }) {
+   )
+ }
+ 
++function HideButton(props: { label: string; onHide: () => void }) {
++  return (
++    <span
++      role="button"
++      aria-label={props.label}
++      class="new-session-location-drill"
++      onClick={(event) => {
++        event.stopPropagation()
++        props.onHide()
++      }}
++    >
++      <Icon name="close" />
++    </span>
++  )
++}
++
+ /** The server a project lives on; projects on the current server have none. */
+ function ServerTag(props: { server?: PromptServer }) {
+   return (
 diff --git a/packages/app/src/new-session/pin-board.tsx b/packages/app/src/new-session/pin-board.tsx
 index 5359ab1..ef01e85 100644
 --- a/packages/app/src/new-session/pin-board.tsx
@@ -143,6 +266,18 @@ index 067bcda..e47a806 100644
    }
  
    const snapIn = (dt: number) => {
+diff --git a/packages/app/src/runtime/i18n/en.ts b/packages/app/src/runtime/i18n/en.ts
+index 0921724..f369989 100644
+--- a/packages/app/src/runtime/i18n/en.ts
++++ b/packages/app/src/runtime/i18n/en.ts
+@@ -723,6 +723,7 @@ export const dict = {
+   "session.new.project.new": "New project",
+   "session.new.project.search": "Search projects",
+   "session.new.project.other.search": "Search other projects",
++  "session.new.project.other.hide": "Remove from list",
+   "session.new.project.add": "Add project",
+   "project.start.reconnect": "Reconnect",
+   "session.new.project.trigger.tooltip": "Choose project",
 diff --git a/packages/app/src/session/route.tsx b/packages/app/src/session/route.tsx
 index 99fbce2..da0d443 100644
 --- a/packages/app/src/session/route.tsx
@@ -202,8 +337,83 @@ index cea40b0..f85e614 100644
      })
  
      const timelineWidth = withFallback(() => store.general?.timelineWidth, defaultSettings.general.timelineWidth)
+diff --git a/packages/app/src/settings/workspaces/project-row.tsx b/packages/app/src/settings/workspaces/project-row.tsx
+index 8a4f02d..214f881 100644
+--- a/packages/app/src/settings/workspaces/project-row.tsx
++++ b/packages/app/src/settings/workspaces/project-row.tsx
+@@ -1,5 +1,6 @@
+ import { Show, onMount } from "solid-js"
+ import { InlineInput } from "@opencode/ui/inline-input"
++import { IconButton } from "@opencode/ui/icon-button"
+ import { getFilename } from "@opencode/util/path"
+ import { useLanguage } from "@/runtime/i18n/language"
+ import { useServer } from "@/runtime/server/current"
+@@ -17,6 +18,7 @@ export function SettingsProjectRow(props: {
+   server: ServerConnection.Any
+   onOpen: (project: LocalProject) => void
+   onAdd?: () => void
++  onHide?: () => void
+   onMount?: (button: HTMLButtonElement) => void
+ }) {
+   const language = useLanguage()
+@@ -114,6 +116,15 @@ export function SettingsProjectRow(props: {
+             onRename={() => rename.start(displayName(props.project))}
+             onAdd={props.onAdd}
+           />
++          <Show when={props.onHide}>
++            <IconButton
++              variant="ghost-muted"
++              size="small"
++              icon="close"
++              aria-label={language.t("session.new.project.other.hide")}
++              onClick={() => props.onHide?.()}
++            />
++          </Show>
+         </Show>
+       </div>
+     </div>
+diff --git a/packages/app/src/settings/workspaces/projects.tsx b/packages/app/src/settings/workspaces/projects.tsx
+index b02d884..5fa9dfe 100644
+--- a/packages/app/src/settings/workspaces/projects.tsx
++++ b/packages/app/src/settings/workspaces/projects.tsx
+@@ -11,6 +11,7 @@ import { homeProjectDirectories } from "@/shell/layout/helpers"
+ import type { LocalProject } from "@/shell/state/layout"
+ import { useDirectoryPicker } from "@/workspaces/selection/picker"
+ import { addProjects } from "@/home/projects/add"
++import { useHiddenProjects } from "@/new-session/hidden-projects"
+ import { SettingsSearchEmpty } from "../search-empty"
+ import { SettingsSearchField } from "../search-field"
+ import { SettingsProjectRow } from "./project-row"
+@@ -34,8 +35,9 @@ export const SettingsProjects: Component<{
+ 
+   const projects = createMemo(() => context.projects.unique())
+   const used = createMemo(() => new Set(context.projects.used().map((project) => project.id)))
++  const { hidden, hide } = useHiddenProjects()
+ 
+-  const others = createMemo(() => projects().filter((project) => !used().has(project.id)))
++  const others = createMemo(() => projects().filter((project) => !used().has(project.id) && !hidden(project)))
+   const searchable = createMemo(() => projects().length > 7 || others().length > 0)
+   const query = createMemo(() => (searchable() ? store.filter.trim().toLowerCase() : ""))
+ 
+@@ -47,7 +49,7 @@ export const SettingsProjects: Component<{
+   )
+ 
+   const added = createMemo(() => filtered().filter((project) => used().has(project.id)))
+-  const otherResults = createMemo(() => filtered().filter((project) => !used().has(project.id)))
++  const otherResults = createMemo(() => filtered().filter((project) => !used().has(project.id) && !hidden(project)))
+ 
+   createEffect(() => {
+     if (!searchable()) setStore("filter", "")
+@@ -185,6 +187,7 @@ export const SettingsProjects: Component<{
+                         server={props.server}
+                         onOpen={props.onOpenProject}
+                         onAdd={() => (focus = project().worktree)}
++                        onHide={() => hide(project())}
+                       />
+                     )}
+                   </Key>
 diff --git a/packages/app/src/shell/titlebar/titlebar.tsx b/packages/app/src/shell/titlebar/titlebar.tsx
-index 86eab87..b9b3b9d 100644
+index 86eab87..1479c42 100644
 --- a/packages/app/src/shell/titlebar/titlebar.tsx
 +++ b/packages/app/src/shell/titlebar/titlebar.tsx
 @@ -7,6 +7,7 @@ import { IconButton } from "@opencode/ui/icon-button"
@@ -222,7 +432,7 @@ index 86eab87..b9b3b9d 100644
    const hideVerticalTitlebar = createMemo(() => !!props.verticalTabs && !windows())
    const actionInSidebarHeader = () => !windows() && !macTrafficLights()
  
-@@ -456,6 +458,59 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+@@ -456,6 +458,60 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                </Show>
              )
  
@@ -230,6 +440,7 @@ index 86eab87..b9b3b9d 100644
 +            // (appearance.toggle-scheme) carries the keybind; Settings › Appearance keeps the full choice.
 +            const themeButton = () => {
 +              const vi = () => language.locale() === "vi"
++
 +              const label = () =>
 +                theme.mode() === "dark"
 +                  ? vi() ? "Chuyển sang chế độ sáng" : "Switch to light mode"
@@ -282,7 +493,7 @@ index 86eab87..b9b3b9d 100644
              const newSessionButton = () => (
                <RecentlyClosedTabsMenu vertical onNewTab={openNewTab} keybind={command.keybindParts("tab.new")} />
              )
-@@ -653,6 +708,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+@@ -653,6 +709,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                    <div class="-me-0.5 flex shrink-0 items-center gap-0.5">
                      {homeButton()}
                      {searchButton()}
@@ -385,10 +596,10 @@ index 7997267..8048180 100644
    prod: "ai.opencode.desktop",
  }
 diff --git a/packages/desktop/src/renderer/desktop-app.tsx b/packages/desktop/src/renderer/desktop-app.tsx
-index 7233df6..728558b 100644
+index 7233df6..51b9642 100644
 --- a/packages/desktop/src/renderer/desktop-app.tsx
 +++ b/packages/desktop/src/renderer/desktop-app.tsx
-@@ -65,6 +65,36 @@ export function DesktopApp(props: { api: ElectronAPI; version: string }) {
+@@ -65,6 +65,40 @@ export function DesktopApp(props: { api: ElectronAPI; version: string }) {
      firstLaunch: props.api.getWindowBootstrap().firstLaunchPending,
    })
  
@@ -401,20 +612,24 @@ index 7233df6..728558b 100644
 +  const splashTimer = setTimeout(() => setSplashMinElapsed(true), PUX_SPLASH_MIN_MS)
 +  onCleanup(() => clearTimeout(splashTimer))
 +  const machineOverlay = () => selectOverlayMounted(startup.state())
++
 +  // The splash's look, kept from the last moment the machine still showed it.
 +  const splashFirstLaunch = createMemo<boolean>(
 +    (last) => (machineOverlay() ? selectFirstLaunchSplash(startup.state()) : last),
 +    false,
 +  )
++
 +  const splashDeep = createMemo<boolean>((last) => (machineOverlay() ? selectSplashDeep(startup.state()) : last), false)
 +  const holdSplash = () => !splashFirstLaunch() && !splashFaded()
 +  const overlayMounted = () => machineOverlay() || (holdSplash() && !selectStartupFailure(startup.state()))
++
 +  const overlayFading = () => {
 +    if (!holdSplash()) return selectOverlayFading(startup.state())
 +    const appReady = selectOverlayFading(startup.state()) || !machineOverlay()
 +
 +    return appReady && splashMinElapsed()
 +  }
++
 +  // A fallback for the fade's transitionend, which never fires where transitions are off.
 +  createEffect(() => {
 +    if (!holdSplash() || !overlayFading()) return
@@ -425,7 +640,7 @@ index 7233df6..728558b 100644
    const router = (routerProps: BaseRouterProps) => <DesktopMemoryRouter {...routerProps} windowID={windowState.id} />
  
    function DesktopShell() {
-@@ -146,19 +176,20 @@ export function DesktopApp(props: { api: ElectronAPI; version: string }) {
+@@ -146,19 +180,21 @@ export function DesktopApp(props: { api: ElectronAPI; version: string }) {
          }}
        >
          <DesktopShell />
@@ -438,6 +653,7 @@ index 7233df6..728558b 100644
 +            classList={{ "pointer-events-none opacity-0": overlayFading() }}
              onTransitionEnd={(event) => {
                if (event.target !== event.currentTarget) return
++
 +              if (overlayFading()) setSplashFaded(true)
                startup.dispatch({ type: "overlay.transition-ended" })
              }}
@@ -716,10 +932,10 @@ index 0000000..c176e5b
 +})
 diff --git a/packages/gui-plugins/src/appearance/renderer.tsx b/packages/gui-plugins/src/appearance/renderer.tsx
 new file mode 100644
-index 0000000..489f127
+index 0000000..e5613c0
 --- /dev/null
 +++ b/packages/gui-plugins/src/appearance/renderer.tsx
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,45 @@
 +import { Command, Theme, type Plugin } from "@opencode/plugin/gui"
 +import type definition from "./index"
 +
@@ -745,6 +961,7 @@ index 0000000..489f127
 +    } catch {
 +      // Blocked storage: the event below still switches the scheme for this run.
 +    }
++
 +    window.dispatchEvent(new StorageEvent("storage", { key: COLOR_SCHEME_KEY, newValue: next }))
 +  }
 +
@@ -1926,21 +2143,45 @@ index 0000000..5480189
 +font/
 diff --git a/packages/gui-plugins/src/pokemon/dialog.tsx b/packages/gui-plugins/src/pokemon/dialog.tsx
 new file mode 100644
-index 0000000..9b462e8
+index 0000000..7ff8ab9
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/dialog.tsx
-@@ -0,0 +1,112 @@
-+import { createMemo, createSignal, For } from "solid-js"
+@@ -0,0 +1,213 @@
++import { createMemo, createSignal, For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
 +import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 +import { usePlugin } from "@opencode/plugin/gui"
 +import type definition from "./index"
-+import { displayName, NAMES, randomName, SPRITES } from "./sprites"
++import { displayName, GENS, NAMES, randomName, spriteInfo, SPRITES, type FormKind } from "./sprites"
++import { createSpriteTrimmer } from "./trim"
 +
 +// Enough to fill the grid; typing narrows the rest.
 +const LIMIT = 120
++
 +// Literal class names, so Tailwind sees them.
 +const COLUMNS = { 6: "grid-cols-6", 8: "grid-cols-8" } as const
++
++/** The picker's form filter: every sprite, or one kind of form. The generation filter combines with it. */
++const KINDS = ["all", "mega", "gmax", "regional"] as const
++
++type Kind = (typeof KINDS)[number]
++
++const REGIONAL_KINDS: readonly (FormKind | undefined)[] = ["alola", "galar", "hisui"]
++
++const fitsKind = (name: string, kind: Kind) => {
++  const formKind = spriteInfo(name).kind
++
++  if (kind === "all") return true
++
++  if (kind === "regional") return REGIONAL_KINDS.includes(formKind)
++
++  return formKind === kind
++}
++
++/** A sprite belongs to its species' generation, forms included (Mega Charizard is Gen 1). */
++const fitsGen = (name: string, gen: number | undefined) => gen === undefined || spriteInfo(name).gen === gen
++
++const BADGES: Record<FormKind, string> = { mega: "MEGA", gmax: "G-MAX", alola: "ALOLA", galar: "GALAR", hisui: "HISUI" }
 +
 +/**
 + * A search box over a grid of every sprite; clicking one picks it. It fills the height its parent gives (`class`)
@@ -1956,11 +2197,26 @@ index 0000000..9b462e8
 +}) {
 +  const ctx = usePlugin<typeof definition>()
 +  const [query, setQuery] = createSignal("")
++  const [kind, setKind] = createSignal<Kind>("all")
++  const [gen, setGen] = createSignal<number>()
++  // Crops each shown sprite to its pixels, so pokimg's cropped sprites and the margined Gen 9 ones fill cards alike.
++  const trim = createSpriteTrimmer()
 +
++  // Each chip counts what it would show alongside the other filter's current choice.
++  const kindCounts = createMemo(() =>
++    Object.fromEntries(KINDS.map((k) => [k, NAMES.filter((n) => fitsGen(n, gen()) && fitsKind(n, k)).length])),
++  )
++
++  const genCounts = createMemo(() => GENS.map((g) => NAMES.filter((n) => fitsKind(n, kind()) && fitsGen(n, g)).length))
++  const allGenCount = createMemo(() => NAMES.filter((n) => fitsKind(n, kind())).length)
++
++  // Matches the file name ("charizard-mega-x") or the shown name ("mega charizard x"), within both filters.
 +  const matches = createMemo(() => {
-+    const q = query().trim().toLowerCase().replace(/\s+/g, "-")
++    const q = query().trim().toLowerCase()
++    const slug = q.replace(/\s+/g, "-")
++    const inFilter = NAMES.filter((name) => fitsGen(name, gen()) && fitsKind(name, kind()))
 +
-+    return q ? NAMES.filter((name) => name.includes(q)) : NAMES
++    return q ? inFilter.filter((name) => name.includes(slug) || displayName(name).toLowerCase().includes(q)) : inFilter
 +  })
 +
 +  return (
@@ -1978,34 +2234,95 @@ index 0000000..9b462e8
 +          {ctx.t("dialog.count", { shown: Math.min(LIMIT, matches().length), total: matches().length })}
 +        </span>
 +      </div>
++      <div data-slot="pux-sprite-filters" class="flex shrink-0 flex-col gap-1.5">
++        <div class="flex flex-wrap items-center gap-1.5">
++          <span data-slot="pux-sprite-filter-label">{ctx.t("filter.gen")}</span>
++          <button
++            type="button"
++            data-slot="pux-sprite-filter"
++            aria-pressed={gen() === undefined}
++            onClick={() => setGen(undefined)}
++          >
++            {ctx.t("filter.all")} <span>{allGenCount()}</span>
++          </button>
++          <For each={GENS}>
++            {(g, i) => (
++              <button
++                type="button"
++                data-slot="pux-sprite-filter"
++                aria-pressed={gen() === g}
++                aria-label={ctx.t("filter.genNumber", { gen: g })}
++                disabled={genCounts()[i()] === 0}
++                onClick={() => setGen(g)}
++              >
++                {g} <span>{genCounts()[i()]}</span>
++              </button>
++            )}
++          </For>
++        </div>
++        <div class="flex flex-wrap items-center gap-1.5">
++          <span data-slot="pux-sprite-filter-label">{ctx.t("filter.form")}</span>
++          <For each={KINDS}>
++            {(k) => (
++              <button
++                type="button"
++                data-slot="pux-sprite-filter"
++                aria-pressed={kind() === k}
++                disabled={k !== "all" && kindCounts()[k] === 0}
++                onClick={() => setKind(k)}
++              >
++                {ctx.t(`filter.${k}`)} <span>{kindCounts()[k]}</span>
++              </button>
++            )}
++          </For>
++        </div>
++      </div>
 +      <div
 +        data-slot="pux-sprite-grid"
 +        data-adding={props.adding ? "" : undefined}
 +        class={`grid min-h-0 flex-1 content-start gap-1 overflow-y-auto pe-1 ${COLUMNS[props.columns ?? 6]}`}
 +      >
 +        <For each={matches().slice(0, LIMIT)}>
-+          {(name) => (
-+            <button
-+              type="button"
-+              title={displayName(name)}
-+              disabled={props.disabled}
-+              onClick={() => props.onPick(name)}
-+              class="relative flex flex-col items-center gap-1 border-2 p-1.5 hover:bg-surface-raised-base disabled:cursor-not-allowed disabled:opacity-40"
-+              classList={{
-+                "border-border-focus bg-surface-raised-base": name === props.current,
-+                "border-transparent": name !== props.current,
-+              }}
-+            >
-+              <img
-+                src={SPRITES.get(name)}
-+                alt=""
-+                loading="lazy"
-+                class="size-14 object-contain"
-+                style={{ "image-rendering": "pixelated" }}
-+              />
-+              <span class="w-full truncate text-center text-11-regular text-text-base">{displayName(name)}</span>
-+            </button>
-+          )}
++          {(name) => {
++            const src = trim.signal(SPRITES.get(name))
++            const shownGen = spriteInfo(name).gen
++
++            return (
++              <button
++                type="button"
++                title={
++                  shownGen
++                    ? `${displayName(name)} · ${ctx.t("filter.genNumber", { gen: shownGen })}`
++                    : displayName(name)
++                }
++                disabled={props.disabled}
++                onClick={() => props.onPick(name)}
++                class="relative flex flex-col items-center gap-1 border-2 p-1.5 hover:bg-surface-raised-base disabled:cursor-not-allowed disabled:opacity-40"
++                classList={{
++                  "border-border-focus bg-surface-raised-base": name === props.current,
++                  "border-transparent": name !== props.current,
++                }}
++              >
++                <Show when={spriteInfo(name).dex < Number.MAX_SAFE_INTEGER}>
++                  <span data-slot="pux-sprite-dex">#{String(spriteInfo(name).dex).padStart(3, "0")}</span>
++                </Show>
++                <Show when={spriteInfo(name).kind}>
++                  {(badge) => (
++                    <span data-slot="pux-form-badge" data-kind={badge()}>
++                      {BADGES[badge()]}
++                    </span>
++                  )}
++                </Show>
++                <img
++                  src={src() ?? SPRITES.get(name)}
++                  alt=""
++                  class="size-14 object-contain"
++                  style={{ "image-rendering": "pixelated" }}
++                />
++                <span data-slot="pux-sprite-name">{displayName(name)}</span>
++              </button>
++            )
++          }}
 +        </For>
 +      </div>
 +    </div>
@@ -2027,7 +2344,8 @@ index 0000000..9b462e8
 +        <DialogTitleGroup title={ctx.t("dialog.title")} />
 +      </DialogHeader>
 +      <DialogBody>
-+        <div class="flex min-h-0 flex-1 flex-col px-4 pb-1">
++        {/* data-pux-panel: the pixel theme sets every text in here in the pixel type. */}
++        <div data-pux-panel="partner" class="flex min-h-0 flex-1 flex-col px-4 pb-1">
 +          <SpriteGrid current={props.current} onPick={pick} columns={8} />
 +        </div>
 +      </DialogBody>
@@ -2044,10 +2362,10 @@ index 0000000..9b462e8
 +}
 diff --git a/packages/gui-plugins/src/pokemon/i18n/en.ts b/packages/gui-plugins/src/pokemon/i18n/en.ts
 new file mode 100644
-index 0000000..d16bfaa
+index 0000000..383287e
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/i18n/en.ts
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,55 @@
 +export default {
 +  "pill.title": "Your partner",
 +  "command.title": "Choose your partner",
@@ -2076,13 +2394,39 @@ index 0000000..d16bfaa
 +  "pill.pets": "Pets · {{count}}",
 +  "pill.petsEmpty": "Add pets",
 +  "pill.petsTitle": "Pets on the chat box: add, remove or hide them",
++  "filter.all": "All",
++  "filter.mega": "Mega",
++  "filter.gmax": "Gigantamax",
++  "filter.regional": "Regional",
++  "menu.mega": "Mega Evolve",
++  "menu.megaVariant": "Mega {{variant}}",
++  "menu.gmax": "Gigantamax",
++  "menu.dynamax": "Dynamax",
++  "menu.revert": "Revert",
++  "menu.endDynamax": "End Dynamax · {{turns}} left",
++  "pill.dynamaxed": "{{name}} · {{turns}}",
++  "command.mega.title": "Mega Evolve your partner",
++  "command.mega.description": "Mega Evolve the partner, or revert it when it already is",
++  "command.dynamax.title": "Dynamax your partner",
++  "command.dynamax.description": "Dynamax (or Gigantamax) the partner for the agent's next three turns, or end it",
++  "scene.mega.before": "{{name}} is Mega Evolving!",
++  "scene.mega.after": "{{form}}!",
++  "scene.gmax.before": "{{name}} is Gigantamaxing!",
++  "scene.gmax.after": "{{form}}!",
++  "scene.dynamax.before": "{{name}} is Dynamaxing!",
++  "scene.dynamax.after": "Dynamax {{name}}!",
++  "scene.revert.before": "{{name}} returned to normal.",
++  "scene.revert.after": "{{form}}",
++  "filter.gen": "Gen",
++  "filter.form": "Form",
++  "filter.genNumber": "Gen {{gen}}",
 +}
 diff --git a/packages/gui-plugins/src/pokemon/i18n/vi.ts b/packages/gui-plugins/src/pokemon/i18n/vi.ts
 new file mode 100644
-index 0000000..03c42d0
+index 0000000..1dcc0b8
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/i18n/vi.ts
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,55 @@
 +export default {
 +  "pill.title": "Bạn đồng hành",
 +  "command.title": "Chọn bạn đồng hành",
@@ -2111,6 +2455,32 @@ index 0000000..03c42d0
 +  "pill.pets": "Thú cưng · {{count}}",
 +  "pill.petsEmpty": "Thêm thú cưng",
 +  "pill.petsTitle": "Thú cưng trên ô chat: thêm, xoá hoặc ẩn",
++  "filter.all": "Tất cả",
++  "filter.mega": "Mega",
++  "filter.gmax": "Gigantamax",
++  "filter.regional": "Khu vực",
++  "menu.mega": "Tiến hoá Mega",
++  "menu.megaVariant": "Mega {{variant}}",
++  "menu.gmax": "Gigantamax",
++  "menu.dynamax": "Dynamax",
++  "menu.revert": "Trở lại",
++  "menu.endDynamax": "Kết thúc Dynamax · còn {{turns}}",
++  "pill.dynamaxed": "{{name}} · {{turns}}",
++  "command.mega.title": "Tiến hoá Mega cho partner",
++  "command.mega.description": "Tiến hoá Mega cho partner, hoặc trở lại nếu đang ở dạng Mega",
++  "command.dynamax.title": "Dynamax cho partner",
++  "command.dynamax.description": "Dynamax (hoặc Gigantamax) partner trong 3 lượt tiếp theo của agent, hoặc kết thúc sớm",
++  "scene.mega.before": "{{name}} đang Tiến hoá Mega!",
++  "scene.mega.after": "{{form}}!",
++  "scene.gmax.before": "{{name}} đang Gigantamax!",
++  "scene.gmax.after": "{{form}}!",
++  "scene.dynamax.before": "{{name}} đang Dynamax!",
++  "scene.dynamax.after": "Dynamax {{name}}!",
++  "scene.revert.before": "{{name}} đã trở lại bình thường.",
++  "scene.revert.after": "{{form}}",
++  "filter.gen": "Thế hệ",
++  "filter.form": "Dạng",
++  "filter.genNumber": "Thế hệ {{gen}}",
 +}
 diff --git a/packages/gui-plugins/src/pokemon/index.ts b/packages/gui-plugins/src/pokemon/index.ts
 new file mode 100644
@@ -2130,18 +2500,21 @@ index 0000000..c176e5b
 +})
 diff --git a/packages/gui-plugins/src/pokemon/pen.ts b/packages/gui-plugins/src/pokemon/pen.ts
 new file mode 100644
-index 0000000..a88d225
+index 0000000..304605e
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/pen.ts
-@@ -0,0 +1,328 @@
-+import { createEffect, createSignal, onCleanup, untrack } from "solid-js"
+@@ -0,0 +1,343 @@
++import { Option, Schema } from "effect"
++import { createSignal, onCleanup } from "solid-js"
 +import { createStore, produce, reconcile, unwrap } from "solid-js/store"
 +import { NAMES, readPartner, SPRITES } from "./sprites"
 +
 +/** How many pets walk on the chat box; more crowd its top edge. */
 +export const PETS_MAX = 8
++
 +// Kept from the first version, so pets picked then stay.
 +const PETS_KEY = "puxcode.zoo"
++
 +const SHOWN_KEY = "puxcode.zoo.chat"
 +
 +// localStorage throws where storage is blocked; the pets then last only for this run.
@@ -2161,15 +2534,18 @@ index 0000000..a88d225
 +  }
 +}
 +
++const PetNames = Schema.Array(Schema.String)
++
 +const readPets = (): string[] => {
 +  try {
 +    const stored: unknown = JSON.parse(read(PETS_KEY) ?? "null")
++    const names = Option.getOrUndefined(Schema.decodeUnknownOption(PetNames)(stored))
 +
-+    if (Array.isArray(stored))
-+      return stored.filter((n): n is string => typeof n === "string" && SPRITES.has(n)).slice(0, PETS_MAX)
++    if (names) return names.filter((n) => SPRITES.has(n)).slice(0, PETS_MAX)
 +  } catch {
 +    // Unreadable: start over with the partner.
 +  }
++
 +  const partner = readPartner()
 +
 +  return partner ? [partner] : []
@@ -2177,18 +2553,24 @@ index 0000000..a88d225
 +
 +/** The pets on the chat box, by sprite name, in order; remembered. */
 +const [petNames, setPetNamesSignal] = createSignal<readonly string[]>(readPets())
++
 +export { petNames }
++
 +export const setPetNames = (names: readonly string[]) => {
 +  const next = names.slice(0, PETS_MAX)
 +  setPetNamesSignal(next)
 +  write(PETS_KEY, JSON.stringify(next))
 +}
++
 +export const addPet = (name: string) => setPetNames([...petNames(), name])
++
 +export const removePetAt = (index: number) => setPetNames(petNames().filter((_, i) => i !== index))
 +
 +/** Whether the pets show on the chat box. On unless turned off. */
 +const [petsShown, setPetsShownSignal] = createSignal(read(SHOWN_KEY) !== "off")
++
 +export { petsShown }
++
 +export const setPetsShown = (on: boolean) => {
 +  setPetsShownSignal(on)
 +  write(SHOWN_KEY, on ? "on" : "off")
@@ -2289,20 +2671,21 @@ index 0000000..a88d225
 +  }
 +
 +  // Keep the pets that are still listed (in list order, with their place on the ground); add the new ones.
-+  createEffect(() => {
++  const sync = () => {
 +    const names = input.names()
++    // Raw objects: the frame's moves are not read here, only the names decide.
++    const left = [...unwrap(pets)]
 +
-+    untrack(() => {
-+      // Raw objects, read without tracking: this effect follows the names only, not every frame's moves.
-+      const left = [...unwrap(pets)]
-+      const next = names.map((name) => {
-+        const at = left.findIndex((p) => p.name === name)
++    if (names.length === left.length && names.every((name, i) => name === left[i]!.name)) return
 +
-+        return at >= 0 ? left.splice(at, 1)[0]! : make(name)
-+      })
-+      setPets(reconcile(next, { key: "id" }))
++    const next = names.map((name) => {
++      const at = left.findIndex((p) => p.name === name)
++
++      return at >= 0 ? left.splice(at, 1)[0]! : make(name)
 +    })
-+  })
++
++    setPets(reconcile(next, { key: "id" }))
++  }
 +
 +  const say = (pet: Pet, text: string, now: number, ms = 1800) => {
 +    pet.bubble = text
@@ -2373,6 +2756,7 @@ index 0000000..a88d225
 +    )
 +
 +  const frame = () => {
++    sync()
 +    const w = input.width()
 +
 +    // No ground on screen: nothing to draw.
@@ -2412,6 +2796,7 @@ index 0000000..a88d225
 +              pet.dir = -1
 +            }
 +          }
++
 +          pet.x = Math.min(pet.x, max)
 +
 +          if (still) {
@@ -2464,10 +2849,10 @@ index 0000000..a88d225
 +}
 diff --git a/packages/gui-plugins/src/pokemon/pets-dialog.tsx b/packages/gui-plugins/src/pokemon/pets-dialog.tsx
 new file mode 100644
-index 0000000..030367c
+index 0000000..804a777
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/pets-dialog.tsx
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,89 @@
 +import { For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
 +import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
@@ -2476,6 +2861,7 @@ index 0000000..030367c
 +import { SpriteGrid } from "./dialog"
 +import { addPet, petNames, PETS_MAX, petsShown, randomizePets, removePetAt, setPetNames, setPetsShown } from "./pen"
 +import { displayName, SPRITES } from "./sprites"
++import { createSpriteTrimmer } from "./trim"
 +
 +/**
 + * The pets on the chat box, in a large dialog so nothing is cut off: who is there now (a row of up to eight small
@@ -2484,6 +2870,8 @@ index 0000000..030367c
 +export function PetsDialog(props: { onClose: () => void }) {
 +  const ctx = usePlugin<typeof definition>()
 +  const full = () => petNames().length >= PETS_MAX
++  // Cropped to their pixels, so a Mega or G-Max sprite (wide transparent margins) fills its card like the rest.
++  const trim = createSpriteTrimmer()
 +
 +  return (
 +    <Dialog size="large">
@@ -2491,7 +2879,8 @@ index 0000000..030367c
 +        <DialogTitleGroup title={ctx.t("pets.title")} />
 +      </DialogHeader>
 +      <DialogBody>
-+        <div class="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-1">
++        {/* data-pux-panel: the pixel theme sets every text in here in the pixel type. */}
++        <div data-pux-panel="pets" class="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-1">
 +          <div class="flex shrink-0 items-center justify-between gap-2">
 +            <span data-slot="pux-pets-count" class="text-13-medium text-text-strong">
 +              {ctx.t("pets.count", { count: petNames().length, max: PETS_MAX })}
@@ -2510,19 +2899,25 @@ index 0000000..030367c
 +          <div data-slot="pux-pets-list">
 +            <Show when={petNames().length > 0} fallback={<div data-slot="pux-pets-empty">{ctx.t("pets.empty")}</div>}>
 +              <For each={petNames()}>
-+                {(name, index) => (
-+                  <div data-slot="pux-pets-item" title={displayName(name)}>
-+                    <img src={SPRITES.get(name)} alt="" style={{ "image-rendering": "pixelated" }} />
-+                    <span>{displayName(name)}</span>
-+                    <button
-+                      type="button"
-+                      data-slot="pux-pets-remove"
-+                      aria-label={ctx.t("pets.remove", { name: displayName(name) })}
-+                      title={ctx.t("pets.remove", { name: displayName(name) })}
-+                      onClick={() => removePetAt(index())}
-+                    />
-+                  </div>
-+                )}
++                {(name, index) => {
++                  // One crop per card, made once: a signal created inside the src expression would be remade on
++                  // every update and never settle.
++                  const src = trim.signal(SPRITES.get(name))
++
++                  return (
++                    <div data-slot="pux-pets-item" title={displayName(name)}>
++                      <img src={src() ?? SPRITES.get(name)} alt="" style={{ "image-rendering": "pixelated" }} />
++                      <span>{displayName(name)}</span>
++                      <button
++                        type="button"
++                        data-slot="pux-pets-remove"
++                        aria-label={ctx.t("pets.remove", { name: displayName(name) })}
++                        title={ctx.t("pets.remove", { name: displayName(name) })}
++                        onClick={() => removePetAt(index())}
++                      />
++                    </div>
++                  )
++                }}
 +              </For>
 +            </Show>
 +          </div>
@@ -2549,19 +2944,21 @@ index 0000000..030367c
 +}
 diff --git a/packages/gui-plugins/src/pokemon/renderer.tsx b/packages/gui-plugins/src/pokemon/renderer.tsx
 new file mode 100644
-index 0000000..b73b357
+index 0000000..bafdb1f
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/renderer.tsx
-@@ -0,0 +1,126 @@
-+import { createSignal, Show } from "solid-js"
+@@ -0,0 +1,230 @@
++import { createSignal, For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
 +import { Command, ComposerPill, createKeyed, Slot, Style, type ComposerPillView, type Plugin } from "@opencode/plugin/gui"
 +import type definition from "./index"
 +import { PartnerDialog } from "./dialog"
 +import { petNames } from "./pen"
 +import { PetsDialog } from "./pets-dialog"
-+import { DEFAULT_PARTNER, displayName, PARTNER_KEY, randomName, readPartner, SPRITES } from "./sprites"
++import { DEFAULT_PARTNER, displayName, PARTNER_KEY, randomName, readPartner, spriteInfo, SPRITES } from "./sprites"
 +import { pixelStyles } from "./style"
++import { createPartnerForms, TransformScene } from "./transform"
++import { createSpriteTrimmer } from "./trim"
 +import { ChatWalkers } from "./walkers"
 +
 +/**
@@ -2577,10 +2974,32 @@ index 0000000..b73b357
 +
 +  const [partner, setPartner] = createSignal(readPartner())
 +
-+  // Each partner choice: show its sprite through the stylesheet's custom property, and remember it.
-+  createKeyed(partner, (name) => {
-+    document.documentElement.style.setProperty("--pux-partner", `url("${SPRITES.get(name)}")`)
++  // Mega Evolution and Dynamax: what the partner shows now, and the scene each change plays.
++  const forms = createPartnerForms(partner, (line, kind, name, form) => ctx.t(`scene.${kind}.${line}`, { name, form }))
++  // A new partner starts in its base form.
 +
++  const pick = (name: string) => {
++    forms.reset()
++    setPartner(name)
++  }
++
++  // The partner's current form, shown through the stylesheet's custom property wherever the partner appears: the
++  // sprite at once, then the same sprite cropped to its pixels, so every species fills the partner's box alike.
++  const trim = createSpriteTrimmer()
++
++  createKeyed(forms.shown, (name) => {
++    const url = SPRITES.get(name)
++
++    if (!url) return
++
++    document.documentElement.style.setProperty("--pux-partner", `url("${url}")`)
++    void trim.load(url).then((cropped) => {
++      if (forms.shown() === name) document.documentElement.style.setProperty("--pux-partner", `url("${cropped}")`)
++    })
++  })
++
++  // Each partner choice: remember it.
++  createKeyed(partner, (name) => {
 +    try {
 +      localStorage.setItem(PARTNER_KEY, name)
 +    } catch {
@@ -2590,7 +3009,7 @@ index 0000000..b73b357
 +
 +  const choose = () => {
 +    ctx.dialogs.open((dialog) => (
-+      <PartnerDialog current={partner()} onPick={setPartner} onClose={() => dialog.close()} />
++      <PartnerDialog current={partner()} onPick={pick} onClose={() => dialog.close()} />
 +    ))
 +  }
 +
@@ -2611,18 +3030,21 @@ index 0000000..b73b357
 +    id: "partner",
 +    order: 30,
 +    show: (): ComposerPillView => ({
-+      label: displayName(partner()),
++      label:
++        forms.turns() > 0
++          ? ctx.t("pill.dynamaxed", { name: displayName(forms.shown()), turns: forms.turns() })
++          : displayName(forms.shown()),
 +      title: ctx.t("pill.title"),
 +      icon: "outline-steer",
 +    }),
 +    menu: (input) => (
 +      <div class="flex min-w-56 flex-col items-center gap-3 p-2">
-+        <Show when={SPRITES.get(partner())}>
++        <Show when={SPRITES.get(forms.shown())}>
 +          {(url) => (
 +            <img src={url()} alt="" class="size-24 object-contain" style={{ "image-rendering": "pixelated" }} />
 +          )}
 +        </Show>
-+        <div class="text-14-medium text-text-strong">{displayName(partner())}</div>
++        <div class="text-14-medium text-text-strong">{displayName(forms.shown())}</div>
 +        <div class="flex w-full gap-2">
 +          <Button
 +            size="small"
@@ -2635,13 +3057,82 @@ index 0000000..b73b357
 +          >
 +            {ctx.t("menu.change")}
 +          </Button>
-+          <Button size="small" variant="ghost" icon="refresh" class="flex-1" onClick={() => setPartner(randomName()!)}>
++          <Button size="small" variant="ghost" icon="refresh" class="flex-1" onClick={() => pick(randomName()!)}>
 +            {ctx.t("menu.random")}
 +          </Button>
 +        </div>
++        <Show when={!spriteInfo(partner()).form}>
++          <div data-slot="pux-forms-row" class="flex w-full flex-wrap gap-2">
++            <Show
++              when={!forms.mega() && forms.turns() === 0}
++              fallback={
++                <Button size="small" variant="outline" class="flex-1" onClick={() => forms.revert()}>
++                  {forms.turns() > 0 ? ctx.t("menu.endDynamax", { turns: forms.turns() }) : ctx.t("menu.revert")}
++                </Button>
++              }
++            >
++              <For each={forms.megas()}>
++                {(form) => (
++                  <Button
++                    size="small"
++                    variant="outline"
++                    data-slot="pux-mega-button"
++                    class="flex-1"
++                    onClick={() => forms.megaEvolve(form)}
++                  >
++                    {forms.megas().length > 1
++                      ? ctx.t("menu.megaVariant", { variant: form.slice(-1).toUpperCase() })
++                      : ctx.t("menu.mega")}
++                  </Button>
++                )}
++              </For>
++              <Button
++                size="small"
++                variant="outline"
++                data-slot="pux-dynamax-button"
++                class="flex-1"
++                onClick={() => forms.dynamax()}
++              >
++                {forms.gmax() ? ctx.t("menu.gmax") : ctx.t("menu.dynamax")}
++              </Button>
++            </Show>
++          </div>
++        </Show>
 +      </div>
 +    ),
 +  })
++
++  // /mega and /dynamax change the partner's form; run again (or when no change is possible) to revert.
++  ctx.add(
++    Command,
++    (): Command => ({
++      id: "mega",
++      title: ctx.t("command.mega.title"),
++      description: ctx.t("command.mega.description"),
++      group: ctx.t("command.category"),
++      section: "general",
++      slash: { name: "mega" },
++      run: () => {
++        const first = forms.megas()[0]
++
++        if (forms.mega() || !first) forms.revert()
++        else forms.megaEvolve(first)
++      },
++    }),
++  )
++
++  ctx.add(
++    Command,
++    (): Command => ({
++      id: "dynamax",
++      title: ctx.t("command.dynamax.title"),
++      description: ctx.t("command.dynamax.description"),
++      group: ctx.t("command.category"),
++      section: "general",
++      slash: { name: "dynamax" },
++      run: () => (forms.turns() > 0 || forms.mega() ? forms.revert() : forms.dynamax()),
++    }),
++  )
 +
 +  // The pets on the chat box: the Pets pill, `/pets` or Ctrl+Alt+Z open the dialog to add, remove or hide them.
 +  const openPets = () => {
@@ -2675,7 +3166,15 @@ index 0000000..b73b357
 +  )
 +
 +  // The pets walking on top of the chat box (rendered through a portal, so the strip takes no room).
-+  ctx.add(Slot, { at: "window.bottom", render: () => <ChatWalkers /> })
++  ctx.add(Slot, {
++    at: "window.bottom",
++    render: () => (
++      <>
++        <ChatWalkers />
++        <TransformScene scene={forms.scene} />
++      </>
++    ),
++  })
 +}
 +
 +export default setup
@@ -2702,35 +3201,135 @@ index 0000000..508d9b2
 +}
 diff --git a/packages/gui-plugins/src/pokemon/sprites.ts b/packages/gui-plugins/src/pokemon/sprites.ts
 new file mode 100644
-index 0000000..3beb290
+index 0000000..1b9892a
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/sprites.ts
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,141 @@
 +/**
-+ * The pixel sprites puxcode copies into `./sprites` at build time (from github.com/FuzzyGrim/pokimg, fetched on each
-+ * machine, never committed). With none present, the theme still applies and partner features stay hidden.
++ * The pixel sprites puxcode copies into `./sprites` at build time, fetched on each machine and never committed:
++ * pokimg's #1-898, plus Hisui, Gen 9 and the Mega, Gigantamax and regional forms (tools/fetch-sprites.mjs), with
++ * `meta.json` giving each species' National Dex number. With none present, the theme still applies and partner
++ * features stay hidden.
 + */
 +const files = import.meta.glob<string>("./sprites/*.png", { eager: true, query: "?no-inline", import: "default" })
 +
-+/** Sprite URL by lowercase species name, e.g. `pikachu`. */
-+export const SPRITES = new Map(
++const metas = import.meta.glob<{ species: Record<string, number> }>("./sprites/meta.json", {
++  eager: true,
++  import: "default",
++})
++
++/** National Dex number by species name, e.g. `charizard` → 6; empty in a build without `meta.json`. */
++const DEX: Record<string, number> = Object.values(metas)[0]?.species ?? {}
++
++/** Sprite URL by lowercase name: a species (`pikachu`) or one of its forms (`charizard-mega-x`). */
++export const SPRITES: ReadonlyMap<string, string> = new Map(
 +  Object.entries(files).map(([file, url]) => [file.slice("./sprites/".length, -".png".length), url]),
 +)
 +
-+export const NAMES = [...SPRITES.keys()].toSorted()
++/**
++ * The kinds of alternate form a sprite can be.
++ * - `mega`: a Mega Evolution (`-mega`, `-mega-x`, `-mega-y`).
++ * - `gmax`: a Gigantamax form.
++ * - `alola`, `galar`, `hisui`: a regional form.
++ */
++export type FormKind = "mega" | "gmax" | "alola" | "galar" | "hisui"
++
++/** The kind of each form suffix a sprite name can end with. */
++const FORM_KINDS = {
++  mega: "mega",
++  "mega-x": "mega",
++  "mega-y": "mega",
++  gmax: "gmax",
++  alola: "alola",
++  galar: "galar",
++  hisui: "hisui",
++} as const satisfies Record<string, FormKind>
++
++const FORM_SUFFIX = /-(mega(?:-[xy])?|gmax|alola|galar|hisui)$/
++
++const isFormSuffix = (suffix: string): suffix is keyof typeof FORM_KINDS => Object.hasOwn(FORM_KINDS, suffix)
++
++/** What a sprite name is: its species, the form (if any) and the species' National Dex number. */
++export function spriteInfo(name: string) {
++  const match = name.match(FORM_SUFFIX)
++  const base = match ? name.slice(0, match.index) : name
++  const suffix = match?.[1]
++  // A suffix counts as a form only when its species is a sprite too.
++  const form = suffix && isFormSuffix(suffix) && SPRITES.has(base) ? suffix : undefined
++  const species = form ? base : name
++
++  const dex = DEX[species] ?? Number.MAX_SAFE_INTEGER
++
++  return {
++    species,
++    form,
++    kind: form ? FORM_KINDS[form] : undefined,
++    dex,
++    gen: genOf(dex),
++  }
++}
++
++/** The last National Dex number of each generation; Hisui's #899-905 (Legends: Arceus) count as Gen 8. */
++const GEN_LAST = [151, 251, 386, 493, 649, 721, 809, 905, 1025]
++
++/** The generations, 1 to 9. */
++export const GENS = GEN_LAST.map((_, i) => i + 1)
++
++/** A National Dex number's generation, 1-9; undefined for a species the manifest does not list. */
++function genOf(dex: number) {
++  const index = GEN_LAST.findIndex((last) => dex <= last)
++
++  return index >= 0 ? index + 1 : undefined
++}
++
++/** Every sprite in National Dex order, each species followed by its forms. */
++export const NAMES = [...SPRITES.keys()].toSorted((a, b) => {
++  const x = spriteInfo(a)
++  const y = spriteInfo(b)
++
++  return x.dex - y.dex || x.species.localeCompare(y.species) || Number(!!x.form) - Number(!!y.form) || a.localeCompare(b)
++})
++
++/** The forms of each species that has some, e.g. `charizard` → `charizard-gmax`, `charizard-mega-x`, `charizard-mega-y`. */
++export const FORMS: ReadonlyMap<string, readonly string[]> = new Map(
++  Object.entries(
++    NAMES.reduce<Record<string, string[]>>((byspecies, name) => {
++      const info = spriteInfo(name)
++
++      if (info.form) byspecies[info.species] = [...(byspecies[info.species] ?? []), name]
++
++      return byspecies
++    }, {}),
++  ),
++)
 +
 +const STARTERS = ["pikachu", "bulbasaur", "charmander", "squirtle", "eevee"]
 +
 +/** The partner a new install starts with: Pikachu when present, else the first sprite. */
 +export const DEFAULT_PARTNER = STARTERS.find((name) => SPRITES.has(name)) ?? NAMES[0]
 +
-+/** `mr-mime` → `Mr Mime`. */
-+export const displayName = (name: string) =>
++const words = (name: string) =>
 +  name
 +    .split("-")
 +    .filter(Boolean)
 +    .map((word) => word[0]!.toUpperCase() + word.slice(1))
 +    .join(" ")
++
++const REGIONAL = { alola: "Alolan", galar: "Galarian", hisui: "Hisuian" } as const
++
++/** `mr-mime` → `Mr Mime`, `charizard-mega-x` → `Mega Charizard X`, `meowth-galar` → `Galarian Meowth`. */
++export function displayName(name: string) {
++  const info = spriteInfo(name)
++  const species = words(info.species)
++
++  if (!info.form || !info.kind) return species
++
++  if (info.kind === "gmax") return `Gigantamax ${species}`
++
++  if (info.kind === "mega") return `Mega ${species}${info.form.length > 4 ? ` ${info.form.slice(5).toUpperCase()}` : ""}`
++
++  return `${REGIONAL[info.kind]} ${species}`
++}
 +
 +/** The localStorage key of the chosen partner; the desktop loading screen reads it too. */
 +export const PARTNER_KEY = "puxcode.partner"
@@ -2749,10 +3348,10 @@ index 0000000..3beb290
 +export const randomName = () => NAMES[Math.floor(Math.random() * NAMES.length)]
 diff --git a/packages/gui-plugins/src/pokemon/style.ts b/packages/gui-plugins/src/pokemon/style.ts
 new file mode 100644
-index 0000000..80a1886
+index 0000000..bb9f494
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/style.ts
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,698 @@
 +import fontUrl from "./font/PixelifySans.ttf?url"
 +
 +/**
@@ -2786,6 +3385,22 @@ index 0000000..80a1886
 +  letter-spacing: 0.02em;
 +  /* Pixelify Sans's "fi" ligature reads as an "A" ("Anish"); spell every letter out. */
 +  font-variant-ligatures: none;
++}
++
++/* Usage and workflow panels: everything in pixel type, labels and figures alike (see the font-mono rule below). */
++[data-pux-panel] {
++  font-family: var(--pux-pixel);
++  letter-spacing: 0.02em;
++  font-variant-ligatures: none;
++}
++
++/*
++ * The text utilities (text-12-medium and friends) set the sans font themselves, so they need the pixel font back,
++ * figures inside font-mono rows included. Raw JSON in <pre> keeps its monospace font.
++ */
++[data-pux-panel] :is([class*="text-12-"], [class*="text-13-"], [class*="text-14-"]):not(pre, pre *) {
++  font-family: var(--pux-pixel);
++  letter-spacing: 0.02em;
 +}
 +
 +/* Your messages: a white RPG text box with a hard border and a stepped shadow. */
@@ -2851,6 +3466,18 @@ index 0000000..80a1886
 +  image-rendering: pixelated;
 +  animation: pux-hop 2.4s steps(6) infinite;
 +  pointer-events: none;
++}
++
++/*
++ * Figures in PuxCode's own panels (the usage bar and dialog, the workflow panel and dialog) set font-mono for aligned
++ * digits, which drew them in the monospace font beside pixel labels. Draw them in the pixel type like the rest of the
++ * chrome; raw JSON in <pre> keeps the monospace font so it stays readable.
++ */
++[data-pux-panel] .font-mono:not(pre),
++[role="dialog"]:has([data-pux-panel]) .font-mono:not(pre) {
++  font-family: var(--pux-pixel);
++  letter-spacing: 0.02em;
++  font-variant-ligatures: none;
 +}
 +
 +/* Square corners on the panels and menus that frame the work. */
@@ -2993,7 +3620,7 @@ index 0000000..80a1886
 +[data-slot="pux-pets-list"] {
 +  display: flex;
 +  gap: 10px;
-+  min-height: 84px;
++  min-height: 106px;
 +  padding: 8px 8px 6px 0;
 +  overflow-x: auto;
 +  overflow-y: hidden;
@@ -3013,25 +3640,31 @@ index 0000000..80a1886
 +  flex: none;
 +  flex-direction: column;
 +  align-items: center;
-+  width: 64px;
-+  height: 70px;
-+  padding: 4px 3px 3px;
++  width: 84px;
++  height: 92px;
++  padding: 6px 4px 4px;
 +  border: 2px solid var(--pux-ink);
 +  box-shadow: 3px 3px 0 0 color-mix(in srgb, var(--text-strong) 22%, transparent);
 +
 +  img {
-+    width: 40px;
-+    height: 40px;
++    width: 44px;
++    height: 44px;
 +    object-fit: contain;
 +  }
 +
++  /* Up to two lines, so "Gigantamax Venusaur" reads in full instead of "Giganta…". */
 +  span {
++    display: -webkit-box;
 +    width: 100%;
++    margin-top: 4px;
 +    overflow: hidden;
-+    text-overflow: ellipsis;
-+    white-space: nowrap;
++    -webkit-box-orient: vertical;
++    -webkit-line-clamp: 2;
++    overflow-wrap: anywhere;
 +    text-align: center;
-+    font-size: 11px;
++    font-family: var(--pux-pixel);
++    font-size: 10px;
++    line-height: 12px;
 +    color: var(--text-base);
 +  }
 +}
@@ -3039,7 +3672,7 @@ index 0000000..80a1886
 +[data-slot="pux-sprite-grid"][data-adding] > button:not(:disabled):hover::after {
 +  content: "+";
 +  position: absolute;
-+  top: 2px;
++  bottom: 30px;
 +  right: 2px;
 +  width: 16px;
 +  height: 16px;
@@ -3086,6 +3719,297 @@ index 0000000..80a1886
 +  }
 +}
 +
++/* The sprite picker's filters: pixel toggles, the pressed one filled. */
++[data-slot="pux-sprite-filter"] {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  padding: 2px 8px;
++  border: 2px solid var(--pux-ink);
++  background: transparent;
++  font-family: var(--pux-pixel);
++  font-size: 12px;
++  color: var(--pux-ink);
++  cursor: pointer;
++
++  span {
++    opacity: 0.6;
++  }
++  &[aria-pressed="true"] {
++    background: var(--pux-ink);
++    color: var(--v2-background-bg-base, #1d1f24);
++  }
++}
++
++[data-slot="pux-sprite-filter-label"] {
++  min-width: 52px;
++  font-family: var(--pux-pixel);
++  font-size: 12px;
++  color: var(--text-weak);
++}
++[data-slot="pux-sprite-filter"]:disabled {
++  opacity: 0.35;
++  cursor: not-allowed;
++}
++
++/* Picker cards leave a row at the top for the dex number and the form tag, so neither covers the sprite. */
++[data-slot="pux-sprite-grid"] > button {
++  padding-top: 18px;
++}
++/* A card's name: pixel type, up to two lines, so long names ("Mega Charizard X", "Gigantamax Venusaur") read in full. */
++[data-slot="pux-sprite-name"] {
++  display: -webkit-box;
++  width: 100%;
++  min-height: 26px;
++  overflow: hidden;
++  -webkit-box-orient: vertical;
++  -webkit-line-clamp: 2;
++  overflow-wrap: anywhere;
++  text-align: center;
++  font-family: var(--pux-pixel);
++  font-size: 11px;
++  line-height: 13px;
++  color: var(--text-base);
++}
++
++/* A card's National Dex number, and a pixel tag for each kind of form, colored by kind. */
++[data-slot="pux-sprite-dex"] {
++  position: absolute;
++  top: 2px;
++  left: 4px;
++  font-family: var(--pux-pixel);
++  font-size: 10px;
++  color: var(--text-weak);
++}
++[data-slot="pux-form-badge"] {
++  position: absolute;
++  top: 2px;
++  right: 2px;
++  padding: 0 3px;
++  border: 2px solid var(--pux-ink);
++  font-family: var(--pux-pixel);
++  font-size: 9px;
++  line-height: 12px;
++  color: #fff;
++  background: #6b7280;
++
++  &[data-kind="mega"] { background: #9b3fb5; }
++  &[data-kind="gmax"] { background: #d6204e; }
++  &[data-kind="alola"] { background: #1f9a7a; }
++  &[data-kind="galar"] { background: #3b6fd6; }
++  &[data-kind="hisui"] { background: #8a6a3a; }
++}
++
++/*
++ * Dynamax: wherever the partner appears (beside answers, beside "Thinking", above the wordmark), it grows and glows
++ * red, pulsing; Gigantamax glows a deeper magenta. Set on the root while it lasts (transform.tsx).
++ */
++:root[data-pux-dynamax] {
++  --pux-dmax-glow: #ff2a4d;
++
++  [data-slot="session-turn-assistant-content"]:has(> [data-component="text-part"])::before,
++  [data-component="session-working"]::before,
++  [data-slot="wordmark-box"]::after {
++    transform-origin: 50% 100%;
++    scale: 1.45;
++    filter: drop-shadow(0 0 0 var(--pux-dmax-glow)) drop-shadow(0 0 4px var(--pux-dmax-glow));
++    animation:
++      pux-bob 1.6s steps(4) infinite,
++      pux-dmax-pulse 1.2s steps(3) infinite;
++  }
++  [data-slot="session-turn-assistant-content"]:has(> [data-component="text-part"]) {
++    min-height: 68px;
++  }
++}
++:root[data-pux-dynamax="gmax"] {
++  --pux-dmax-glow: #e0247a;
++}
++
++@keyframes pux-dmax-pulse {
++  0%, 100% { filter: drop-shadow(0 0 0 var(--pux-dmax-glow)) drop-shadow(0 0 3px var(--pux-dmax-glow)); }
++  50% { filter: drop-shadow(0 0 0 var(--pux-dmax-glow)) drop-shadow(0 0 8px var(--pux-dmax-glow)); }
++}
++
++/*
++ * The transformation scene (transform.tsx): a pixel card over everything. The old form flickers as a white silhouette,
++ * a ring of pixels bursts, and the new form pops in; the first line gives way to the second halfway. Mega bursts in
++ * rainbow colors, Dynamax and Gigantamax in red, a revert in grey.
++ */
++[data-slot="pux-scene"] {
++  --pux-burst-a: #ff4b2b;
++  --pux-burst-b: #ffd23f;
++  --pux-burst-c: #5cc46a;
++  --pux-burst-d: #6b9bff;
++  position: fixed;
++  inset: 0;
++  z-index: 60;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  pointer-events: none;
++  animation: pux-scene-life 2.2s steps(1, end) both;
++
++  &:is([data-kind="dynamax"], [data-kind="gmax"]) {
++    --pux-burst-a: #ff2a4d;
++    --pux-burst-b: #e0247a;
++    --pux-burst-c: #ff7a9a;
++    --pux-burst-d: #b0103a;
++  }
++  &[data-kind="revert"] {
++    --pux-burst-a: #9a9da5;
++    --pux-burst-b: #c9ccd2;
++    --pux-burst-c: #7d7a75;
++    --pux-burst-d: #c9ccd2;
++  }
++}
++[data-slot="pux-scene-card"] {
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  min-width: 300px;
++  padding: 18px 28px 16px;
++  border: 3px solid var(--pux-ink);
++  background: var(--v2-background-bg-base, #1d1f24);
++  box-shadow: 6px 6px 0 0 color-mix(in srgb, var(--text-strong) 22%, transparent);
++  font-family: var(--pux-pixel);
++  font-variant-ligatures: none;
++  color: var(--pux-ink);
++  animation: pux-scene-in 300ms steps(3) both;
++}
++[data-slot="pux-scene-stage"] {
++  position: relative;
++  width: 160px;
++  height: 150px;
++
++  img {
++    position: absolute;
++    inset: 0;
++    margin: auto;
++    width: 128px;
++    height: 128px;
++    object-fit: contain;
++    image-rendering: pixelated;
++  }
++}
++[data-slot="pux-scene-from"] {
++  animation: pux-scene-flicker 1.2s steps(1, end) both;
++}
++[data-slot="pux-scene-to"] {
++  opacity: 0;
++  animation: pux-scene-pop 0.5s steps(4) 1.2s both;
++}
++[data-slot="pux-scene"]:is([data-kind="dynamax"], [data-kind="gmax"]) [data-slot="pux-scene-to"] {
++  animation: pux-scene-grow 0.6s steps(4) 1.2s both;
++  filter: drop-shadow(0 0 0 #ff2a4d) drop-shadow(0 0 6px #ff2a4d);
++}
++/* Eight pixels around the middle, flying out: one square and seven shadows. */
++[data-slot="pux-scene-burst"] {
++  position: absolute;
++  top: 50%;
++  left: 50%;
++  width: 8px;
++  height: 8px;
++  margin: -4px 0 0 -4px;
++  opacity: 0;
++  background: var(--pux-burst-a);
++  box-shadow:
++    0 -40px 0 var(--pux-burst-b),
++    28px -28px 0 var(--pux-burst-c),
++    40px 0 0 var(--pux-burst-d),
++    28px 28px 0 var(--pux-burst-a),
++    0 40px 0 var(--pux-burst-b),
++    -28px 28px 0 var(--pux-burst-c),
++    -40px 0 0 var(--pux-burst-d),
++    -28px -28px 0 var(--pux-burst-a);
++  animation: pux-scene-burst 0.6s steps(4) 0.95s both;
++}
++/* The two lines share one grid cell; the first gives way to the second as the new form appears. */
++[data-slot="pux-scene-lines"] {
++  display: grid;
++  place-items: center;
++  margin-top: 6px;
++  text-align: center;
++
++  > * {
++    grid-area: 1 / 1;
++  }
++}
++[data-slot="pux-scene-before"] {
++  font-size: 16px;
++  animation: pux-scene-hide 1.25s steps(1, end) both;
++}
++[data-slot="pux-scene-after"] {
++  font-size: 20px;
++  visibility: hidden;
++  animation: pux-scene-show 1.25s steps(1, end) both;
++}
++
++@keyframes pux-scene-life {
++  0%, 90% { opacity: 1; }
++  100% { opacity: 0; }
++}
++@keyframes pux-scene-in {
++  from { transform: translateY(12px); opacity: 0; }
++  to { transform: translateY(0); opacity: 1; }
++}
++/* Normal, white silhouette, normal… faster and faster, then gone. */
++@keyframes pux-scene-flicker {
++  0% { filter: none; }
++  15% { filter: brightness(0) invert(1); }
++  30% { filter: none; }
++  42% { filter: brightness(0) invert(1); }
++  54% { filter: none; }
++  63% { filter: brightness(0) invert(1); }
++  72% { filter: none; }
++  80% { filter: brightness(0) invert(1); }
++  88% { filter: brightness(0) invert(1); opacity: 1; }
++  100% { filter: brightness(0) invert(1); opacity: 0; }
++}
++@keyframes pux-scene-pop {
++  0% { opacity: 1; transform: scale(0.4); filter: brightness(0) invert(1); }
++  50% { opacity: 1; transform: scale(1.15); filter: none; }
++  100% { opacity: 1; transform: scale(1); filter: none; }
++}
++@keyframes pux-scene-grow {
++  0% { opacity: 1; transform: scale(0.6); }
++  60% { opacity: 1; transform: scale(1.5); }
++  100% { opacity: 1; transform: scale(1.3); }
++}
++@keyframes pux-scene-burst {
++  0% { opacity: 1; transform: scale(0.3); }
++  70% { opacity: 1; transform: scale(1.6); }
++  100% { opacity: 0; transform: scale(2); }
++}
++@keyframes pux-scene-hide {
++  0% { visibility: visible; }
++  100% { visibility: hidden; }
++}
++@keyframes pux-scene-show {
++  0% { visibility: hidden; }
++  100% { visibility: visible; }
++}
++
++/* Reduce motion: On skips the flicker and burst and shows the new form at once. */
++:root[data-motion-setting="on"] {
++  [data-slot="pux-scene"] *,
++  [data-slot="pux-scene"] {
++    animation: none;
++  }
++  [data-slot="pux-scene-from"],
++  [data-slot="pux-scene-burst"] {
++    display: none;
++  }
++  [data-slot="pux-scene-before"] {
++    visibility: hidden;
++  }
++  [data-slot="pux-scene-to"] {
++    opacity: 1;
++  }
++  [data-slot="pux-scene-after"] {
++    visibility: visible;
++  }
++}
++
 +@keyframes pux-hop {
 +  0%, 60%, 100% { transform: translateY(0); }
 +  70% { transform: translateY(-14px); }
@@ -3126,25 +4050,198 @@ index 0000000..80a1886
 +  }
 +}
 +`
+diff --git a/packages/gui-plugins/src/pokemon/transform.tsx b/packages/gui-plugins/src/pokemon/transform.tsx
+new file mode 100644
+index 0000000..60708fa
+--- /dev/null
++++ b/packages/gui-plugins/src/pokemon/transform.tsx
+@@ -0,0 +1,168 @@
++import { createSignal, onCleanup, Show, type Accessor } from "solid-js"
++import { Portal } from "solid-js/web"
++import { createKeyed } from "@opencode/plugin/gui"
++import { displayName, FORMS, spriteInfo, SPRITES } from "./sprites"
++
++const MEGA_KEY = "puxcode.partner.mega"
++/** Dynamax lasts this many of the agent's turns, as it lasts three turns in battle. */
++
++export const DYNAMAX_TURNS = 3
++/** How long the transformation scene plays, in ms. */
++
++const SCENE_MS = 2200
++
++export type SceneKind = "mega" | "gmax" | "dynamax" | "revert"
++
++/** The scene's two lines, by kind, filled in with the partner's and the form's shown names. */
++export type SceneText = (line: "before" | "after", kind: SceneKind, name: string, form: string) => string
++
++/** One transformation scene: the sprite before, the sprite after, and the two lines shown. */
++export interface Scene {
++  readonly id: number
++  readonly kind: SceneKind
++  readonly from: string
++  readonly to: string
++  readonly before: string
++  readonly after: string
++}
++
++/**
++ * The partner's battle forms: Mega Evolution (kept until reverted or the partner changes) and Dynamax, which becomes
++ * Gigantamax for species with a G-Max form and lasts DYNAMAX_TURNS of the agent's turns. A turn ends when the
++ * "Working"/"Thinking" status line goes away. Each change plays a short pixel scene.
++ */
++export function createPartnerForms(partner: Accessor<string>, text: SceneText) {
++  const species = () => spriteInfo(partner()).species
++  // A partner picked as a form (Mega Charizard X itself) has no further forms to change into.
++  const forms = () => (spriteInfo(partner()).form ? [] : (FORMS.get(species()) ?? []))
++  const megas = () => forms().filter((name) => spriteInfo(name).kind === "mega")
++  const gmax = () => forms().find((name) => spriteInfo(name).kind === "gmax")
++
++  const [mega, setMega] = createSignal(readMega(partner()))
++  const [turns, setTurns] = createSignal(0)
++  const [scene, setScene] = createSignal<Scene>()
++  let sceneId = 0
++
++  // The sprite the partner shows now.
++  const shown = () => (turns() > 0 ? (gmax() ?? partner()) : (mega() ?? partner()))
++
++  const play = (kind: SceneKind, from: string, to: string) => {
++    const id = ++sceneId
++    const before = text("before", kind, displayName(from), displayName(to))
++    const after = text("after", kind, displayName(from), displayName(to))
++    setScene({ id, kind, from, to, before, after })
++    setTimeout(() => setScene((current) => (current?.id === id ? undefined : current)), SCENE_MS)
++  }
++
++  const megaEvolve = (form: string) => {
++    if (!megas().includes(form) || turns() > 0) return
++    play("mega", partner(), form)
++    setMega(form)
++    writeMega(form)
++  }
++
++  const dynamax = () => {
++    if (mega() || turns() > 0) return
++    const to = gmax()
++    play(to ? "gmax" : "dynamax", partner(), to ?? partner())
++    setTurns(DYNAMAX_TURNS)
++  }
++
++  const revert = () => {
++    const from = shown()
++
++    if (from === partner() && turns() === 0) return
++    play("revert", from, partner())
++    setMega(undefined)
++    writeMega(undefined)
++    setTurns(0)
++  }
++
++  /** A new partner starts in its base form. */
++  const reset = () => {
++    setMega(undefined)
++    writeMega(undefined)
++    setTurns(0)
++  }
++
++  // Dynamax counts the agent's turns off the status line the pixel theme already styles; it only polls while active.
++  createKeyed(
++    () => turns() > 0,
++    (active) => {
++      if (!active) return
++      document.documentElement.dataset.puxDynamax = gmax() ? "gmax" : "dynamax"
++      let working = false
++
++      const timer = setInterval(() => {
++        const now = !!document.querySelector('[data-component="session-working"]')
++
++        if (working && !now) {
++          const left = turns() - 1
++
++          if (left <= 0) {
++            revert()
++
++            return
++          }
++
++          setTurns(left)
++        }
++
++        working = now
++      }, 400)
++
++      onCleanup(() => {
++        clearInterval(timer)
++        delete document.documentElement.dataset.puxDynamax
++      })
++    },
++  )
++
++  return { shown, megas, gmax, mega, turns, scene, megaEvolve, dynamax, revert, reset }
++}
++
++// localStorage throws where storage is blocked; the form then lasts only for this run.
++function readMega(partner: string) {
++  try {
++    const stored = localStorage.getItem(MEGA_KEY)
++    const info = stored ? spriteInfo(stored) : undefined
++
++    return stored && info?.kind === "mega" && info.species === partner && SPRITES.has(stored) ? stored : undefined
++  } catch {
++    return undefined
++  }
++}
++
++function writeMega(form: string | undefined) {
++  try {
++    if (form) localStorage.setItem(MEGA_KEY, form)
++    else localStorage.removeItem(MEGA_KEY)
++  } catch {
++    // Blocked storage: keep the form for this run only.
++  }
++}
++
++/** The transformation scene: a pixel card in the middle of the window, over everything, ignoring the pointer. */
++export function TransformScene(props: { scene: Accessor<Scene | undefined> }) {
++  return (
++    <Show when={props.scene()} keyed>
++      {(scene) => (
++        <Portal>
++          <div data-slot="pux-scene" data-kind={scene.kind} aria-live="polite">
++            <div data-slot="pux-scene-card">
++              <div data-slot="pux-scene-stage">
++                <div data-slot="pux-scene-burst" />
++                <img data-slot="pux-scene-from" src={SPRITES.get(scene.from)} alt="" />
++                <img data-slot="pux-scene-to" src={SPRITES.get(scene.to)} alt="" />
++              </div>
++              <div data-slot="pux-scene-lines">
++                <div data-slot="pux-scene-before">{scene.before}</div>
++                <div data-slot="pux-scene-after">{scene.after}</div>
++              </div>
++            </div>
++          </div>
++        </Portal>
++      )}
++    </Show>
++  )
++}
 diff --git a/packages/gui-plugins/src/pokemon/trim.ts b/packages/gui-plugins/src/pokemon/trim.ts
 new file mode 100644
-index 0000000..a5d15e3
+index 0000000..ebe7cce
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/trim.ts
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,86 @@
 +import { createSignal } from "solid-js"
-+
-+const cache = new Map<string, Promise<string>>()
 +
 +/**
 + * A sprite cropped to its visible pixels, as a data URL; the original URL when it cannot be read. The pokimg sprites
 + * sit in square frames with uneven transparent margins, so uncropped ones stand at different heights and sizes on the
 + * same ground. Cropped, every pet's feet touch the ground and each fills its box the same way.
 + */
-+export function trimSprite(url: string): Promise<string> {
++function trimSprite(url: string, cache: Map<string, Promise<string>>): Promise<string> {
 +  const cached = cache.get(url)
 +
 +  if (cached) return cached
++
 +  const trimmed = new Promise<string>((resolve) => {
 +    const img = new Image()
 +    img.decoding = "async"
@@ -3168,9 +4265,13 @@ index 0000000..a5d15e3
 +        for (let y = 0; y < h; y++)
 +          for (let x = 0; x < w; x++) {
 +            if (data[(y * w + x) * 4 + 3]! <= 16) continue
++
 +            if (x < x0) x0 = x
++
 +            if (x > x1) x1 = x
++
 +            if (y < y0) y0 = y
++
 +            if (y > y1) y1 = y
 +          }
 +
@@ -3185,38 +4286,55 @@ index 0000000..a5d15e3
 +        resolve(url)
 +      }
 +    }
++
 +    img.src = url
 +  })
++
 +  cache.set(url, trimmed)
 +
 +  return trimmed
 +}
 +
-+/** The cropped sprite for a URL once it is ready (undefined until then), as a signal. */
-+export function createTrimmed(url: string | undefined) {
-+  const [src, setSrc] = createSignal<string>()
++/**
++ * A cropper that remembers each sprite it cropped for as long as its owner (a component) lives, so many pets of one
++ * species crop it once. Each call returns a signal that stays undefined until that crop is ready.
++ */
++export function createSpriteTrimmer() {
++  const cache = new Map<string, Promise<string>>()
 +
-+  if (url) void trimSprite(url).then(setSrc)
++  /** The cropped sprite's data URL (the original URL when it cannot be read). */
++  const load = (url: string) => trimSprite(url, cache)
 +
-+  return src
++  /** The cropped sprite as a signal, for rendering. */
++  const signal = (url: string | undefined) => {
++    const [src, setSrc] = createSignal<string>()
++
++    if (url) void load(url).then(setSrc)
++
++    return src
++  }
++
++  return { load, signal }
 +}
 diff --git a/packages/gui-plugins/src/pokemon/walkers.tsx b/packages/gui-plugins/src/pokemon/walkers.tsx
 new file mode 100644
-index 0000000..bcec2eb
+index 0000000..1df1b12
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/walkers.tsx
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,142 @@
 +import { createSignal, For, onCleanup, Show } from "solid-js"
 +import { Portal } from "solid-js/web"
 +import { usePlugin } from "@opencode/plugin/gui"
 +import type definition from "./index"
 +import { createPen, petNames, petsShown, removePetAt } from "./pen"
 +import { displayName, SPRITES } from "./sprites"
-+import { createTrimmed } from "./trim"
++import { createSpriteTrimmer } from "./trim"
 +
 +/** Small sprites, so they read as tiny walkers on the chat box. */
 +const SIZE = 32
++
 +const HOP = [0, 3, 6, 7, 6, 3, 0, 1, 0]
++
 +/** Room above the sprites for a speech bubble. */
 +const HEADROOM = 26
 +
@@ -3245,16 +4363,20 @@ index 0000000..bcec2eb
 +    if (r.width > 0 && r.bottom <= box.top + 6 && r.bottom > box.top - 64 && r.left < box.right)
 +      start = Math.max(start, r.right + 12)
 +  }
++
 +  const end = box.right - 12
 +
-+  if (end - start < SIZE * 3) return undefined
++  // shortcut: the pills can fill the whole row and leave no gap; then the pets walk the full top edge, in front of the pills.
++  if (end - start < SIZE * 2) start = box.left + 12
++
++  if (end - start < SIZE * 2) return undefined
 +
 +  return { left: Math.round(start), top: Math.round(box.top), width: Math.round(end - start) }
 +}
 +
 +/** A pet's sprite, cropped to its pixels so its feet rest on the ground; hidden until the crop is ready. */
-+function Sprite(props: { name: string; transform: string }) {
-+  const src = createTrimmed(SPRITES.get(props.name))
++function Sprite(props: { name: string; transform: string; trim: ReturnType<typeof createSpriteTrimmer> }) {
++  const src = props.trim.signal(SPRITES.get(props.name))
 +
 +  return (
 +    <img
@@ -3278,6 +4400,8 @@ index 0000000..bcec2eb
 +  const ctx = usePlugin<typeof definition>()
 +  const [ground, setGround] = createSignal<Ground | undefined>(undefined, { equals: same })
 +  const names = () => (petsShown() ? petNames() : [])
++  const trim = createSpriteTrimmer()
++
 +  const pen = createPen({
 +    names,
 +    width: () => ground()?.width ?? 0,
@@ -3328,6 +4452,7 @@ index 0000000..bcec2eb
 +                  <Show when={pet.bubble}>{(text) => <span data-slot="pux-pet-bubble">{text()}</span>}</Show>
 +                  <Sprite
 +                    name={pet.name}
++                    trim={trim}
 +                    transform={`scale(${(pet.dir === 1 ? -1 : 1) * pet.scale[0]}, ${pet.scale[1]})`}
 +                  />
 +                </button>
@@ -3389,12 +4514,13 @@ index 8043466..9b851b8 100644
    const runPromise = Effect.runPromiseWith(context)
 diff --git a/packages/gui-plugins/src/usage/bar.tsx b/packages/gui-plugins/src/usage/bar.tsx
 new file mode 100644
-index 0000000..f6d43fb
+index 0000000..e67e401
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/bar.tsx
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,258 @@
 +import { createSignal, For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
++import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 +import { Icon } from "@opencode/ui/icon"
 +import { IconButton } from "@opencode/ui/icon-button"
 +import { Tooltip } from "@opencode/ui/tooltip"
@@ -3404,19 +4530,25 @@ index 0000000..f6d43fb
 +
 +function barFillClass(status: "ok" | "warn" | "low" | "offline" | "muted") {
 +  if (status === "low" || status === "offline") return "bg-[#e5484d]"
++
 +  if (status === "warn") return "bg-[#f5a524]"
++
 +  if (status === "muted") return "bg-text-weak/40"
++
 +  return "bg-[#30a46c]"
 +}
 +
 +function dotClass(status: "ok" | "warn" | "low" | "offline") {
 +  if (status === "low" || status === "offline") return "bg-[#e5484d]"
++
 +  if (status === "warn") return "bg-[#f5a524]"
++
 +  return "bg-[#30a46c]"
 +}
 +
 +function formatTime(ts: number): string {
 +  if (!ts) return ""
++
 +  try {
 +    return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
 +  } catch {
@@ -3424,48 +4556,42 @@ index 0000000..f6d43fb
 +  }
 +}
 +
-+export function UsagePopoverContent(props: {
-+  state: ProviderUsageState
-+  barVisible: boolean
++export function UsageDialog(props: {
++  state: () => ProviderUsageState
++  barVisible: () => boolean
 +  onToggleBar: () => void
 +  onRefresh: () => void
-+  onClose?: () => void
 +}) {
 +  const ctx = usePlugin<typeof definition>()
 +
 +  return (
-+    <div class="flex max-h-[min(65vh,480px)] min-w-[320px] max-w-[400px] flex-col gap-2 overflow-hidden p-2">
-+      <div class="flex shrink-0 items-center justify-between gap-2">
-+        <div class="text-12-medium text-text-weak">
-+          <Show when={props.state.updatedAt > 0} fallback={ctx.t("bar.empty")}>
-+            {ctx.t("bar.updated", { time: formatTime(props.state.updatedAt) })}
-+          </Show>
-+        </div>
-+        <div class="flex items-center gap-1">
-+          <Button size="small" variant="ghost" icon="refresh" onClick={() => props.onRefresh()}>
-+            {ctx.t("bar.refresh")}
-+          </Button>
-+        </div>
-+      </div>
-+
-+      <div class="min-h-0 flex-1 overflow-y-auto pr-1">
-+        <Show
-+          when={props.state.providers.length > 0}
-+          fallback={<div class="py-3 text-center text-12-regular text-text-weak">{ctx.t("bar.empty")}</div>}
-+        >
-+          <div class="flex flex-col gap-2">
-+            <For each={props.state.providers}>
++    <Dialog size="large">
++      <DialogHeader>
++        <DialogTitleGroup
++          title={ctx.t("pill.title")}
++          description={
++            props.state().updatedAt > 0
++              ? <span class="font-mono">{ctx.t("bar.updated", { time: formatTime(props.state().updatedAt) })}</span>
++              : ctx.t("bar.empty")
++          }
++        />
++      </DialogHeader>
++      <DialogBody>
++        <div data-pux-panel="usage" class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 pb-1 pe-1">
++          <Show
++            when={props.state().providers.length > 0}
++            fallback={<div class="py-6 text-center text-13-regular text-text-weak">{ctx.t("bar.empty")}</div>}
++          >
++            <For each={props.state().providers}>
 +              {(item) => (
-+                <div class="flex flex-col gap-1.5 rounded-lg border border-border-weak-base bg-surface-base/60 p-2">
-+                  <div class="flex items-center justify-between gap-2">
-+                    <div class="flex min-w-0 items-center gap-1.5">
-+                      <span class={`size-2 shrink-0 rounded-full ${dotClass(item.status)}`} />
-+                      <span class="truncate text-13-medium text-text-strong">{item.name}</span>
-+                      <span class="shrink-0 rounded bg-surface-raised-base px-1.5 py-0.5 text-[10px] font-medium text-text-weak">
-+                        {item.badge}
-+                      </span>
-+                    </div>
-+                    <span class="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-text-strong">
++                <div class="flex flex-col gap-2 rounded-lg border border-border-weak-base bg-surface-base/60 p-3">
++                  <div class="flex items-center gap-2">
++                    <span class={`size-2 shrink-0 rounded-full ${dotClass(item.status)}`} />
++                    <span class="min-w-0 text-13-medium text-text-strong">{item.name}</span>
++                    <span class="shrink-0 rounded bg-surface-raised-base px-1.5 text-[11px] uppercase text-text-weak">
++                      {item.badge}
++                    </span>
++                    <span class="ms-auto text-right font-mono text-13-medium tabular-nums text-text-strong">
 +                      {item.summary}
 +                    </span>
 +                  </div>
@@ -3480,19 +4606,17 @@ index 0000000..f6d43fb
 +                  </Show>
 +
 +                  <Show when={item.resetDate}>
-+                    {(date) => (
-+                      <div class="text-[11px] text-text-weak">{ctx.t("bar.reset", { date: date() })}</div>
-+                    )}
++                    {(date) => <div class="font-mono text-[11px] text-text-weak">{ctx.t("bar.reset", { date: date() })}</div>}
 +                  </Show>
 +
 +                  <Show when={item.metrics.length > 0}>
-+                    <div class="mt-0.5 flex flex-col gap-1 border-t border-border-weak-base/70 pt-1.5">
++                    <div class="flex flex-col gap-1.5 border-t border-border-weak-base pt-2">
 +                      <For each={item.metrics}>
 +                        {(metric) => (
-+                          <div class="flex flex-col gap-0.5">
-+                            <div class="flex items-center justify-between gap-2 text-[11px]">
-+                              <span class="truncate text-text-weak">{metric.label}</span>
-+                              <span class="max-w-[200px] truncate font-mono tabular-nums text-text-base">{metric.value}</span>
++                          <div class="flex flex-col gap-1">
++                            <div class="flex items-center justify-between gap-3 text-[11px]">
++                              <span class="min-w-0 text-text-weak">{metric.label}</span>
++                              <span class="shrink-0 font-mono tabular-nums text-text-base">{metric.value}</span>
 +                            </div>
 +                            <Show when={metric.percent !== null}>
 +                              <div class="h-1 w-full overflow-hidden rounded-full bg-surface-raised-base">
@@ -3510,24 +4634,18 @@ index 0000000..f6d43fb
 +                </div>
 +              )}
 +            </For>
-+          </div>
-+        </Show>
-+      </div>
-+
-+      <div class="flex shrink-0 items-center justify-end border-t border-border-weak-base pt-2">
-+        <Button
-+          size="small"
-+          variant="outline"
-+          class="w-full"
-+          onClick={() => {
-+            props.onToggleBar()
-+            props.onClose?.()
-+          }}
-+        >
-+          {props.barVisible ? ctx.t("bar.hide") : ctx.t("bar.show")}
++          </Show>
++        </div>
++      </DialogBody>
++      <DialogFooter>
++        <Button variant="ghost" icon="refresh" onClick={() => props.onRefresh()}>
++          {ctx.t("bar.refresh")}
 +        </Button>
-+      </div>
-+    </div>
++        <Button variant="outline" onClick={() => props.onToggleBar()}>
++          {props.barVisible() ? ctx.t("bar.hide") : ctx.t("bar.show")}
++        </Button>
++      </DialogFooter>
++    </Dialog>
 +  )
 +}
 +
@@ -3540,18 +4658,15 @@ index 0000000..f6d43fb
 +        type="button"
 +        onClick={() => props.onClick()}
 +        classList={{
-+          "flex min-w-0 shrink-0 items-center gap-2 rounded-md border px-2 py-0.5 text-left transition-colors": true,
++          "flex min-w-[200px] flex-1 items-center gap-2 rounded-md border px-2 py-0.5 text-left transition-colors": true,
 +          "border-border-weak-base bg-surface-raised-base/60 hover:bg-surface-raised-base": !props.expanded,
 +          "border-border-strong-base bg-surface-raised-base": props.expanded,
 +        }}
 +      >
 +        <span class={`size-1.5 shrink-0 rounded-full ${dotClass(props.item.status)}`} />
-+        <span class="max-w-[110px] truncate text-[11px] font-semibold text-text-strong">{props.item.name}</span>
-+        <span class="shrink-0 rounded bg-surface-base/80 px-1 py-px text-[9px] font-medium uppercase tracking-wide text-text-weak">
-+          {props.item.badge}
-+        </span>
++        <span class="min-w-0 flex-1 truncate text-[11px] font-semibold text-text-strong">{props.item.name}</span>
 +        <Show when={pct() !== null}>
-+          <div class="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-surface-base">
++          <div class="h-1.5 w-32 shrink-0 overflow-hidden rounded-full bg-surface-base">
 +            <div
 +              class={`h-full rounded-full transition-all duration-300 ${barFillClass(props.item.status)}`}
 +              style={{ width: `${Math.max(3, Math.min(100, pct() ?? 0))}%` }}
@@ -3577,7 +4692,7 @@ index 0000000..f6d43fb
 +  const selected = () => props.state.providers.find((p) => p.id === selectedId())
 +
 +  return (
-+    <aside
++    <aside data-pux-panel="usage"
 +      aria-label={ctx.t("aria.bar")}
 +      class="pointer-events-auto relative w-full shrink-0 border-t border-border-weak-base bg-background-base/95 px-2.5 py-1 text-text-strong"
 +    >
@@ -3587,14 +4702,7 @@ index 0000000..f6d43fb
 +            <div class="mb-1.5 flex items-center justify-between gap-2">
 +              <div class="flex items-center gap-2">
 +                <span class={`size-2 rounded-full ${dotClass(item().status)}`} />
-+                <span class="text-12-medium text-text-strong">
-+                  {item().name} ({item().badge})
-+                </span>
-+                <Show when={item().resetDate}>
-+                  {(date) => (
-+                    <span class="text-[11px] text-text-weak">· {ctx.t("bar.reset", { date: date() })}</span>
-+                  )}
-+                </Show>
++                <span class="text-12-medium text-text-strong">{item().name}</span>
 +              </div>
 +              <IconButton
 +                size="small"
@@ -3670,10 +4778,10 @@ index 0000000..f6d43fb
 +}
 diff --git a/packages/gui-plugins/src/usage/contract.ts b/packages/gui-plugins/src/usage/contract.ts
 new file mode 100644
-index 0000000..696c150
+index 0000000..ece07d9
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/contract.ts
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,46 @@
 +import { Schema } from "effect"
 +import { Ipc } from "@opencode/plugin/gui"
 +
@@ -3683,6 +4791,7 @@ index 0000000..696c150
 +  percent: Schema.NullOr(Schema.Number),
 +  tone: Schema.Literals(["ok", "warn", "low", "muted"]),
 +})
++
 +export type UsageMetric = typeof UsageMetric.Type
 +
 +export const ProviderUsageItem = Schema.Struct({
@@ -3698,12 +4807,14 @@ index 0000000..696c150
 +  resetDate: Schema.NullOr(Schema.String),
 +  metrics: Schema.Array(UsageMetric),
 +})
++
 +export type ProviderUsageItem = typeof ProviderUsageItem.Type
 +
 +export const ProviderUsageState = Schema.Struct({
 +  updatedAt: Schema.Number,
 +  providers: Schema.Array(ProviderUsageItem),
 +})
++
 +export type ProviderUsageState = typeof ProviderUsageState.Type
 +
 +/**
@@ -3738,33 +4849,12 @@ index 0000000..45c74e0
 +  "bar.reset": "Resets {{date}}",
 +  "bar.close": "Hide usage bar",
 +}
-diff --git a/packages/gui-plugins/src/usage/i18n/vi.ts b/packages/gui-plugins/src/usage/i18n/vi.ts
-new file mode 100644
-index 0000000..dff977f
---- /dev/null
-+++ b/packages/gui-plugins/src/usage/i18n/vi.ts
-@@ -0,0 +1,15 @@
-+export default {
-+  "aria.bar": "Thanh hạn mức các provider",
-+  "pill.label": "Usage",
-+  "pill.title": "Hạn mức & Usage các provider (Ctrl+Alt+U)",
-+  "command.title": "Hiện hoặc ẩn thanh Usage provider",
-+  "command.description": "Hiện hoặc ẩn thanh usage trực tiếp cho GitHub Copilot, FreeLLMAPI và các provider khác",
-+  "command.category": "Usage",
-+  "bar.show": "Hiện thanh usage ở đáy",
-+  "bar.hide": "Ẩn thanh usage ở đáy",
-+  "bar.refresh": "Làm mới usage",
-+  "bar.empty": "Chưa phát hiện provider nào đang chạy",
-+  "bar.updated": "Cập nhật {{time}}",
-+  "bar.reset": "Reset {{date}}",
-+  "bar.close": "Ẩn thanh usage",
-+}
 diff --git a/packages/gui-plugins/src/usage/index.ts b/packages/gui-plugins/src/usage/index.ts
 new file mode 100644
-index 0000000..a15b32a
+index 0000000..71f2019
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/index.ts
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,16 @@
 +import { builtinCatalog } from "@opencode/plugin/gui/builtin"
 +import { Schema } from "effect"
 +import { Plugin, Store } from "@opencode/plugin/gui"
@@ -3779,15 +4869,14 @@ index 0000000..a15b32a
 +  },
 +  i18n: builtinCatalog({
 +    en,
-+    vi: () => import("./i18n/vi"),
 +  }),
 +})
 diff --git a/packages/gui-plugins/src/usage/main.ts b/packages/gui-plugins/src/usage/main.ts
 new file mode 100644
-index 0000000..f86e173
+index 0000000..4acc19b
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/main.ts
-@@ -0,0 +1,774 @@
+@@ -0,0 +1,821 @@
 +import { execFile } from "node:child_process"
 +import fs from "node:fs"
 +import os from "node:os"
@@ -3816,10 +4905,15 @@ index 0000000..f86e173
 +
 +function fmtNum(v: number): string {
 +  if (!Number.isFinite(v)) return "0"
++
 +  if (v >= 1e9) return `${(v / 1e9).toFixed(1)}B`
++
 +  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`
++
 +  if (v >= 1e4) return `${(v / 1e3).toFixed(1)}K`
++
 +  if (v >= 1e3) return `${(v / 1e3).toFixed(1)}K`
++
 +  return String(Math.round(v))
 +}
 +
@@ -3829,14 +4923,18 @@ index 0000000..f86e173
 +
 +function toneForPercent(pct: number | null): "ok" | "warn" | "low" {
 +  if (pct === null) return "ok"
++
 +  if (pct <= 10) return "low"
++
 +  if (pct <= 30) return "warn"
++
 +  return "ok"
 +}
 +
 +function readJsonSafe(filePath: string): Record<string, unknown> {
 +  try {
 +    if (!fs.existsSync(filePath)) return {}
++
 +    return JSON.parse(fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "")) as Record<string, unknown>
 +  } catch {
 +    return {}
@@ -3851,6 +4949,7 @@ index 0000000..f86e173
 +  const home = os.homedir()
 +  const configHome = process.env.XDG_CONFIG_HOME?.trim() || path.join(home, ".config")
 +  const dataHome = process.env.XDG_DATA_HOME?.trim() || path.join(home, ".local", "share")
++
 +  return {
 +    configPath: path.join(configHome, "opencode", "opencode.json"),
 +    scriptsDir: path.join(configHome, "opencode", "scripts"),
@@ -3899,6 +4998,7 @@ index 0000000..f86e173
 +    let summary = `${modelsCount} models`
 +
 +    const prem = snaps.premium_interactions
++
 +    if (prem) {
 +      if (prem.unlimited) {
 +        primaryPercent = 100
@@ -3907,12 +5007,14 @@ index 0000000..f86e173
 +      } else {
 +        const rem = typeof prem.remaining === "number" ? prem.remaining : 0
 +        const ent = typeof prem.entitlement === "number" ? prem.entitlement : 0
++
 +        const pct =
 +          typeof prem.percent_remaining === "number"
 +            ? Math.max(0, Math.min(100, Math.round(prem.percent_remaining * 10) / 10))
 +            : ent > 0
 +              ? Math.max(0, Math.min(100, Math.round((rem / ent) * 1000) / 10))
 +              : 0
++
 +        primaryPercent = pct
 +        summary = `${fmtNum(rem)}/${fmtNum(ent)} (${pct}%)`
 +        metrics.push({
@@ -3926,7 +5028,9 @@ index 0000000..f86e173
 +
 +    for (const key of ["chat", "completions"]) {
 +      const snap = snaps[key]
++
 +      if (!snap) continue
++
 +      if (snap.unlimited) {
 +        metrics.push({ label: cap(key), value: "Unlimited", percent: 100, tone: "ok" })
 +      } else if (typeof snap.remaining === "number" && typeof snap.entitlement === "number" && snap.entitlement > 0) {
@@ -3941,7 +5045,9 @@ index 0000000..f86e173
 +    }
 +
 +    const detailParts = [`GitHub Copilot ${plan}`, `${modelsCount} models`]
++
 +    if (resetDate) detailParts.push(`Resets ${resetDate}`)
++
 +    if (snaps.chat?.unlimited) detailParts.push("Chat ∞")
 +
 +    return {
@@ -3979,6 +5085,7 @@ index 0000000..f86e173
 +
 +function readFreeLLMQuotaViaNode(scriptsDir: string): Promise<FreeLLMQuotaData | undefined> {
 +  const scriptPath = path.join(scriptsDir, "freellmapi-quota-data.mjs")
++
 +  if (!fs.existsSync(scriptPath)) return Promise.resolve(undefined)
 +  const fileUrl = pathToFileURL(scriptPath).href
 +  const code = `import(${JSON.stringify(fileUrl)}).then(m => console.log(JSON.stringify(m.collectQuota()))).catch(() => process.exit(1))`
@@ -3986,6 +5093,7 @@ index 0000000..f86e173
 +  return new Promise((resolve) => {
 +    execFile("node", ["--input-type=module", "-e", code], { timeout: 4000, windowsHide: true }, (err, stdout) => {
 +      if (err || !stdout.trim()) return resolve(undefined)
++
 +      try {
 +        resolve(JSON.parse(stdout.trim()) as FreeLLMQuotaData)
 +      } catch {
@@ -4004,14 +5112,17 @@ index 0000000..f86e173
 +    readFreeLLMQuotaViaNode(scriptsDir),
 +    (async () => {
 +      if (!apiKey) return undefined
++
 +      try {
 +        const res = await fetch(`${baseV1.replace(/\/+$/, "")}/models`, {
 +          headers: { Authorization: `Bearer ${apiKey}` },
 +          signal: AbortSignal.timeout(3500),
 +        })
++
 +        if (!res.ok) return undefined
 +        const body = (await res.json()) as { data?: Array<{ id: string; available?: boolean }> }
 +        const list = Array.isArray(body.data) ? body.data : []
++
 +        return {
 +          total: list.length,
 +          ready: list.filter((m) => m.available !== false).length,
@@ -4035,12 +5146,14 @@ index 0000000..f86e173
 +
 +  const totals = quotaData?.totals
 +  const tokensUsed24h = totals ? totals.tokensIn + totals.tokensOut : 0
++
 +  const summary =
 +    tokensUsed24h > 0
-+      ? `${modelsReady}/${modelsTotal} ready · ${fmtNum(tokensUsed24h)} tok/24h`
-+      : `${modelsReady}/${modelsTotal} models ready`
++      ? `${modelsReady}/${modelsTotal} · ${fmtNum(tokensUsed24h)} tok`
++      : `${modelsReady}/${modelsTotal}`
 +
 +  const metrics: UsageMetric[] = []
++
 +  if (totals) {
 +    metrics.push({
 +      label: "24h Traffic",
@@ -4065,6 +5178,7 @@ index 0000000..f86e173
 +
 +  const badge = providers.length > 0 ? `${providers.length} keys` : "Router"
 +  const detailParts = [`FreeLLMAPI (${badge})`, `${modelsReady}/${modelsTotal} models ready`]
++
 +  if (totals && totals.requests > 0) {
 +    detailParts.push(`24h: ↑${fmtNum(totals.tokensIn)} ↓${fmtNum(totals.tokensOut)}`)
 +  }
@@ -4086,14 +5200,18 @@ index 0000000..f86e173
 +
 +function fmtResetShort(iso: string | undefined | null): string {
 +  if (!iso) return ""
++
 +  try {
 +    const d = new Date(iso)
++
 +    if (Number.isNaN(d.getTime())) return ""
 +    const now = Date.now()
 +    const diffMs = d.getTime() - now
++
 +    if (diffMs > 0 && diffMs < 24 * 60 * 60 * 1000) {
 +      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
 +    }
++
 +    return d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
 +  } catch {
 +    return ""
@@ -4102,6 +5220,7 @@ index 0000000..f86e173
 +
 +async function fetchClaudeOAuthUsage(): Promise<ProviderUsageItem | undefined> {
 +  const credsPath = path.join(os.homedir(), ".claude", ".credentials.json")
++
 +  const creds = readJsonSafe(credsPath) as {
 +    claudeAiOauth?: {
 +      accessToken?: string
@@ -4109,7 +5228,9 @@ index 0000000..f86e173
 +      rateLimitTier?: string
 +    }
 +  }
++
 +  const token = creds.claudeAiOauth?.accessToken?.trim()
++
 +  if (!token) return undefined
 +
 +  const plan = creds.claudeAiOauth?.subscriptionType ? cap(creds.claudeAiOauth.subscriptionType) : "Account"
@@ -4123,7 +5244,9 @@ index 0000000..f86e173
 +      },
 +      signal: AbortSignal.timeout(4500),
 +    })
++
 +    if (!res.ok) throw new Error(`HTTP ${res.status}`)
++
 +    const data = (await res.json()) as {
 +      five_hour?: { utilization?: number; resets_at?: string | null }
 +      seven_day?: { utilization?: number; resets_at?: string | null }
@@ -4144,6 +5267,7 @@ index 0000000..f86e173
 +      const used = Math.round(data.five_hour.utilization * 10) / 10
 +      fiveRem = Math.max(0, Math.min(100, Math.round((100 - used) * 10) / 10))
 +      const resetTxt = fmtResetShort(data.five_hour.resets_at)
++
 +      if (!primaryReset && resetTxt) primaryReset = `5h: ${resetTxt}`
 +      metrics.push({
 +        label: "5h Session",
@@ -4157,6 +5281,7 @@ index 0000000..f86e173
 +      const used = Math.round(data.seven_day.utilization * 10) / 10
 +      sevenRem = Math.max(0, Math.min(100, Math.round((100 - used) * 10) / 10))
 +      const resetTxt = fmtResetShort(data.seven_day.resets_at)
++
 +      if (resetTxt) primaryReset = primaryReset ? `${primaryReset} · 7d: ${resetTxt}` : `7d: ${resetTxt}`
 +      metrics.push({
 +        label: "7d Weekly",
@@ -4187,6 +5312,7 @@ index 0000000..f86e173
 +    }
 +
 +    const breakdown = data.seven_day_breakdown?.rows?.filter((r) => r.percent_of_limit > 0) ?? []
++
 +    if (breakdown.length > 0) {
 +      metrics.push({
 +        label: "7d Breakdown",
@@ -4209,8 +5335,11 @@ index 0000000..f86e173
 +
 +    const primaryPercent =
 +      fiveRem !== null && sevenRem !== null ? Math.min(fiveRem, sevenRem) : (sevenRem ?? fiveRem)
++
 +    const summaryParts: string[] = []
++
 +    if (fiveRem !== null) summaryParts.push(`5h: ${fiveRem}%`)
++
 +    if (sevenRem !== null) summaryParts.push(`7d: ${sevenRem}%`)
 +    const summary = summaryParts.join(" · ") || plan
 +
@@ -4381,6 +5510,7 @@ index 0000000..f86e173
 +  }
 +
 +  const copilotCfg = providerMap["copilot-proxy"]
++
 +  const copilotBaseUrl =
 +    ((copilotCfg?.options as { baseURL?: string } | undefined)?.baseURL ?? "http://127.0.0.1:4399/v1").replace(
 +      /\/v1\/?$/,
@@ -4388,8 +5518,10 @@ index 0000000..f86e173
 +    )
 +
 +  const freellmCfg = providerMap.freellmapi
++
 +  const freellmBaseUrl =
 +    (freellmCfg?.options as { baseURL?: string } | undefined)?.baseURL ?? "http://localhost:3001/v1"
++
 +  const freellmKey = auth.freellmapi?.key
 +
 +  const copilotAccounts = readJsonSafe(path.join(getCopilotDataDir(), "accounts.json")) as {
@@ -4463,16 +5595,19 @@ index 0000000..f86e173
 +  const extraIds = new Set<string>([...Object.keys(providerMap), ...Object.keys(auth)])
 +  extraIds.delete("copilot-proxy")
 +  extraIds.delete("freellmapi")
++
 +  if (claude) extraIds.delete("claude")
 +
 +  const normOrigin = (u: string | undefined) => {
 +    if (!u) return ""
++
 +    try {
 +      return new URL(u).origin.replace("localhost", "127.0.0.1")
 +    } catch {
 +      return u.replace(/\/v1\/?$/, "").replace("localhost", "127.0.0.1")
 +    }
 +  }
++
 +  const copilotOrigin = normOrigin(copilotBaseUrl)
 +
 +  for (const id of [...extraIds].sort()) {
@@ -4553,6 +5688,7 @@ index 0000000..f86e173
 +      .finally(() => {
 +        inFlight = undefined
 +      })
++
 +    return inFlight
 +  }
 +
@@ -4564,26 +5700,30 @@ index 0000000..f86e173
 +export default setup
 diff --git a/packages/gui-plugins/src/usage/renderer.tsx b/packages/gui-plugins/src/usage/renderer.tsx
 new file mode 100644
-index 0000000..296c959
+index 0000000..509f795
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/renderer.tsx
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,179 @@
 +import { createMemo, createSignal, onCleanup, Show } from "solid-js"
 +import { Command, ComposerPill, Slot, type ComposerPillView, type Plugin } from "@opencode/plugin/gui"
 +import { ProviderUsage, type ProviderUsageItem, type ProviderUsageState } from "./contract"
-+import UsageBar, { UsagePopoverContent } from "./bar"
++import UsageBar, { UsageDialog } from "./bar"
 +import type definition from "./index"
 +
 +function fmtCompact(v: number): string {
 +  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`
++
 +  if (v >= 1e3) return `${(v / 1e3).toFixed(1)}K`
++
 +  return String(Math.round(v))
 +}
 +
 +async function fetchWebFallback(): Promise<ProviderUsageState> {
 +  const providers: ProviderUsageItem[] = []
++
 +  try {
 +    const res = await fetch("http://127.0.0.1:4399/diagnostics", { signal: AbortSignal.timeout(3000) })
++
 +    if (res.ok) {
 +      const diag = (await res.json()) as {
 +        models?: Array<{ id: string }>
@@ -4598,12 +5738,15 @@ index 0000000..296c959
 +          }
 +        }
 +      }
++
 +      const modelsCount = Array.isArray(diag.models) ? diag.models.length : 0
 +      const prem = diag.usage?.data?.quota_snapshots?.premium_interactions
++
 +      const pct =
 +        prem && !prem.unlimited && typeof prem.percent_remaining === "number"
 +          ? Math.round(prem.percent_remaining * 10) / 10
 +          : 100
++
 +      const plan = diag.usage?.data?.copilot_plan || "Proxy"
 +      providers.push({
 +        id: "copilot-proxy",
@@ -4625,6 +5768,7 @@ index 0000000..296c959
 +  } catch {
 +    // Copilot proxy not running or blocked in web mode.
 +  }
++
 +  return { updatedAt: Date.now(), providers }
 +}
 +
@@ -4647,12 +5791,15 @@ index 0000000..296c959
 +
 +  const state = createMemo<ProviderUsageState>(() => {
 +    const live = ipc()
++
 +    if (live.status === "active") return live.value.state()
++
 +    return webState()
 +  })
 +
 +  const refresh = () => {
 +    const live = ipc()
++
 +    if (live.status === "active") {
 +      void live.value.refresh()
 +    } else {
@@ -4678,7 +5825,7 @@ index 0000000..296c959
 +      id: "toggle",
 +      title: ctx.t("command.title"),
 +      description: ctx.t("command.description"),
-+      keywords: "usage quota copilot freellmapi provider bar hạn mức",
++      keywords: "usage quota copilot freellmapi provider bar quota limit",
 +      group: ctx.t("command.category"),
 +      section: "session",
 +      slash: { name: "usage" },
@@ -4687,6 +5834,17 @@ index 0000000..296c959
 +    }),
 +  )
 +
++  const openUsage = () => {
++    ctx.dialogs.open(() => (
++      <UsageDialog
++        state={state}
++        barVisible={() => bar.value.visible}
++        onToggleBar={toggle}
++        onRefresh={refresh}
++      />
++    ))
++  }
++
 +  ctx.add(ComposerPill, {
 +    id: "usage",
 +    order: 55,
@@ -4694,6 +5852,7 @@ index 0000000..296c959
 +      const providers = state().providers
 +      const copilot = providers.find((p) => p.id === "copilot-proxy" && p.percent !== null && p.status !== "offline")
 +      const label = copilot ? `Usage · ${copilot.percent}%` : ctx.t("pill.label")
++
 +      const worst = providers.some((p) => p.status === "low")
 +        ? "danger"
 +        : providers.some((p) => p.status === "warn")
@@ -4707,18 +5866,11 @@ index 0000000..296c959
 +        title: ctx.t("pill.title"),
 +        icon: "status",
 +        tone: worst,
++        run: openUsage,
 +      }
 +    },
-+    menu: (input) => (
-+      <UsagePopoverContent
-+        state={state()}
-+        barVisible={bar.value.visible}
-+        onToggleBar={toggle}
-+        onRefresh={refresh}
-+        onClose={() => input.close()}
-+      />
-+    ),
 +  })
++
 +
 +  ctx.add(Slot, {
 +    at: "window.bottom",
@@ -4733,10 +5885,10 @@ index 0000000..296c959
 +export default setup
 diff --git a/packages/gui-plugins/src/workflow/contract.ts b/packages/gui-plugins/src/workflow/contract.ts
 new file mode 100644
-index 0000000..1ff35e9
+index 0000000..4d9abcf
 --- /dev/null
 +++ b/packages/gui-plugins/src/workflow/contract.ts
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,65 @@
 +import { Schema } from "effect"
 +import { Ipc } from "@opencode/plugin/gui"
 +
@@ -4754,6 +5906,7 @@ index 0000000..1ff35e9
 +  inputPreview: Schema.String,
 +  outputPreview: Schema.String,
 +})
++
 +export type WorkflowEvent = typeof WorkflowEvent.Type
 +
 +export const TokenCategorySummary = Schema.Struct({
@@ -4764,6 +5917,7 @@ index 0000000..1ff35e9
 +  outputTokens: Schema.Number,
 +  percent: Schema.Number,
 +})
++
 +export type TokenCategorySummary = typeof TokenCategorySummary.Type
 +
 +export const FileHeatItem = Schema.Struct({
@@ -4771,6 +5925,7 @@ index 0000000..1ff35e9
 +  touches: Schema.Number,
 +  tokens: Schema.Number,
 +})
++
 +export type FileHeatItem = typeof FileHeatItem.Type
 +
 +export const WorkflowState = Schema.Struct({
@@ -4784,6 +5939,7 @@ index 0000000..1ff35e9
 +  heatmap: Schema.Array(FileHeatItem),
 +  events: Schema.Array(WorkflowEvent),
 +})
++
 +export type WorkflowState = typeof WorkflowState.Type
 +
 +/**
@@ -4800,10 +5956,10 @@ index 0000000..1ff35e9
 +})
 diff --git a/packages/gui-plugins/src/workflow/i18n/en.ts b/packages/gui-plugins/src/workflow/i18n/en.ts
 new file mode 100644
-index 0000000..9ed2e73
+index 0000000..14499a3
 --- /dev/null
 +++ b/packages/gui-plugins/src/workflow/i18n/en.ts
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,39 @@
 +export default {
 +  "tab.title": "Workflow",
 +  "mobile.title": "Workflow",
@@ -4822,44 +5978,33 @@ index 0000000..9ed2e73
 +  "tokens.heading": "Token Breakdown by Purpose",
 +  "tokens.inHint": "↑ Input: code edits, shell commands & queries sent by AI",
 +  "tokens.outHint": "↓ Output: file contents, terminal logs & search results returned into AI context",
++  "tokens.inLine": "↑ Input: {{value}} tok",
++  "tokens.outLine": "↓ Output: {{value}} tok",
 +  "heatmap.heading": "File Attention Heatmap",
++  "heatmap.touches": "{{touches}}× · {{tokens}} tok",
 +  "inspector.heading": "Step Inspector",
 +  "inspector.empty": "Click any step to inspect exact input, output, and token cost.",
-+}
-diff --git a/packages/gui-plugins/src/workflow/i18n/vi.ts b/packages/gui-plugins/src/workflow/i18n/vi.ts
-new file mode 100644
-index 0000000..132ccb8
---- /dev/null
-+++ b/packages/gui-plugins/src/workflow/i18n/vi.ts
-@@ -0,0 +1,22 @@
-+export default {
-+  "tab.title": "Workflow",
-+  "mobile.title": "Workflow",
-+  "pill.label": "Workflow",
-+  "pill.title": "Luồng AI & Chi tiết Input/Output Token (Ctrl+Alt+W)",
-+  "command.title": "Hiện hoặc ẩn bảng Workflow & Token AI",
-+  "command.description": "Xem trực tiếp luồng thao tác AI, file heatmap và chi tiết Input/Output token theo mục đích",
-+  "command.category": "Workflow",
-+  "panel.open": "Mở bảng Workflow đầy đủ",
-+  "panel.hide": "Ẩn bảng Workflow",
-+  "panel.refresh": "Làm mới",
-+  "panel.clear": "Xóa log",
-+  "panel.empty": "Đang chờ AI hoạt động — mọi bước gọi tool và chi tiết token sẽ hiện trực tiếp tại đây.",
-+  "tab.flow": "Luồng AI",
-+  "tab.tokens": "Chi tiết Token",
-+  "tokens.heading": "Phân bổ Input / Output Token theo mục đích",
-+  "tokens.inHint": "↑ Input: tham số AI gửi vào tool (code sửa/viết, lệnh shell, truy vấn)",
-+  "tokens.outHint": "↓ Output: dữ liệu tool trả về context AI (nội dung file đọc, log terminal, kết quả tìm kiếm)",
-+  "heatmap.heading": "File AI tập trung nhiều nhất",
-+  "inspector.heading": "Soi chi tiết bước",
-+  "inspector.empty": "Bấm vào một bước bất kỳ để xem chi tiết input, output và lượng token đã dùng.",
++  "inspector.input": "Input",
++  "inspector.output": "Output",
++  "summary.steps": "Steps: {{count}}",
++  "summary.stepsLabel": "Steps",
++  "summary.input": "↑ Input",
++  "summary.output": "↓ Output",
++  "summary.time": "Time",
++  "purpose.read": "Reading files into context",
++  "purpose.search": "Searching code and the web",
++  "purpose.edit": "Sending edits and code",
++  "purpose.shell": "Running commands and reading logs",
++  "purpose.office": "Office and PDF documents",
++  "purpose.memory": "Project memory",
++  "purpose.other": "Other tool and MCP calls",
 +}
 diff --git a/packages/gui-plugins/src/workflow/index.ts b/packages/gui-plugins/src/workflow/index.ts
 new file mode 100644
-index 0000000..c176e5b
+index 0000000..89a4a8c
 --- /dev/null
 +++ b/packages/gui-plugins/src/workflow/index.ts
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,9 @@
 +import { builtinCatalog } from "@opencode/plugin/gui/builtin"
 +import { Plugin } from "@opencode/plugin/gui"
 +import en from "./i18n/en"
@@ -4867,15 +6012,14 @@ index 0000000..c176e5b
 +export default Plugin.define({
 +  i18n: builtinCatalog({
 +    en,
-+    vi: () => import("./i18n/vi"),
 +  }),
 +})
 diff --git a/packages/gui-plugins/src/workflow/main.ts b/packages/gui-plugins/src/workflow/main.ts
 new file mode 100644
-index 0000000..6519373
+index 0000000..de57c68
 --- /dev/null
 +++ b/packages/gui-plugins/src/workflow/main.ts
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,238 @@
 +import fs from "node:fs"
 +import os from "node:os"
 +import path from "node:path"
@@ -4888,19 +6032,11 @@ index 0000000..6519373
 +  type WorkflowState,
 +} from "./contract"
 +
-+const PURPOSE_MAP: Record<string, string> = {
-+  read: "Đọc file nạp vào context (Read)",
-+  search: "Tìm kiếm code / web (Search)",
-+  edit: "Gửi nội dung sửa / viết code (Edit/Write)",
-+  shell: "Chạy lệnh & đọc log terminal (Shell)",
-+  office: "Tạo / đọc tài liệu Office & PDF",
-+  memory: "Đọc / lưu bộ nhớ dự án (Memory)",
-+  other: "Gọi tool / MCP khác",
-+}
 +
 +function getEventsFile(): string {
 +  const home = os.homedir()
 +  const configHome = process.env.XDG_CONFIG_HOME?.trim() || path.join(home, ".config")
++
 +  return path.join(configHome, "opencode", "workflow", "events.jsonl")
 +}
 +
@@ -4920,6 +6056,7 @@ index 0000000..6519373
 +  if (!fs.existsSync(filePath)) return empty
 +
 +  let raw = ""
++
 +  try {
 +    raw = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "")
 +  } catch {
@@ -4933,11 +6070,14 @@ index 0000000..6519373
 +  for (const line of lines.slice(-300)) {
 +    try {
 +      const obj = JSON.parse(line) as Record<string, unknown>
++
 +      const key =
 +        typeof obj.id === "string" && obj.id
 +          ? obj.id
 +          : `${String(obj.startedAt ?? obj.ts ?? order.length)}-${String(obj.tool ?? "tool")}`
++
 +      const existing = byId.get(key)
++
 +      if (existing) {
 +        Object.assign(existing, obj)
 +      } else {
@@ -4960,23 +6100,33 @@ index 0000000..6519373
 +
 +  for (const key of order) {
 +    const rawEv = byId.get(key)
++
 +    if (!rawEv) continue
 +    const category = typeof rawEv.category === "string" && rawEv.category ? rawEv.category : "other"
++
 +    const purpose =
-+      typeof rawEv.purpose === "string" && rawEv.purpose ? rawEv.purpose : (PURPOSE_MAP[category] ?? PURPOSE_MAP.other)
++      typeof rawEv.purpose === "string" && rawEv.purpose ? rawEv.purpose : category
++
 +    const statusRaw = rawEv.status
++
 +    const status: "running" | "ok" | "error" =
 +      statusRaw === "error" ? "error" : statusRaw === "running" ? "running" : "ok"
++
 +    const inputTokens = typeof rawEv.inputTokens === "number" && Number.isFinite(rawEv.inputTokens) ? rawEv.inputTokens : 0
++
 +    const outputTokens =
 +      typeof rawEv.outputTokens === "number" && Number.isFinite(rawEv.outputTokens) ? rawEv.outputTokens : 0
++
 +    const durationMs =
 +      typeof rawEv.durationMs === "number" && Number.isFinite(rawEv.durationMs) ? rawEv.durationMs : null
++
 +    const file = typeof rawEv.file === "string" && rawEv.file ? rawEv.file : null
 +
 +    totalInputTokens += inputTokens
 +    totalOutputTokens += outputTokens
++
 +    if (durationMs !== null) totalDurationMs += durationMs
++
 +    if (status === "error") errorCount += 1
 +
 +    const cat = byCat.get(category) ?? { calls: 0, inputTokens: 0, outputTokens: 0, purpose }
@@ -5009,6 +6159,7 @@ index 0000000..6519373
 +  }
 +
 +  const grand = Math.max(1, totalInputTokens + totalOutputTokens)
++
 +  const categories: TokenCategorySummary[] = [...byCat.entries()]
 +    .map(([category, s]) => ({
 +      category,
@@ -5041,6 +6192,7 @@ index 0000000..6519373
 +const setup: Plugin.MainSetup = (ctx) => {
 +  const filePath = getEventsFile()
 +  const dirPath = path.dirname(filePath)
++
 +  try {
 +    fs.mkdirSync(dirPath, { recursive: true })
 +  } catch {
@@ -5062,6 +6214,7 @@ index 0000000..6519373
 +      } catch {
 +        // Ignore write error.
 +      }
++
 +      current = readWorkflowState(filePath)
 +      provider.changed()
 +    },
@@ -5069,6 +6222,7 @@ index 0000000..6519373
 +
 +  const reload = () => {
 +    const next = readWorkflowState(filePath)
++
 +    if (
 +      next.totalSteps !== current.totalSteps ||
 +      next.totalInputTokens !== current.totalInputTokens ||
@@ -5082,9 +6236,11 @@ index 0000000..6519373
 +
 +  let debounce: ReturnType<typeof setTimeout> | undefined
 +  let watcher: fs.FSWatcher | undefined
++
 +  try {
 +    watcher = fs.watch(dirPath, (_evt, filename) => {
 +      if (filename && filename !== "events.jsonl") return
++
 +      if (debounce) clearTimeout(debounce)
 +      debounce = setTimeout(reload, 180)
 +    })
@@ -5095,6 +6251,7 @@ index 0000000..6519373
 +  const timer = setInterval(reload, 2500)
 +  ctx.onCleanup(() => {
 +    clearInterval(timer)
++
 +    if (debounce) clearTimeout(debounce)
 +    watcher?.close()
 +  })
@@ -5103,31 +6260,66 @@ index 0000000..6519373
 +export default setup
 diff --git a/packages/gui-plugins/src/workflow/panel.tsx b/packages/gui-plugins/src/workflow/panel.tsx
 new file mode 100644
-index 0000000..83e5d07
+index 0000000..2a025db
 --- /dev/null
 +++ b/packages/gui-plugins/src/workflow/panel.tsx
-@@ -0,0 +1,359 @@
+@@ -0,0 +1,382 @@
 +import { createSignal, For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
++import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 +import { usePlugin } from "@opencode/plugin/gui"
 +import type { WorkflowEvent, WorkflowState } from "./contract"
 +import type definition from "./index"
 +
++type PurposeKey =
++  | "purpose.read"
++  | "purpose.search"
++  | "purpose.edit"
++  | "purpose.shell"
++  | "purpose.office"
++  | "purpose.memory"
++  | "purpose.other"
++
++function purposeKey(category: string): PurposeKey {
++  switch (category) {
++    case "read":
++      return "purpose.read"
++    case "search":
++      return "purpose.search"
++    case "edit":
++      return "purpose.edit"
++    case "shell":
++      return "purpose.shell"
++    case "office":
++      return "purpose.office"
++    case "memory":
++      return "purpose.memory"
++    default:
++      return "purpose.other"
++  }
++}
++
 +export function fmtTok(n: number): string {
 +  if (!n || !Number.isFinite(n)) return "0"
++
 +  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`
++
 +  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`
++
 +  return String(Math.round(n))
 +}
 +
 +function fmtDur(ms: number | null): string {
 +  if (ms === null) return "…"
++
 +  if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`
++
 +  return `${ms}ms`
 +}
 +
 +function categoryBorder(category: string, status: "running" | "ok" | "error") {
 +  if (status === "error") return "border-l-[#e5484d]"
++
 +  switch (category) {
 +    case "read":
 +      return "border-l-[#3b82f6]"
@@ -5148,116 +6340,102 @@ index 0000000..83e5d07
 +
 +function statusDot(status: "running" | "ok" | "error") {
 +  if (status === "error") return "bg-[#e5484d]"
++
 +  if (status === "running") return "bg-[#f5a524] animate-pulse"
++
 +  return "bg-[#30a46c]"
 +}
 +
-+export function WorkflowPopoverContent(props: {
-+  state: WorkflowState
-+  panelOpen: boolean
++export function WorkflowDialog(props: {
++  state: () => WorkflowState
++  panelOpen: () => boolean
 +  onTogglePanel: () => void
 +  onRefresh: () => void
 +  onClear: () => void
-+  onClose?: () => void
++  onClose: () => void
 +}) {
 +  const ctx = usePlugin<typeof definition>()
 +
 +  return (
-+    <div class="flex max-h-[min(68vh,500px)] min-w-[340px] max-w-[420px] flex-col gap-2 overflow-hidden p-2">
-+      <div class="flex shrink-0 items-center justify-between gap-2">
-+        <div class="flex items-center gap-2 font-mono text-[11px]">
-+          <span class="font-semibold text-text-strong">{props.state.totalSteps} steps</span>
-+          <span class="text-[#3b82f6]">↑ {fmtTok(props.state.totalInputTokens)}</span>
-+          <span class="text-[#10b981]">↓ {fmtTok(props.state.totalOutputTokens)}</span>
-+        </div>
-+        <div class="flex items-center gap-1">
-+          <Button size="small" variant="ghost" icon="refresh" onClick={() => props.onRefresh()}>
-+            {ctx.t("panel.refresh")}
-+          </Button>
-+          <Button size="small" variant="ghost" onClick={() => props.onClear()}>
-+            {ctx.t("panel.clear")}
-+          </Button>
-+        </div>
-+      </div>
-+
-+      <div class="min-h-0 flex-1 overflow-y-auto pr-1">
-+        <Show
-+          when={props.state.totalSteps > 0}
-+          fallback={<div class="py-4 text-center text-12-regular text-text-weak">{ctx.t("panel.empty")}</div>}
-+        >
-+          <div class="flex flex-col gap-2.5">
-+            <div class="rounded-lg border border-border-weak-base bg-surface-base/60 p-2">
-+              <div class="mb-1 text-11-medium uppercase tracking-wide text-text-weak">{ctx.t("tokens.heading")}</div>
-+              <div class="mb-2 flex flex-col gap-0.5 text-[10px] text-text-weak">
-+                <span class="text-[#3b82f6]">{ctx.t("tokens.inHint")}</span>
-+                <span class="text-[#10b981]">{ctx.t("tokens.outHint")}</span>
-+              </div>
-+              <div class="flex flex-col gap-1.5">
-+                <For each={props.state.categories}>
-+                  {(cat) => {
-+                    const sum = Math.max(1, cat.inputTokens + cat.outputTokens)
-+                    const inPct = Math.round((cat.inputTokens / sum) * 100)
-+                    return (
-+                      <div class="flex flex-col gap-0.5">
-+                        <div class="flex items-center justify-between gap-2 text-[11px]">
-+                          <span class="truncate text-text-strong">{cat.purpose}</span>
-+                          <span class="shrink-0 font-mono text-[10px] tabular-nums text-text-weak">
-+                            {cat.percent}% ({cat.calls}×)
-+                          </span>
-+                        </div>
-+                        <div class="flex items-center justify-between font-mono text-[10px] tabular-nums text-text-weak">
-+                          <span class="text-[#3b82f6]">↑ {fmtTok(cat.inputTokens)} in</span>
-+                          <span class="text-[#10b981]">↓ {fmtTok(cat.outputTokens)} out</span>
-+                        </div>
-+                        <div class="flex h-1.5 w-full overflow-hidden rounded-full bg-surface-raised-base">
-+                          <div class="h-full bg-[#3b82f6]" style={{ width: `${inPct}%` }} />
-+                          <div class="h-full bg-[#10b981]" style={{ width: `${100 - inPct}%` }} />
-+                        </div>
-+                      </div>
-+                    )
-+                  }}
-+                </For>
-+              </div>
++    <Dialog size="large">
++      <DialogHeader>
++        <DialogTitleGroup title={ctx.t("pill.title")} />
++      </DialogHeader>
++      <DialogBody>
++        <div data-pux-panel="workflow" class="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-1">
++          <div class="grid shrink-0 grid-cols-4 gap-2 rounded-lg border border-border-weak-base bg-surface-base/50 p-2.5 font-mono">
++            <div class="flex flex-col">
++              <span class="text-[11px] text-text-weak">{ctx.t("summary.stepsLabel")}</span>
++              <span class="text-13-medium text-text-strong">{props.state().totalSteps}</span>
 +            </div>
-+
-+            <div class="flex flex-col gap-1">
-+              <For each={props.state.events.slice(-6).reverse()}>
-+                {(ev) => (
-+                  <div
-+                    class={`flex items-center justify-between gap-2 rounded border border-border-weak-base border-l-[3px] bg-surface-base/50 px-2 py-1 ${categoryBorder(ev.category, ev.status)}`}
-+                  >
-+                    <div class="flex min-w-0 items-center gap-1.5">
-+                      <span class={`size-1.5 shrink-0 rounded-full ${statusDot(ev.status)}`} />
-+                      <span class="shrink-0 font-mono text-[11px] font-semibold uppercase text-text-strong">
-+                        {ev.tool}
-+                      </span>
-+                      <span class="truncate font-mono text-[10px] text-text-weak">{ev.target || "-"}</span>
-+                    </div>
-+                    <span class="shrink-0 font-mono text-[10px] tabular-nums text-text-weak">
-+                      ↑{fmtTok(ev.inputTokens)} ↓{fmtTok(ev.outputTokens)}
-+                    </span>
-+                  </div>
-+                )}
-+              </For>
++            <div class="flex flex-col">
++              <span class="text-[11px] text-[#38bdf8]">{ctx.t("summary.input")}</span>
++              <span class="text-13-medium text-[#38bdf8]">{fmtTok(props.state().totalInputTokens)}</span>
++            </div>
++            <div class="flex flex-col">
++              <span class="text-[11px] text-[#10b981]">{ctx.t("summary.output")}</span>
++              <span class="text-13-medium text-[#10b981]">{fmtTok(props.state().totalOutputTokens)}</span>
++            </div>
++            <div class="flex flex-col">
++              <span class="text-[11px] text-text-weak">{ctx.t("summary.time")}</span>
++              <span class="text-13-medium text-text-strong">{(props.state().totalDurationMs / 1000).toFixed(1)}s</span>
 +            </div>
 +          </div>
-+        </Show>
-+      </div>
 +
-+      <div class="flex shrink-0 items-center gap-2 border-t border-border-weak-base pt-2">
++          <Show
++            when={props.state().totalSteps > 0}
++            fallback={<div class="py-6 text-center text-13-regular text-text-weak">{ctx.t("panel.empty")}</div>}
++          >
++            <div class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">
++              <For each={props.state().categories}>
++                {(cat) => {
++                  const sum = Math.max(1, cat.inputTokens + cat.outputTokens)
++                  const inPct = Math.round((cat.inputTokens / sum) * 100)
++
++                  return (
++                    <div class="flex flex-col gap-1.5 rounded-lg border border-border-weak-base bg-surface-base/50 p-2.5">
++                      <div class="flex items-center justify-between gap-2">
++                        <span class="min-w-0 truncate text-13-medium text-text-strong">
++                          {ctx.t(purposeKey(cat.category))}
++                        </span>
++                        <span class="shrink-0 font-mono text-[11px] tabular-nums text-text-weak">
++                          {cat.percent}% · {cat.calls}×
++                        </span>
++                      </div>
++                      <div class="flex h-2 w-full overflow-hidden rounded-full bg-surface-raised-base">
++                        <div class="h-full bg-[#38bdf8]" style={{ width: `${inPct}%` }} />
++                        <div class="h-full bg-[#10b981]" style={{ width: `${100 - inPct}%` }} />
++                      </div>
++                      <div class="flex items-center justify-between font-mono text-[11px] tabular-nums">
++                        <span class="text-[#38bdf8]">{ctx.t("tokens.inLine", { value: fmtTok(cat.inputTokens) })}</span>
++                        <span class="text-[#10b981]">{ctx.t("tokens.outLine", { value: fmtTok(cat.outputTokens) })}</span>
++                      </div>
++                    </div>
++                  )
++                }}
++              </For>
++            </div>
++          </Show>
++        </div>
++      </DialogBody>
++      <DialogFooter>
++        <Button variant="ghost" icon="refresh" onClick={() => props.onRefresh()}>
++          {ctx.t("panel.refresh")}
++        </Button>
++        <Button variant="ghost" onClick={() => props.onClear()}>
++          {ctx.t("panel.clear")}
++        </Button>
 +        <Button
-+          size="small"
 +          variant="outline"
-+          class="w-full"
 +          onClick={() => {
 +            props.onTogglePanel()
-+            props.onClose?.()
++            props.onClose()
 +          }}
 +        >
-+          {props.panelOpen ? ctx.t("panel.hide") : ctx.t("panel.open")}
++          {props.panelOpen() ? ctx.t("panel.hide") : ctx.t("panel.open")}
 +        </Button>
-+      </div>
-+    </div>
++      </DialogFooter>
++    </Dialog>
 +  )
 +}
 +
@@ -5267,6 +6445,7 @@ index 0000000..83e5d07
 +  onClear: () => void
 +}) {
 +  const ctx = usePlugin<typeof definition>()
++  const purpose = (category: string) => ctx.t(purposeKey(category))
 +  const [tab, setTab] = createSignal<"flow" | "tokens">("tokens")
 +  const [selectedId, setSelectedId] = createSignal<string | null>(null)
 +
@@ -5276,7 +6455,7 @@ index 0000000..83e5d07
 +  const maxTouches = () => Math.max(1, props.state.heatmap[0]?.touches ?? 1)
 +
 +  return (
-+    <div class="flex h-full min-h-0 flex-col bg-background-base text-text-strong">
++    <div data-pux-panel="workflow" class="flex h-full min-h-0 flex-col bg-background-base text-text-strong">
 +      {/* Header */}
 +      <div class="flex shrink-0 items-center justify-between gap-2 border-b border-border-weak-base px-3 py-2">
 +        <div class="flex items-center gap-1.5">
@@ -5306,19 +6485,19 @@ index 0000000..83e5d07
 +      {/* Summary strip */}
 +      <div class="grid shrink-0 grid-cols-4 gap-1.5 border-b border-border-weak-base bg-surface-base/40 px-3 py-2 font-mono text-[11px]">
 +        <div class="flex flex-col">
-+          <span class="text-[10px] text-text-weak">Steps</span>
++          <span class="text-[10px] text-text-weak">{ctx.t("summary.stepsLabel")}</span>
 +          <span class="font-bold text-text-strong">{props.state.totalSteps}</span>
 +        </div>
 +        <div class="flex flex-col">
-+          <span class="text-[10px] text-[#3b82f6]">↑ Input</span>
-+          <span class="font-bold text-[#3b82f6]">{fmtTok(props.state.totalInputTokens)}</span>
++          <span class="text-[10px] text-[#38bdf8]">{ctx.t("summary.input")}</span>
++          <span class="font-bold text-[#38bdf8]">{fmtTok(props.state.totalInputTokens)}</span>
 +        </div>
 +        <div class="flex flex-col">
-+          <span class="text-[10px] text-[#10b981]">↓ Output</span>
++          <span class="text-[10px] text-[#10b981]">{ctx.t("summary.output")}</span>
 +          <span class="font-bold text-[#10b981]">{fmtTok(props.state.totalOutputTokens)}</span>
 +        </div>
 +        <div class="flex flex-col">
-+          <span class="text-[10px] text-text-weak">Time</span>
++          <span class="text-[10px] text-text-weak">{ctx.t("summary.time")}</span>
 +          <span class="font-bold text-text-strong">{(props.state.totalDurationMs / 1000).toFixed(1)}s</span>
 +        </div>
 +      </div>
@@ -5334,7 +6513,7 @@ index 0000000..83e5d07
 +              <div class="rounded-lg border border-border-weak-base bg-surface-base/50 p-2.5">
 +                <div class="mb-1 text-12-medium text-text-strong">{ctx.t("tokens.heading")}</div>
 +                <div class="mb-2.5 flex flex-col gap-0.5 text-[11px] text-text-weak">
-+                  <span class="text-[#3b82f6]">{ctx.t("tokens.inHint")}</span>
++                  <span class="text-[#38bdf8]">{ctx.t("tokens.inHint")}</span>
 +                  <span class="text-[#10b981]">{ctx.t("tokens.outHint")}</span>
 +                </div>
 +                <div class="flex flex-col gap-2">
@@ -5342,20 +6521,21 @@ index 0000000..83e5d07
 +                    {(cat) => {
 +                      const sum = Math.max(1, cat.inputTokens + cat.outputTokens)
 +                      const inPct = Math.round((cat.inputTokens / sum) * 100)
++
 +                      return (
 +                        <div class="flex flex-col gap-1">
 +                          <div class="flex items-center justify-between gap-2 text-12-medium">
-+                            <span class="truncate text-text-strong">{cat.purpose}</span>
++                            <span class="truncate text-text-strong">{purpose(cat.category)}</span>
 +                            <span class="shrink-0 font-mono text-[11px] tabular-nums text-text-weak">
 +                              {cat.percent}% · {cat.calls}×
 +                            </span>
 +                          </div>
 +                          <div class="flex items-center justify-between font-mono text-[11px] tabular-nums">
-+                            <span class="text-[#3b82f6]">↑ Input: {fmtTok(cat.inputTokens)} tok</span>
-+                            <span class="text-[#10b981]">↓ Output: {fmtTok(cat.outputTokens)} tok</span>
++                            <span class="text-[#38bdf8]">{ctx.t("tokens.inLine", { value: fmtTok(cat.inputTokens) })}</span>
++                            <span class="text-[#10b981]">{ctx.t("tokens.outLine", { value: fmtTok(cat.outputTokens) })}</span>
 +                          </div>
 +                          <div class="flex h-2 w-full overflow-hidden rounded-full bg-surface-raised-base">
-+                            <div class="h-full bg-[#3b82f6]" style={{ width: `${inPct}%` }} />
++                            <div class="h-full bg-[#38bdf8]" style={{ width: `${inPct}%` }} />
 +                            <div class="h-full bg-[#10b981]" style={{ width: `${100 - inPct}%` }} />
 +                          </div>
 +                        </div>
@@ -5376,7 +6556,7 @@ index 0000000..83e5d07
 +                          <div class="flex items-center justify-between gap-2 font-mono text-[11px]">
 +                            <span class="truncate text-text-base">{item.file}</span>
 +                            <span class="shrink-0 tabular-nums text-text-weak">
-+                              {item.touches}× · {fmtTok(item.tokens)} tok
++                              {ctx.t("heatmap.touches", { touches: item.touches, tokens: fmtTok(item.tokens) })}
 +                            </span>
 +                          </div>
 +                          <div class="h-1.5 w-full overflow-hidden rounded-full bg-surface-raised-base">
@@ -5422,9 +6602,9 @@ index 0000000..83e5d07
 +                        </span>
 +                      </div>
 +                      <div class="flex items-center justify-between gap-2 text-[10px]">
-+                        <span class="truncate text-text-weak">{ev.purpose}</span>
++                        <span class="truncate text-text-weak">{purpose(ev.category)}</span>
 +                        <span class="shrink-0 font-mono tabular-nums">
-+                          <span class="text-[#3b82f6]">↑{fmtTok(ev.inputTokens)}</span>{" "}
++                          <span class="text-[#38bdf8]">↑{fmtTok(ev.inputTokens)}</span>{" "}
 +                          <span class="text-[#10b981]">↓{fmtTok(ev.outputTokens)}</span>
 +                        </span>
 +                      </div>
@@ -5439,19 +6619,19 @@ index 0000000..83e5d07
 +                    <div class="mb-1 text-12-medium text-text-strong">
 +                      {ctx.t("inspector.heading")}: <span class="font-mono uppercase">{ev().tool}</span>
 +                    </div>
-+                    <div class="mb-1.5 text-[11px] text-[#f5a524]">{ev().purpose}</div>
++                    <div class="mb-1.5 text-[11px] text-[#f5a524]">{purpose(ev().category)}</div>
 +                    <div class="mb-2 flex gap-3 font-mono text-[11px]">
-+                      <span class="text-[#3b82f6]">↑ Input: {fmtTok(ev().inputTokens)} tok</span>
-+                      <span class="text-[#10b981]">↓ Output: {fmtTok(ev().outputTokens)} tok</span>
++                      <span class="text-[#38bdf8]">{ctx.t("tokens.inLine", { value: fmtTok(ev().inputTokens) })}</span>
++                      <span class="text-[#10b981]">{ctx.t("tokens.outLine", { value: fmtTok(ev().outputTokens) })}</span>
 +                    </div>
 +                    <Show when={ev().inputPreview}>
-+                      <div class="mb-1 text-[10px] uppercase text-text-weak">Input</div>
++                      <div class="mb-1 text-[10px] uppercase text-text-weak">{ctx.t("inspector.input")}</div>
 +                      <pre class="mb-2 max-h-28 overflow-auto rounded bg-surface-base p-1.5 font-mono text-[10px] whitespace-pre-wrap break-all text-text-base">
 +                        {ev().inputPreview}
 +                      </pre>
 +                    </Show>
 +                    <Show when={ev().outputPreview}>
-+                      <div class="mb-1 text-[10px] uppercase text-text-weak">Output</div>
++                      <div class="mb-1 text-[10px] uppercase text-text-weak">{ctx.t("inspector.output")}</div>
 +                      <pre class="max-h-28 overflow-auto rounded bg-surface-base p-1.5 font-mono text-[10px] whitespace-pre-wrap break-all text-text-base">
 +                        {ev().outputPreview}
 +                      </pre>
@@ -5468,10 +6648,10 @@ index 0000000..83e5d07
 +}
 diff --git a/packages/gui-plugins/src/workflow/renderer.tsx b/packages/gui-plugins/src/workflow/renderer.tsx
 new file mode 100644
-index 0000000..17de1f6
+index 0000000..bfecf7d
 --- /dev/null
 +++ b/packages/gui-plugins/src/workflow/renderer.tsx
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,135 @@
 +import { createMemo } from "solid-js"
 +import {
 +  Command,
@@ -5483,7 +6663,7 @@ index 0000000..17de1f6
 +  type Plugin,
 +} from "@opencode/plugin/gui"
 +import { WorkflowLive, type WorkflowState } from "./contract"
-+import WorkflowSidePanel, { fmtTok, WorkflowPopoverContent } from "./panel"
++import WorkflowSidePanel, { WorkflowDialog } from "./panel"
 +import type definition from "./index"
 +
 +const EMPTY_STATE: WorkflowState = {
@@ -5500,7 +6680,7 @@ index 0000000..17de1f6
 +
 +/**
 + * Native PuxCode AI Workflow & Token Breakdown UI:
-+ * - Composer pill (`Workflow · ↑In ↓Out`) with instant popover showing what Input/Output tokens are spent on
++ * - Composer pill with instant popover showing what Input/Output tokens are spent on
 + * - Dedicated side panel (`Ctrl+Alt+W`) with Live Flow Graph, Token Breakdown by Purpose, and File Heatmap
 + */
 +const setup: Plugin.Setup<typeof definition> = (ctx) => {
@@ -5509,20 +6689,24 @@ index 0000000..17de1f6
 +
 +  const state = createMemo<WorkflowState>(() => {
 +    const live = ipc()
++
 +    return live.status === "active" ? live.value.state() : EMPTY_STATE
 +  })
 +
 +  const refresh = () => {
 +    const live = ipc()
++
 +    if (live.status === "active") void live.value.refresh()
 +  }
 +
 +  const clear = () => {
 +    const live = ipc()
++
 +    if (live.status === "active") void live.value.clear()
 +  }
 +
 +  const shown = (session: MountedSession) => ctx.layout.state(key, session) === "visible"
++
 +  const toggle = (session: MountedSession) =>
 +    shown(session) ? ctx.layout.hide(key, session) : ctx.layout.open(key, session)
 +
@@ -5539,47 +6723,54 @@ index 0000000..17de1f6
 +      id: "toggle",
 +      title: ctx.t("command.title"),
 +      description: ctx.t("command.description"),
-+      keywords: "workflow tokens input output graph heatmap luồng ai",
++      keywords: "workflow tokens input output graph heatmap flow ai",
 +      group: ctx.t("command.category"),
 +      section: "session",
 +      bind: "mod+alt+w",
 +      enabled: !!ctx.sessions.current(),
 +      run: () => {
 +        const session = ctx.sessions.current()
++
 +        if (session) toggle(session)
 +      },
 +    }),
 +  )
++
++  const openWorkflow = () => {
++    ctx.dialogs.open((dialog) => (
++      <WorkflowDialog
++        state={state}
++        panelOpen={() => {
++          const session = ctx.sessions.current()
++
++          return !!session && shown(session)
++        }}
++        onTogglePanel={() => {
++          const session = ctx.sessions.current()
++
++          if (session) toggle(session)
++        }}
++        onRefresh={refresh}
++        onClear={clear}
++        onClose={() => dialog.close()}
++      />
++    ))
++  }
 +
 +  ctx.add(ComposerPill, {
 +    id: "workflow",
 +    order: 56,
 +    show: (input): ComposerPillView => {
 +      const s = state()
-+      const hasTokens = s.totalInputTokens > 0 || s.totalOutputTokens > 0
-+      const label = hasTokens
-+        ? `${ctx.t("pill.label")} · ↑${fmtTok(s.totalInputTokens)} ↓${fmtTok(s.totalOutputTokens)}`
-+        : s.totalSteps > 0
-+          ? `${ctx.t("pill.label")} · ${s.totalSteps}`
-+          : ctx.t("pill.label")
 +
 +      return {
-+        label,
++        label: ctx.t("pill.label"),
 +        title: ctx.t("pill.title"),
 +        icon: "layout-right",
 +        tone: s.errorCount > 0 ? "warning" : shown(input.session) ? "success" : undefined,
++        run: openWorkflow,
 +      }
 +    },
-+    menu: (input) => (
-+      <WorkflowPopoverContent
-+        state={state()}
-+        panelOpen={shown(input.session)}
-+        onTogglePanel={() => toggle(input.session)}
-+        onRefresh={refresh}
-+        onClear={clear}
-+        onClose={() => input.close()}
-+      />
-+    ),
 +  })
 +
 +  ctx.add(
