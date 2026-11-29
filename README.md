@@ -130,6 +130,7 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | `/mega`, `/dynamax` | Mega Evolve the partner, or Dynamax/Gigantamax it for three turns (run again to revert) |
 | **FreeLLMAPI** pill, `/quota`, Ctrl+Alt+Q | Show or hide FreeLLMAPI's dashboard beside the chat |
 | **Usage** pill, `/usage`, Ctrl+Alt+U | Show or hide live usage bars for every provider |
+| **+** in the usage bar | Sign in another Codex, Claude Code or Antigravity account |
 | **Pets** pill, `/pets`, Ctrl+Alt+Z | Add, remove or hide the pets on the chat box |
 | Sun/moon button, Ctrl+Alt+T | Toggle light and dark mode |
 | `/models` | Pick a model (`freellmapi/*`, `copilot-proxy/*`, or `copilot-claude/*`: the same Claude models over the native Anthropic route, with prompt caching) |
@@ -163,6 +164,16 @@ Every `.\puxcode` run sets these up; there is nothing to do by hand.
 **You sign in once.** Each agent asks for your own account the first time it starts: a Claude subscription or API key, ChatGPT or an OpenAI key, a Google account.
 
 **The pill installs on demand.** It runs `~\.config\opencode\scripts\harness.ps1 <claude|codex|agy>`, which installs a missing agent on the spot. Quitting the agent leaves a PowerShell prompt in the tab. Set `PUXCODE_NO_AGENT_INSTALL=1` to set up only the agents you already have.
+
+**More than one account.** The **+** at the end of the usage bar (or **Add account** in a provider's details) signs in another account:
+
+| Provider | Where the account lives | How it signs in |
+|---|---|---|
+| Codex | `~\.codex-accounts\<name>` (its `CODEX_HOME`) | Codex asks to sign in when it first starts in the terminal tab |
+| Claude Code | `~\.claude-accounts\<name>` (its `CLAUDE_CONFIG_DIR`) | Claude Code asks to sign in when it first starts in the terminal tab |
+| Antigravity | the plugin's pool, `antigravity-accounts.json` | `opencode auth login google` in a terminal tab; pick **Google OAuth (Antigravity)** |
+
+Each account gets its own logo in the usage bar (a small letter marks which). **Open** in an account's details starts that agent on that account, in the session's folder. Extra Codex and Claude accounts share the same skills, MCP servers and working agreement, refreshed on every `.\puxcode` run; from a terminal, `harness.ps1 codex -Account work` does the same. GitHub Copilot accounts keep `.\puxcode -CopilotAddAccount`.
 
 **Codex in the usage bar.** `config\scripts\codex-quota.mjs` asks Codex's own app-server (no tokens are read) what is left of the 5-hour and weekly windows, when each resets, and how many free resets you have, and caches the answer for 3 minutes.
 

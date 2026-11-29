@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 // Codex (ChatGPT plan) usage for PuxCode's usage bar, read from Codex's own app-server, the protocol the Codex app
 // uses: `account/read` (who is signed in, which plan) and `account/rateLimits/read` (the 5-hour and weekly windows).
-// Nothing here touches Codex's tokens. Prints JSON. Answers are cached for 3 minutes in codex-quota-cache.json and
-// dropped when Codex signs in to another account, so the usage bar's 30 s poll does not start Codex every time.
+// Nothing here touches Codex's tokens. Every account is read: the main one (~/.codex) and each extra account puxcode
+// signed in under ~/.codex-accounts/<name> (its CODEX_HOME). Prints JSON. Each account's answer is cached for
+// 3 minutes in codex-quota-cache.json and dropped when it signs in again, so the usage bar's 30 s poll does not
+// start Codex every time.
 //
-// Output: { installed, signedIn, email?, plan?, windows: [{ label, usedPercent, resetsAt }], resetCredits, error? }
+// Output: { installed, accounts: [{ account: null | name, signedIn, email?, plan?,
+//           windows: [{ label, usedPercent, resetsAt }], resetCredits, error? }] }
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,45 +17,55 @@ import { spawn, spawnSync } from 'node:child_process';
 const TTL_MS = 3 * 60_000;
 const TIMEOUT_MS = 25_000;
 const configHome = process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), '.config');
-const codexHome = process.env.CODEX_HOME?.trim() || path.join(os.homedir(), '.codex');
+const mainHome = process.env.CODEX_HOME?.trim() || path.join(os.homedir(), '.codex');
+const accountsRoot = path.join(os.homedir(), '.codex-accounts');
 const cacheFile = path.join(configHome, 'opencode', 'codex-quota-cache.json');
-const authFile = path.join(codexHome, 'auth.json');
 
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, '')); } catch { return undefined; } };
 const print = (data) => { console.log(JSON.stringify(data)); process.exit(0); };
 
 const exe = findCodex();
-if (!exe) print({ installed: false, signedIn: false, windows: [], resetCredits: 0 });
+if (!exe) print({ installed: false, accounts: [] });
 
-// A new sign-in rewrites auth.json, so its modification time keys the cache.
-const identity = fs.existsSync(authFile) ? String(fs.statSync(authFile).mtimeMs) : 'none';
-const cached = readJson(cacheFile);
-if (cached?.identity === identity && Date.now() - cached.fetchedAt < TTL_MS) print(cached.data);
+const homes = [
+  { account: null, home: mainHome },
+  ...(fs.existsSync(accountsRoot)
+    ? fs.readdirSync(accountsRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => ({ account: e.name, home: path.join(accountsRoot, e.name) }))
+    : []),
+];
+const cache = readJson(cacheFile)?.homes ?? {};
 
-let data;
-try {
-  data = await readUsage(exe);
-} catch (error) {
-  print({ installed: true, signedIn: false, windows: [], resetCredits: 0, error: String(error?.message ?? error) });
-}
+const accounts = await Promise.all(
+  homes.map(async ({ account, home }) => {
+    // A new sign-in rewrites auth.json, so its modification time keys the cache.
+    const auth = path.join(home, 'auth.json');
+    const identity = fs.existsSync(auth) ? String(fs.statSync(auth).mtimeMs) : 'none';
+    const cached = cache[home];
+    if (cached?.identity === identity && Date.now() - cached.fetchedAt < TTL_MS) return { account, ...cached.data };
+    // An extra account that never signed in has nothing to read yet.
+    if (account && identity === 'none') return { account, signedIn: false, windows: [], resetCredits: 0 };
+    const data = await readUsage(exe, home).catch((error) => ({ signedIn: false, windows: [], resetCredits: 0, error: String(error?.message ?? error) }));
+    if (!data.error) cache[home] = { identity, fetchedAt: Date.now(), data };
+    return { account, ...data };
+  }),
+);
 fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-fs.writeFileSync(cacheFile, JSON.stringify({ identity, fetchedAt: Date.now(), data }));
-print(data);
+fs.writeFileSync(cacheFile, JSON.stringify({ homes: cache }));
+print({ installed: true, accounts });
 
-async function readUsage(exe) {
-  const server = startAppServer(exe);
+async function readUsage(exe, home) {
+  const server = startAppServer(exe, home);
   try {
     await server.call('initialize', { clientInfo: { name: 'puxcode', title: 'PuxCode', version: '1.0.0' } });
     server.notify('initialized');
     const account = (await server.call('account/read', { refreshToken: false })).account;
-    if (!account) return { installed: true, signedIn: false, windows: [], resetCredits: 0 };
+    if (!account) return { signedIn: false, windows: [], resetCredits: 0 };
     const limits = account.type === 'chatgpt' ? await server.call('account/rateLimits/read') : undefined;
     const rate = limits?.rateLimits;
     const windows = [rate?.primary, rate?.secondary]
       .filter((w) => w && typeof w.usedPercent === 'number')
       .map((w) => ({ label: windowLabel(w.windowDurationMins), usedPercent: w.usedPercent, resetsAt: w.resetsAt ?? null }));
     return {
-      installed: true,
       signedIn: true,
       email: account.email,
       plan: account.planType ?? (account.type === 'apiKey' ? 'API key' : account.type),
@@ -72,8 +85,8 @@ function windowLabel(minutes) {
 }
 
 // JSON-RPC over the app-server's stdio, one message per line.
-function startAppServer(exe) {
-  const child = spawn(`"${exe}" app-server`, { shell: true, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+function startAppServer(exe, home) {
+  const child = spawn(`"${exe}" app-server`, { shell: true, windowsHide: true, stdio: ["pipe", "pipe", "ignore"], env: { ...process.env, CODEX_HOME: home } });
   const pending = new Map();
   let buffer = '';
   let next = 1;

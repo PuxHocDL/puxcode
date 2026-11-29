@@ -4668,10 +4668,10 @@ index 8043466..9b851b8 100644
    const runPromise = Effect.runPromiseWith(context)
 diff --git a/packages/gui-plugins/src/usage/bar.tsx b/packages/gui-plugins/src/usage/bar.tsx
 new file mode 100644
-index 0000000..77594c3
+index 0000000..2ea6784
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/bar.tsx
-@@ -0,0 +1,324 @@
+@@ -0,0 +1,368 @@
 +import { createSignal, For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
 +import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
@@ -4761,7 +4761,7 @@ index 0000000..77594c3
 +                  </Show>
 +
 +                  <Show when={item.resetDate}>
-+                    {(date) => <div class="font-mono text-[11px] text-text-weak">{ctx.t("bar.reset", { date: date() })}</div>}
++                    {(date) => <div class="font-mono text-[11px] text-text-weak">{ctx.t("bar.reset", { date: resetText(date()) })}</div>}
 +                  </Show>
 +
 +                  <Show when={item.metrics.length > 0}>
@@ -4806,16 +4806,16 @@ index 0000000..77594c3
 +
 +// The usage item's provider, as the id of its logo in OpenCode's provider sprite. Items are `<provider>` or
 +// `<provider>:<account>`; API-key accounts are `<provider>-<name>`.
-+const LOGOS: Record<string, string> = {
-+  "copilot-proxy": "github-copilot",
-+  claude: "anthropic",
-+  codex: "openai",
-+  antigravity: "google",
-+}
++const LOGOS = new Map([
++  ["copilot-proxy", "github-copilot"],
++  ["claude", "anthropic"],
++  ["codex", "openai"],
++  ["antigravity", "google"],
++])
 +
 +function logoFor(id: string) {
 +  const base = id.split(":")[0] ?? id
-+  const candidates = [LOGOS[base], base, base.split("-")[0]]
++  const candidates = [LOGOS.get(base), base, base.split("-")[0]]
 +
 +  return candidates.find((name): name is string => !!name && hasProviderIcon(name))
 +}
@@ -4892,10 +4892,29 @@ index 0000000..77594c3
 +  )
 +}
 +
++// Copilot gives a day ("2026-12-01"), Codex an instant, Claude a ready-made "5h: … · 7d: …" text: show dates in the
++// viewer's time, and anything else as it is.
++function resetText(value: string) {
++  const date = new Date(value)
++
++  if (Number.isNaN(date.getTime())) return value
++
++  return date.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })
++}
++
++/** The provider an item belongs to, when it is one whose accounts open in a terminal: `claude` or `codex`. */
++export function terminalAgent(id: string) {
++  const base = id.split(":")[0]
++
++  return base === "claude" || base === "codex" ? base : undefined
++}
++
 +export default function UsageBar(props: {
 +  state: ProviderUsageState
 +  onRefresh: () => void
 +  onClose: () => void
++  onAddAccount: (provider?: string) => void
++  onOpen: (item: ProviderUsageItem) => void
 +}) {
 +  const ctx = usePlugin<typeof definition>()
 +  const [selectedId, setSelectedId] = createSignal<string | null>(null)
@@ -4920,17 +4939,31 @@ index 0000000..77594c3
 +                  </div>
 +                  <span class="truncate font-mono text-[11px] text-text-base">
 +                    {item().summary}
-+                    <Show when={item().resetDate}>{(date) => ` · ${ctx.t("bar.reset", { date: new Date(date()).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) })}`}</Show>
++                    <Show when={item().resetDate}>{(date) => ` · ${ctx.t("bar.reset", { date: resetText(date()) })}`}</Show>
 +                  </span>
 +                </div>
 +              </div>
-+              <IconButton
-+                size="small"
-+                variant="ghost-muted"
-+                icon={<Icon name="close" />}
-+                aria-label={ctx.t("bar.close")}
-+                onClick={() => setSelectedId(null)}
-+              />
++              <div class="flex shrink-0 items-center gap-1">
++                <Show when={terminalAgent(item().id)}>
++                  <Button size="small" variant="ghost" icon="terminal" onClick={() => props.onOpen(item())}>
++                    {ctx.t("account.open")}
++                  </Button>
++                </Show>
++                <Show when={terminalAgent(item().id) ?? (item().id.startsWith("antigravity") ? "antigravity" : undefined)}>
++                  {(provider) => (
++                    <Button size="small" variant="ghost" icon="plus" onClick={() => props.onAddAccount(provider())}>
++                      {ctx.t("account.add")}
++                    </Button>
++                  )}
++                </Show>
++                <IconButton
++                  size="small"
++                  variant="ghost-muted"
++                  icon={<Icon name="close" />}
++                  aria-label={ctx.t("bar.close")}
++                  onClick={() => setSelectedId(null)}
++                />
++              </div>
 +            </div>
 +            <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
 +              <For each={item().metrics}>
@@ -4971,6 +5004,17 @@ index 0000000..77594c3
 +            )}
 +          </For>
 +        </Show>
++
++        <Tooltip appearance="compact" value={ctx.t("account.add")} placement="top">
++          <button
++            type="button"
++            aria-label={ctx.t("account.add")}
++            onClick={() => props.onAddAccount()}
++            class="grid size-7 shrink-0 place-items-center self-start rounded-full border border-dashed border-border-strong-base text-text-weak transition-colors hover:bg-surface-raised-base hover:text-text-strong"
++          >
++            <Icon name="plus" size="small" />
++          </button>
++        </Tooltip>
 +
 +        <div class="ms-auto flex shrink-0 items-center gap-0.5 pl-1">
 +          <Tooltip appearance="compact" value={ctx.t("bar.refresh")} placement="top">
@@ -5050,10 +5094,10 @@ index 0000000..ece07d9
 +})
 diff --git a/packages/gui-plugins/src/usage/i18n/en.ts b/packages/gui-plugins/src/usage/i18n/en.ts
 new file mode 100644
-index 0000000..45c74e0
+index 0000000..8c1b4c0
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/i18n/en.ts
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,23 @@
 +export default {
 +  "aria.bar": "Provider usage bars",
 +  "pill.label": "Usage",
@@ -5068,6 +5112,14 @@ index 0000000..45c74e0
 +  "bar.updated": "Updated {{time}}",
 +  "bar.reset": "Resets {{date}}",
 +  "bar.close": "Hide usage bar",
++  "account.add": "Add account",
++  "account.open": "Open",
++  "account.noSession": "Open a session on this computer first; the sign-in runs in its terminal",
++  "account.failed": "Could not open a terminal for the sign-in",
++  "account.name.title": "Name the new {{provider}} account",
++  "account.name.description": "A short name such as work or alt (a-z, 0-9, -). The sign-in opens in a terminal tab.",
++  "account.name.submit": "Sign in",
++  "account.name.invalid": "Use a-z, 0-9 and '-' only, up to 32 characters",
 +}
 diff --git a/packages/gui-plugins/src/usage/index.ts b/packages/gui-plugins/src/usage/index.ts
 new file mode 100644
@@ -5093,10 +5145,10 @@ index 0000000..71f2019
 +})
 diff --git a/packages/gui-plugins/src/usage/main.ts b/packages/gui-plugins/src/usage/main.ts
 new file mode 100644
-index 0000000..8218d07
+index 0000000..edd84a5
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/main.ts
-@@ -0,0 +1,924 @@
+@@ -0,0 +1,940 @@
 +import { execFile } from "node:child_process"
 +import fs from "node:fs"
 +import os from "node:os"
@@ -5438,8 +5490,25 @@ index 0000000..8218d07
 +  }
 +}
 +
-+async function fetchClaudeOAuthUsage(): Promise<ProviderUsageItem | undefined> {
-+  const credsPath = path.join(os.homedir(), ".claude", ".credentials.json")
++// One chip per Claude Code sign-in: the main one in ~/.claude and each extra account in ~/.claude-accounts/<name>
++// (its CLAUDE_CONFIG_DIR, signed in through harness.ps1 -Account).
++function claudeAccounts(): Array<{ dir: string; account?: string }> {
++  const root = path.join(os.homedir(), ".claude-accounts")
++
++  const extra = fs.existsSync(root)
++    ? fs
++        .readdirSync(root, { withFileTypes: true })
++        .filter((entry) => entry.isDirectory())
++        .map((entry) => ({ dir: path.join(root, entry.name), account: entry.name }))
++    : []
++
++  return [{ dir: path.join(os.homedir(), ".claude") }, ...extra]
++}
++
++async function fetchClaudeOAuthUsage(dir: string, account?: string): Promise<ProviderUsageItem | undefined> {
++  const credsPath = path.join(dir, ".credentials.json")
++  const id = account ? `claude:${account}` : "claude"
++  const name = account ? `Claude · ${account}` : "Claude"
 +
 +  const creds = readJsonSafe(credsPath) as {
 +    claudeAiOauth?: {
@@ -5564,8 +5633,8 @@ index 0000000..8218d07
 +    const summary = summaryParts.join(" · ") || plan
 +
 +    return {
-+      id: "claude",
-+      name: "Claude",
++      id,
++      name,
 +      badge: plan,
 +      status: toneForPercent(primaryPercent),
 +      percent: primaryPercent,
@@ -5578,8 +5647,8 @@ index 0000000..8218d07
 +    }
 +  } catch {
 +    return {
-+      id: "claude",
-+      name: "Claude",
++      id,
++      name,
 +      badge: plan,
 +      status: "warn",
 +      percent: null,
@@ -5652,8 +5721,9 @@ index 0000000..8218d07
 +    }
 +  })
 +}
-+type CodexQuota = {
-+  installed: boolean
++type CodexAccount = {
++  /** Null for the main sign-in (~/.codex); the name of an extra one in ~/.codex-accounts. */
++  account: string | null
 +  signedIn: boolean
 +  email?: string
 +  plan?: string
@@ -5661,6 +5731,8 @@ index 0000000..8218d07
 +  resetCredits: number
 +  error?: string
 +}
++
++type CodexQuota = { installed: boolean; accounts: CodexAccount[] }
 +
 +// The script asks Codex's own app-server (the protocol the Codex app uses) and caches its answer for 3 minutes.
 +function readCodexQuota(scriptsDir: string): Promise<CodexQuota | undefined> {
@@ -5683,15 +5755,15 @@ index 0000000..8218d07
 +}
 +
 +// The ChatGPT plan's 5-hour and weekly windows; the bar shows what is left of the tighter one.
-+function codexItem(quota: CodexQuota): ProviderUsageItem | undefined {
-+  if (!quota.installed) return undefined
-+
++function codexItem(quota: CodexAccount): ProviderUsageItem {
 +  const plan = quota.plan ? cap(quota.plan) : "Codex"
++  const id = quota.account ? `codex:${quota.account}` : "codex"
++  const label = quota.account ? `Codex · ${quota.account}` : "Codex"
 +
 +  if (!quota.signedIn) {
 +    return {
-+      id: "codex",
-+      name: "Codex",
++      id,
++      name: label,
 +      badge: "Not signed in",
 +      status: "warn",
 +      percent: null,
@@ -5714,8 +5786,8 @@ index 0000000..8218d07
 +  const tightest = quota.windows.find((w) => left(w.usedPercent) === lowest)
 +
 +  return {
-+    id: "codex",
-+    name: quota.email ? `Codex · ${quota.email}` : "Codex",
++    id,
++    name: quota.email ? `${label} · ${quota.email}` : label,
 +    badge: plan,
 +    status: lowest === null ? "ok" : lowest < 10 ? "low" : lowest < 30 ? "warn" : "ok",
 +    percent: lowest,
@@ -5854,7 +5926,7 @@ index 0000000..8218d07
 +      undefined,
 +      multiCopilot ? `GitHub Copilot · ${copilotAccounts.defaultAccount ?? copilotIds[0]}` : undefined,
 +    ),
-+    fetchClaudeOAuthUsage(),
++    Promise.all(claudeAccounts().map((entry) => fetchClaudeOAuthUsage(entry.dir, entry.account))),
 +    fetchFreeLLMAPI(freellmBaseUrl, freellmKey, scriptsDir),
 +    Promise.all(
 +      multiCopilot
@@ -5888,13 +5960,9 @@ index 0000000..8218d07
 +
 +  items.push(...otherCopilot.filter((item): item is ProviderUsageItem => item !== undefined))
 +
-+  if (claude) {
-+    items.push(claude)
-+  }
++  items.push(...claude.filter((item): item is ProviderUsageItem => item !== undefined))
 +
-+  const codexUsage = codex ? codexItem(codex) : undefined
-+
-+  if (codexUsage) items.push(codexUsage)
++  if (codex?.installed) items.push(...codex.accounts.map(codexItem))
 +
 +  if (freellmapi) {
 +    items.push(freellmapi)
@@ -5919,7 +5987,7 @@ index 0000000..8218d07
 +  extraIds.delete("copilot-proxy")
 +  extraIds.delete("freellmapi")
 +
-+  if (claude) extraIds.delete("claude")
++  if (claude.some((item) => item !== undefined)) extraIds.delete("claude")
 +
 +  const normOrigin = (u: string | undefined) => {
 +    if (!u) return ""
@@ -6023,14 +6091,14 @@ index 0000000..8218d07
 +export default setup
 diff --git a/packages/gui-plugins/src/usage/renderer.tsx b/packages/gui-plugins/src/usage/renderer.tsx
 new file mode 100644
-index 0000000..509f795
+index 0000000..d4ec806
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/renderer.tsx
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,278 @@
 +import { createMemo, createSignal, onCleanup, Show } from "solid-js"
-+import { Command, ComposerPill, Slot, type ComposerPillView, type Plugin } from "@opencode/plugin/gui"
++import { Command, ComposerPill, Slot, type ComposerPillView, type MountedSession, type Plugin } from "@opencode/plugin/gui"
 +import { ProviderUsage, type ProviderUsageItem, type ProviderUsageState } from "./contract"
-+import UsageBar, { UsageDialog } from "./bar"
++import UsageBar, { terminalAgent, UsageDialog } from "./bar"
 +import type definition from "./index"
 +
 +function fmtCompact(v: number): string {
@@ -6195,11 +6263,110 @@ index 0000000..509f795
 +  })
 +
 +
++  const timers = new Set<ReturnType<typeof setTimeout>>()
++  onCleanup(() => timers.forEach(clearTimeout))
++
++  // The terminal plugin lists a new PTY once the server's `persistent-pty.added` event refreshes it; retry briefly.
++  const reveal = (session: MountedSession, key: string, tries: number) => {
++    ctx.layout.open(key, session, { tab: "select" })
++
++    if (tries <= 0 || ctx.layout.state(key, session) !== "closed") return
++
++    const timer = setTimeout(() => {
++      timers.delete(timer)
++      reveal(session, key, tries - 1)
++    }, 150)
++
++    timers.add(timer)
++  }
++
++  // Runs puxcode's harness.ps1 (installed into OpenCode's scripts folder) in a terminal tab of the open session.
++  const runHarness = (args: string, title: string) => {
++    const session = ctx.sessions.current()
++
++    if (!session || !session.local) {
++      ctx.toast.show({ variant: "error", title: ctx.t("account.noSession") })
++
++      return
++    }
++
++    const launcher = `& (Join-Path $(if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $env:USERPROFILE '.config' }) 'opencode\\scripts\\harness.ps1') ${args}`
++
++    void session.server.client.experimental.persistentPty
++      .create({
++        sessionID: session.id,
++        command: "powershell.exe",
++        args: ["-NoLogo", "-NoProfile", "-NoExit", "-ExecutionPolicy", "Bypass", "-Command", launcher],
++        cwd: session.directory,
++        title,
++        env: {},
++      })
++      .then((info) => {
++        if (!ctx.signal.aborted) reveal(session, `terminal:${info.id}`, 20)
++      })
++      .catch(() => ctx.toast.show({ variant: "error", title: ctx.t("account.failed") }))
++  }
++
++  const PROVIDERS = [
++    { value: "codex", title: "Codex (ChatGPT)" },
++    { value: "claude", title: "Claude Code" },
++    { value: "antigravity", title: "Antigravity (Google)" },
++  ]
++
++  const addAccount = async (provider?: string) => {
++    const picked =
++      provider ??
++      (await ctx.dialogs.select({
++        title: ctx.t("account.add"),
++        options: PROVIDERS.map((p) => ({ title: p.title, value: p.value })),
++      }))
++
++    if (!picked || ctx.signal.aborted) return
++
++    if (picked === "antigravity") return runHarness("antigravity-login", "Antigravity sign-in")
++
++    const title = PROVIDERS.find((p) => p.value === picked)?.title ?? picked
++
++    const name = await ctx.dialogs.prompt({
++      title: ctx.t("account.name.title", { provider: title }),
++      description: ctx.t("account.name.description"),
++      placeholder: "work",
++      submit: ctx.t("account.name.submit"),
++    })
++
++    if (!name || ctx.signal.aborted) return
++
++    const account = name.trim().toLowerCase()
++
++    if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(account)) {
++      ctx.toast.show({ variant: "error", title: ctx.t("account.name.invalid") })
++
++      return
++    }
++
++    runHarness(`${picked} -Account ${account}`, `${title} · ${account}`)
++  }
++
++  const openAccount = (item: ProviderUsageItem) => {
++    const agent = terminalAgent(item.id)
++
++    if (!agent) return
++
++    const account = item.id.split(":")[1]
++    runHarness(account ? `${agent} -Account ${account}` : agent, item.name)
++  }
++
 +  ctx.add(Slot, {
 +    at: "window.bottom",
 +    render: () => (
 +      <Show when={bar.value.visible}>
-+        <UsageBar state={state()} onRefresh={refresh} onClose={hide} />
++        <UsageBar
++          state={state()}
++          onRefresh={refresh}
++          onClose={hide}
++          onAddAccount={(provider) => void addAccount(provider)}
++          onOpen={openAccount}
++        />
 +      </Show>
 +    ),
 +  })

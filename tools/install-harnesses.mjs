@@ -68,19 +68,9 @@ const AGENTS = [
     install: ['npm', ['install', '-g', '@openai/codex']],
     skills: path.join(CODEX_HOME, 'skills'),
     instructions: path.join(CODEX_HOME, 'AGENTS.md'),
-    servers: () => [...readText(CODEX_TOML).matchAll(/^\[mcp_servers\.(?:"([^"]+)"|([^\].]+))\]/gm)].map((m) => m[1] ?? m[2]),
     // Written into config.toml directly: `codex mcp add --url` starts an OAuth sign-in in the browser for servers
     // that offer one (Context7 does), though none of these need it.
-    save: (entries) => {
-      const blocks = entries.map(([name, server]) =>
-        server.url
-          ? `[mcp_servers.${name}]\nurl = ${JSON.stringify(server.url)}\n`
-          : `[mcp_servers.${name}]\ncommand = ${JSON.stringify(server.command[0])}\nargs = ${JSON.stringify(server.command.slice(1))}\n`,
-      );
-      const current = readText(CODEX_TOML);
-      fs.mkdirSync(CODEX_HOME, { recursive: true });
-      fs.writeFileSync(CODEX_TOML, `${current.trimEnd()}${current.trim() ? '\n\n' : ''}${blocks.join('\n')}`);
-    },
+    ...codexMcp(CODEX_TOML),
   },
   {
     id: 'agy',
@@ -90,20 +80,38 @@ const AGENTS = [
     skills: path.join(HOME, '.gemini', 'config', 'skills'),
     instructions: path.join(HOME, '.gemini', 'GEMINI.md'),
     // ~/.gemini/config/mcp_config.json, in the shape `agy mcp add` writes; written directly so no sign-in can start.
-    servers: () => Object.keys(readJson(AGY_MCP)?.mcpServers ?? {}),
-    save: (entries) => {
-      const config = readJson(AGY_MCP) ?? {};
-      config.mcpServers ??= {};
-      entries.forEach(([name, server]) => {
-        config.mcpServers[name] = server.url
-          ? { disabled: false, serverUrl: server.url }
-          : { command: server.command[0], args: server.command.slice(1), disabled: false };
-      });
-      fs.mkdirSync(path.dirname(AGY_MCP), { recursive: true });
-      fs.writeFileSync(AGY_MCP, JSON.stringify(config, null, 2) + '\n');
-    },
+    ...jsonMcp(AGY_MCP, (server) =>
+      server.url ? { disabled: false, serverUrl: server.url } : { command: server.command[0], args: server.command.slice(1), disabled: false },
+    ),
   },
 ];
+
+// Extra signed-in accounts for the agents that keep one sign-in each: a folder per account, used as CODEX_HOME or
+// CLAUDE_CONFIG_DIR by harness.ps1 -Account, with the same skills, working agreement and MCP servers.
+const ACCOUNT_ROOTS = { codex: path.join(HOME, '.codex-accounts'), claude: path.join(HOME, '.claude-accounts') };
+const accountSetup = (id, dir) =>
+  id === 'codex'
+    ? { skills: path.join(dir, 'skills'), instructions: path.join(dir, 'AGENTS.md'), ...codexMcp(path.join(dir, 'config.toml')) }
+    : {
+        skills: path.join(dir, 'skills'),
+        instructions: path.join(dir, 'CLAUDE.md'),
+        // With CLAUDE_CONFIG_DIR set, Claude Code keeps its user-scope servers in <dir>/.claude.json.
+        ...jsonMcp(path.join(dir, '.claude.json'), (server) =>
+          server.url ? { type: 'http', url: server.url } : { type: 'stdio', command: server.command[0], args: server.command.slice(1), env: {} },
+        ),
+      };
+
+// `--account codex:work` (from harness.ps1) creates or refreshes that one account's folder and exits.
+const only = arg('--account');
+if (only) {
+  const [id, name] = only.split(':');
+  if (!(id in ACCOUNT_ROOTS) || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(name ?? '')) {
+    console.error(`Unknown account "${only}": use codex:<name> or claude:<name>, with a-z, 0-9 and '-'.`);
+    process.exit(1);
+  }
+  syncAccount(id, name);
+  process.exit(0);
+}
 
 for (const agent of AGENTS) {
   let exe = find(agent);
@@ -122,8 +130,60 @@ for (const agent of AGENTS) {
 
   log(`${agent.name.padEnd(16)}: ${exe ? 'ready' : 'not installed'} · ${skills.installed.length} skills → ${agent.skills}`);
   log(`${''.padEnd(16)}  instructions → ${agent.instructions}${mcp.length ? ` · MCP added: ${mcp.join(', ')}` : ''}`);
+
+  const accounts = listAccounts(agent.id);
+  accounts.forEach((name) => syncAccount(agent.id, name));
+  if (accounts.length) log(`${''.padEnd(16)}  extra accounts: ${accounts.join(', ')}`);
 }
 log('Open one from PuxCode: the Harness pill, or /claude, /codex, /agy. Each asks you to sign in the first time.');
+
+function listAccounts(id) {
+  const root = ACCOUNT_ROOTS[id];
+  if (!root || !fs.existsSync(root)) return [];
+  return fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+}
+
+function syncAccount(id, name) {
+  const setup = accountSetup(id, path.join(ACCOUNT_ROOTS[id], name));
+  installSkills(SKILLS_SRC, setup.skills);
+  writeAgreement(setup.instructions);
+  const before = new Set(setup.servers());
+  const missing = Object.entries(MCP).filter(([server]) => !before.has(server));
+  if (missing.length) setup.save(missing);
+}
+
+// MCP servers kept as [mcp_servers.<name>] tables in a Codex config.toml.
+function codexMcp(toml) {
+  return {
+    servers: () => [...readText(toml).matchAll(/^\[mcp_servers\.(?:"([^"]+)"|([^\].]+))\]/gm)].map((m) => m[1] ?? m[2]),
+    save: (entries) => {
+      const blocks = entries.map(([name, server]) =>
+        server.url
+          ? `[mcp_servers.${name}]\nurl = ${JSON.stringify(server.url)}\n`
+          : `[mcp_servers.${name}]\ncommand = ${JSON.stringify(server.command[0])}\nargs = ${JSON.stringify(server.command.slice(1))}\n`,
+      );
+      const current = readText(toml);
+      fs.mkdirSync(path.dirname(toml), { recursive: true });
+      fs.writeFileSync(toml, `${current.trimEnd()}${current.trim() ? '\n\n' : ''}${blocks.join('\n')}`);
+    },
+  };
+}
+
+// MCP servers kept under mcpServers in a JSON file; `shape` turns one of ours into that file's entry.
+function jsonMcp(file, shape) {
+  return {
+    servers: () => Object.keys(readJson(file)?.mcpServers ?? {}),
+    save: (entries) => {
+      const config = readJson(file) ?? {};
+      config.mcpServers ??= {};
+      entries.forEach(([name, server]) => {
+        config.mcpServers[name] = shape(server);
+      });
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(config, null, 2) + '\n');
+    },
+  };
+}
 
 function find(agent) {
   const onPath = run('where.exe', [agent.id]).stdout.split(/\r?\n/).map((line) => line.trim()).find((line) => /\.(exe|cmd)$/i.test(line));
