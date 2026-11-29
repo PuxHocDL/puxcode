@@ -230,6 +230,7 @@ if ($Stop) {
   Stop-PortOwner 3001 'FreeLLMAPI'
   Stop-PortOwner 4399 'Copilot Proxy'
   Stop-PortOwner 4398 'Workflow Visualizer'
+  Stop-PortOwner 4397 'Usage server'
   exit 0
 }
 
@@ -505,6 +506,12 @@ Write-Host ""
 $openBrowser = -not $NoBrowser -and -not $Headless
 # OpenCode 2 imported auth.json once; give its credential store the key FreeLLMAPI uses now.
 $syncArgs = @("`"$(Join-Path $Root 'tools\sync-opencode-credential.mjs')`"", '--password-file', "`"$PasswordFile`"")
+
+# The web app has no desktop main process, so the usage bar reads every provider's quota from this small server.
+if (-not (Test-Port 4397)) {
+  Start-Process -FilePath (Get-PinnedBun) -ArgumentList @('packages\gui-plugins\src\usage\serve.ts') -WorkingDirectory $OpenCode `
+    -WindowStyle Hidden -RedirectStandardOutput (Join-Path $Deps 'usage-server.log') -RedirectStandardError (Join-Path $Deps 'usage-server.err.log')
+}
 
 if (Test-Port 4096) {
   Write-Note 'OpenCode web is already running'

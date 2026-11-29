@@ -205,10 +205,11 @@ Each account gets its own logo in the usage bar (a small letter marks which). **
 | FreeLLMAPI API | http://localhost:3001 |
 | FreeLLMAPI dashboard | http://localhost:5173 |
 | GitHub Copilot Proxy | http://127.0.0.1:4399 (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/diagnostics`) |
+| Usage server (web and VS Code only) | http://127.0.0.1:4397 (`/usage`: the usage bar's quotas, answered only to local pages) |
 
 Everything listens on your machine only. OpenCode's configuration lives in `%USERPROFILE%\.config\opencode\`. puxcode only **adds** to it (MCP servers, commands, skills) and never removes your own settings; `AGENTS.md` is created only when you have none.
 
-`vscode-extension/` adds **PuxCode: Start / Start Web UI / Sign in to GitHub Copilot / Stop** to VS Code's command palette. Build it with `npx @vscode/vsce package` inside that folder.
+**VS Code.** The [PuxCode extension](https://marketplace.visualstudio.com/items?itemName=puxpux.puxcode) (`vscode-extension/`) puts PuxCode in VS Code's Secondary Side Bar (`Ctrl+Alt+P`), with the usage bar, the Harness pill and the provider agents. It runs this clone's code, so pulling the repo updates it. Build it with `npx @vscode/vsce package` inside that folder; pushing a `v*.*.*` tag publishes it.
 
 ## Troubleshooting
 

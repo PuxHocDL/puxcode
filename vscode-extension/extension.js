@@ -136,6 +136,28 @@ function ensureWebServer(repo, port) {
   serverProc.unref();
 }
 
+/**
+ * The usage bar's data. The web app has no desktop main process, so PuxCode's usage server (Bun, port 4397) reads
+ * every provider's quota and accounts on this machine, and the bar at the bottom of PuxCode asks it.
+ */
+async function ensureUsageServer(repo) {
+  if (await checkPort(4397)) return;
+  const ocDir = path.join(repo, '.deps', 'opencode');
+  const script = path.join(ocDir, 'packages', 'gui-plugins', 'src', 'usage', 'serve.ts');
+  if (!fs.existsSync(script)) return;
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const proc = cp.spawn(findBunExe(repo), [script], {
+    cwd: ocDir,
+    env,
+    windowsHide: true,
+    stdio: 'ignore',
+    detached: true,
+  });
+  proc.on('error', () => {});
+  proc.unref();
+}
+
 function loadPixelAssets(repo, extensionPath) {
   let fontDataUri = '';
   let spriteDataUri = '';
@@ -364,6 +386,8 @@ async function mountIntoWebview(webview, isAlive, repo, extensionPath, port) {
     );
     return;
   }
+
+  void ensureUsageServer(repo);
 
   let ready = await checkPort(port);
   if (!ready) {

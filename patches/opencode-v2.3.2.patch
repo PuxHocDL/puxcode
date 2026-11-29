@@ -5598,124 +5598,18 @@ index 0000000..5b71061
 +    </aside>
 +  )
 +}
-diff --git a/packages/gui-plugins/src/usage/contract.ts b/packages/gui-plugins/src/usage/contract.ts
+diff --git a/packages/gui-plugins/src/usage/collect.ts b/packages/gui-plugins/src/usage/collect.ts
 new file mode 100644
-index 0000000..ece07d9
+index 0000000..136a340
 --- /dev/null
-+++ b/packages/gui-plugins/src/usage/contract.ts
-@@ -0,0 +1,46 @@
-+import { Schema } from "effect"
-+import { Ipc } from "@opencode/plugin/gui"
-+
-+export const UsageMetric = Schema.Struct({
-+  label: Schema.String,
-+  value: Schema.String,
-+  percent: Schema.NullOr(Schema.Number),
-+  tone: Schema.Literals(["ok", "warn", "low", "muted"]),
-+})
-+
-+export type UsageMetric = typeof UsageMetric.Type
-+
-+export const ProviderUsageItem = Schema.Struct({
-+  id: Schema.String,
-+  name: Schema.String,
-+  badge: Schema.String,
-+  status: Schema.Literals(["ok", "warn", "low", "offline"]),
-+  percent: Schema.NullOr(Schema.Number),
-+  summary: Schema.String,
-+  detail: Schema.String,
-+  modelsReady: Schema.Number,
-+  modelsTotal: Schema.Number,
-+  resetDate: Schema.NullOr(Schema.String),
-+  metrics: Schema.Array(UsageMetric),
-+})
-+
-+export type ProviderUsageItem = typeof ProviderUsageItem.Type
-+
-+export const ProviderUsageState = Schema.Struct({
-+  updatedAt: Schema.Number,
-+  providers: Schema.Array(ProviderUsageItem),
-+})
-+
-+export type ProviderUsageState = typeof ProviderUsageState.Type
-+
-+/**
-+ * Live quota and usage bars for every major configured provider (GitHub Copilot, FreeLLMAPI, etc.).
-+ * Collected in the Electron main process so local services and SQLite quota tables never hit CORS or ABI issues.
-+ */
-+export const ProviderUsage = Ipc.define({
-+  id: "usage.providers",
-+  state: ProviderUsageState,
-+  methods: {
-+    refresh: {},
-+  },
-+})
-diff --git a/packages/gui-plugins/src/usage/i18n/en.ts b/packages/gui-plugins/src/usage/i18n/en.ts
-new file mode 100644
-index 0000000..8c1b4c0
---- /dev/null
-+++ b/packages/gui-plugins/src/usage/i18n/en.ts
-@@ -0,0 +1,23 @@
-+export default {
-+  "aria.bar": "Provider usage bars",
-+  "pill.label": "Usage",
-+  "pill.title": "Provider usage & quota (Ctrl+Alt+U)",
-+  "command.title": "Toggle provider usage bars",
-+  "command.description": "Show or hide live usage bars for GitHub Copilot, FreeLLMAPI, and other providers",
-+  "command.category": "Usage",
-+  "bar.show": "Show bottom usage bar",
-+  "bar.hide": "Hide bottom usage bar",
-+  "bar.refresh": "Refresh usage",
-+  "bar.empty": "No active providers detected yet",
-+  "bar.updated": "Updated {{time}}",
-+  "bar.reset": "Resets {{date}}",
-+  "bar.close": "Hide usage bar",
-+  "account.add": "Add account",
-+  "account.open": "Open",
-+  "account.noSession": "Open a session on this computer first; the sign-in runs in its terminal",
-+  "account.failed": "Could not open a terminal for the sign-in",
-+  "account.name.title": "Name the new {{provider}} account",
-+  "account.name.description": "A short name such as work or alt (a-z, 0-9, -). The sign-in opens in a terminal tab.",
-+  "account.name.submit": "Sign in",
-+  "account.name.invalid": "Use a-z, 0-9 and '-' only, up to 32 characters",
-+}
-diff --git a/packages/gui-plugins/src/usage/index.ts b/packages/gui-plugins/src/usage/index.ts
-new file mode 100644
-index 0000000..71f2019
---- /dev/null
-+++ b/packages/gui-plugins/src/usage/index.ts
-@@ -0,0 +1,16 @@
-+import { builtinCatalog } from "@opencode/plugin/gui/builtin"
-+import { Schema } from "effect"
-+import { Plugin, Store } from "@opencode/plugin/gui"
-+import en from "./i18n/en"
-+
-+export default Plugin.define({
-+  stores: {
-+    // Keep the provider usage strip visible by default so Copilot, FreeLLMAPI, and other providers stay in view.
-+    bar: Store.global(Schema.Struct({ visible: Schema.Boolean }), {
-+      visible: true,
-+    }),
-+  },
-+  i18n: builtinCatalog({
-+    en,
-+  }),
-+})
-diff --git a/packages/gui-plugins/src/usage/main.ts b/packages/gui-plugins/src/usage/main.ts
-new file mode 100644
-index 0000000..edd84a5
---- /dev/null
-+++ b/packages/gui-plugins/src/usage/main.ts
-@@ -0,0 +1,940 @@
++++ b/packages/gui-plugins/src/usage/collect.ts
+@@ -0,0 +1,929 @@
 +import { execFile } from "node:child_process"
 +import fs from "node:fs"
 +import os from "node:os"
 +import path from "node:path"
 +import { pathToFileURL } from "node:url"
-+import type { Plugin } from "@opencode/plugin/gui/main"
-+import { ProviderUsage, type ProviderUsageItem, type ProviderUsageState, type UsageMetric } from "./contract"
-+
-+const POLL_INTERVAL_MS = 30_000
++import type { ProviderUsageItem, ProviderUsageState, UsageMetric } from "./contract"
 +
 +const PROVIDER_LABELS: Record<string, string> = {
 +  "copilot-proxy": "GitHub Copilot",
@@ -5794,8 +5688,10 @@ index 0000000..edd84a5
 +      account ? `${baseOrigin}/usage?account=${encodeURIComponent(account)}` : `${baseOrigin}/diagnostics`,
 +      { signal: AbortSignal.timeout(3500) },
 +    )
++
 +    if (!res.ok) throw new Error(`HTTP ${res.status}`)
 +    const body = await res.json()
++
 +    const diag = (account ? { usage: { data: body } } : body) as {
 +      status?: string
 +      models?: Array<{ id: string }>
@@ -6235,10 +6131,13 @@ index 0000000..edd84a5
 +// The script asks Google through the Antigravity plugin and caches its answer for 5 minutes.
 +function readAntigravityQuota(scriptsDir: string): Promise<AntigravityQuota | undefined> {
 +  const scriptPath = path.join(scriptsDir, "antigravity-quota.mjs")
++
 +  if (!fs.existsSync(scriptPath)) return Promise.resolve(undefined)
++
 +  return new Promise((resolve) => {
 +    execFile("node", [scriptPath], { timeout: 40_000, windowsHide: true }, (err, stdout) => {
 +      if (err || !stdout.trim()) return resolve(undefined)
++
 +      try {
 +        resolve(JSON.parse(stdout.trim()) as AntigravityQuota)
 +      } catch {
@@ -6251,10 +6150,12 @@ index 0000000..edd84a5
 +// One chip per signed-in account, so each can be opened on its own; the plugin's active account says "active".
 +function antigravityItems(quota: AntigravityQuota): ProviderUsageItem[] {
 +  const pct = (remaining: number | undefined) => Math.round(Math.max(0, Math.min(1, remaining ?? 0)) * 1000) / 10
++
 +  return quota.accounts.map((a) => {
 +    const groups = Object.entries(a.groups)
 +    const lowest = groups.length ? Math.min(...groups.map(([, g]) => pct(g.remaining))) : null
 +    const who = a.email ?? "account"
++
 +    return {
 +      id: `antigravity:${a.email ?? a.active}`,
 +      name: `Antigravity · ${who}`,
@@ -6269,6 +6170,7 @@ index 0000000..edd84a5
 +      metrics: groups.map(([group, g]) => {
 +        const remaining = pct(g.remaining)
 +        const reset = g.resetTime ? ` · resets ${new Date(g.resetTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""
++
 +        return {
 +          label: ANTIGRAVITY_GROUPS[group] ?? group,
 +          value: `${remaining}% left${reset}`,
@@ -6279,6 +6181,7 @@ index 0000000..edd84a5
 +    }
 +  })
 +}
++
 +type CodexAccount = {
 +  /** Null for the main sign-in (~/.codex); the name of an extra one in ~/.codex-accounts. */
 +  account: string | null
@@ -6386,19 +6289,25 @@ index 0000000..edd84a5
 +  if (!fs.existsSync(configDir)) return []
 +  const names = fs.readdirSync(configDir).filter((name) => name.endsWith("-accounts.json") && name !== "puxcode-accounts.json")
 +  const antigravity = names.includes("antigravity-accounts.json") ? await readAntigravityQuota(scriptsDir) : undefined
++
 +  return names
 +    .flatMap((name) => {
 +      const id = name.slice(0, -"-accounts.json".length)
++
 +      const file = readJsonSafe(path.join(configDir, name)) as {
 +        accounts?: Array<{ email?: string; name?: string; id?: string; enabled?: boolean; verificationRequired?: boolean }>
 +        activeIndex?: number
 +      }
++
 +      const accounts = file.accounts ?? []
++
 +      if (!Array.isArray(accounts) || accounts.length === 0) return []
 +      const label = (a: (typeof accounts)[number]) => a.email ?? a.name ?? a.id ?? "account"
++
 +      if (id === "antigravity" && antigravity?.accounts.length) return antigravityItems(antigravity)
 +      const enabled = accounts.filter((a) => a.enabled !== false)
 +      const blocked = accounts.filter((a) => a.verificationRequired).length
++
 +      return [
 +        {
 +          id,
@@ -6421,6 +6330,7 @@ index 0000000..edd84a5
 +      ]
 +    })
 +}
++
 +// OpenRouter is the one API-key provider that reports spend and the key's limit.
 +async function fetchOpenRouterKey(apiKey: string): Promise<{ percent: number | null; summary: string; metrics: UsageMetric[] } | undefined> {
 +  try {
@@ -6428,15 +6338,20 @@ index 0000000..edd84a5
 +      headers: { Authorization: `Bearer ${apiKey}` },
 +      signal: AbortSignal.timeout(5000),
 +    })
++
 +    if (!res.ok) return undefined
 +    const data = ((await res.json()) as { data?: { usage?: number; limit?: number | null; limit_remaining?: number | null } }).data
++
 +    if (!data) return undefined
 +    const used = `$${(data.usage ?? 0).toFixed(2)}`
++
 +    if (typeof data.limit !== "number" || data.limit <= 0) {
 +      return { percent: null, summary: `${used} spent · no limit`, metrics: [{ label: "Spent", value: `${used} · no limit set`, percent: null, tone: "ok" }] }
 +    }
++
 +    const remaining = data.limit_remaining ?? data.limit - (data.usage ?? 0)
 +    const percent = Math.max(0, Math.min(100, Math.round((remaining / data.limit) * 1000) / 10))
++
 +    return {
 +      percent,
 +      summary: `$${remaining.toFixed(2)} of $${data.limit.toFixed(2)} left`,
@@ -6447,7 +6362,11 @@ index 0000000..edd84a5
 +  }
 +}
 +
-+async function collectAllProviders(): Promise<ProviderUsageState> {
++/**
++ * Reads every configured provider's quota and usage from this machine: local services, CLI credentials and account
++ * folders. Node built-ins only, so the desktop's main process and the web server (`serve.ts`, under Bun) share it.
++ */
++export async function collectAllProviders(): Promise<ProviderUsageState> {
 +  const { configPath, scriptsDir, authPath } = getPaths()
 +  const config = readJsonSafe(configPath)
 +  const auth = readJsonSafe(authPath) as Record<string, { key?: string; type?: string }>
@@ -6476,8 +6395,10 @@ index 0000000..edd84a5
 +    defaultAccount?: string
 +    accounts?: Array<{ id: string }>
 +  }
++
 +  const copilotIds = (copilotAccounts.accounts ?? []).map((a) => a.id)
 +  const multiCopilot = copilotIds.length > 1
++
 +  const [copilot, claude, freellmapi, otherCopilot, codex] = await Promise.all([
 +    fetchCopilotProxy(
 +      copilotBaseUrl,
@@ -6612,6 +6533,120 @@ index 0000000..edd84a5
 +    providers: items,
 +  }
 +}
+diff --git a/packages/gui-plugins/src/usage/contract.ts b/packages/gui-plugins/src/usage/contract.ts
+new file mode 100644
+index 0000000..ece07d9
+--- /dev/null
++++ b/packages/gui-plugins/src/usage/contract.ts
+@@ -0,0 +1,46 @@
++import { Schema } from "effect"
++import { Ipc } from "@opencode/plugin/gui"
++
++export const UsageMetric = Schema.Struct({
++  label: Schema.String,
++  value: Schema.String,
++  percent: Schema.NullOr(Schema.Number),
++  tone: Schema.Literals(["ok", "warn", "low", "muted"]),
++})
++
++export type UsageMetric = typeof UsageMetric.Type
++
++export const ProviderUsageItem = Schema.Struct({
++  id: Schema.String,
++  name: Schema.String,
++  badge: Schema.String,
++  status: Schema.Literals(["ok", "warn", "low", "offline"]),
++  percent: Schema.NullOr(Schema.Number),
++  summary: Schema.String,
++  detail: Schema.String,
++  modelsReady: Schema.Number,
++  modelsTotal: Schema.Number,
++  resetDate: Schema.NullOr(Schema.String),
++  metrics: Schema.Array(UsageMetric),
++})
++
++export type ProviderUsageItem = typeof ProviderUsageItem.Type
++
++export const ProviderUsageState = Schema.Struct({
++  updatedAt: Schema.Number,
++  providers: Schema.Array(ProviderUsageItem),
++})
++
++export type ProviderUsageState = typeof ProviderUsageState.Type
++
++/**
++ * Live quota and usage bars for every major configured provider (GitHub Copilot, FreeLLMAPI, etc.).
++ * Collected in the Electron main process so local services and SQLite quota tables never hit CORS or ABI issues.
++ */
++export const ProviderUsage = Ipc.define({
++  id: "usage.providers",
++  state: ProviderUsageState,
++  methods: {
++    refresh: {},
++  },
++})
+diff --git a/packages/gui-plugins/src/usage/i18n/en.ts b/packages/gui-plugins/src/usage/i18n/en.ts
+new file mode 100644
+index 0000000..8c1b4c0
+--- /dev/null
++++ b/packages/gui-plugins/src/usage/i18n/en.ts
+@@ -0,0 +1,23 @@
++export default {
++  "aria.bar": "Provider usage bars",
++  "pill.label": "Usage",
++  "pill.title": "Provider usage & quota (Ctrl+Alt+U)",
++  "command.title": "Toggle provider usage bars",
++  "command.description": "Show or hide live usage bars for GitHub Copilot, FreeLLMAPI, and other providers",
++  "command.category": "Usage",
++  "bar.show": "Show bottom usage bar",
++  "bar.hide": "Hide bottom usage bar",
++  "bar.refresh": "Refresh usage",
++  "bar.empty": "No active providers detected yet",
++  "bar.updated": "Updated {{time}}",
++  "bar.reset": "Resets {{date}}",
++  "bar.close": "Hide usage bar",
++  "account.add": "Add account",
++  "account.open": "Open",
++  "account.noSession": "Open a session on this computer first; the sign-in runs in its terminal",
++  "account.failed": "Could not open a terminal for the sign-in",
++  "account.name.title": "Name the new {{provider}} account",
++  "account.name.description": "A short name such as work or alt (a-z, 0-9, -). The sign-in opens in a terminal tab.",
++  "account.name.submit": "Sign in",
++  "account.name.invalid": "Use a-z, 0-9 and '-' only, up to 32 characters",
++}
+diff --git a/packages/gui-plugins/src/usage/index.ts b/packages/gui-plugins/src/usage/index.ts
+new file mode 100644
+index 0000000..71f2019
+--- /dev/null
++++ b/packages/gui-plugins/src/usage/index.ts
+@@ -0,0 +1,16 @@
++import { builtinCatalog } from "@opencode/plugin/gui/builtin"
++import { Schema } from "effect"
++import { Plugin, Store } from "@opencode/plugin/gui"
++import en from "./i18n/en"
++
++export default Plugin.define({
++  stores: {
++    // Keep the provider usage strip visible by default so Copilot, FreeLLMAPI, and other providers stay in view.
++    bar: Store.global(Schema.Struct({ visible: Schema.Boolean }), {
++      visible: true,
++    }),
++  },
++  i18n: builtinCatalog({
++    en,
++  }),
++})
+diff --git a/packages/gui-plugins/src/usage/main.ts b/packages/gui-plugins/src/usage/main.ts
+new file mode 100644
+index 0000000..81304f5
+--- /dev/null
++++ b/packages/gui-plugins/src/usage/main.ts
+@@ -0,0 +1,40 @@
++import type { Plugin } from "@opencode/plugin/gui/main"
++import { collectAllProviders } from "./collect"
++import { ProviderUsage, type ProviderUsageState } from "./contract"
++
++const POLL_INTERVAL_MS = 30_000
 +
 +const setup: Plugin.MainSetup = (ctx) => {
 +  let current: ProviderUsageState = { updatedAt: 0, providers: [] }
@@ -6649,10 +6684,10 @@ index 0000000..edd84a5
 +export default setup
 diff --git a/packages/gui-plugins/src/usage/renderer.tsx b/packages/gui-plugins/src/usage/renderer.tsx
 new file mode 100644
-index 0000000..298ecb3
+index 0000000..b6b786f
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/renderer.tsx
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,307 @@
 +import { createMemo, createSignal, onCleanup, Show } from "solid-js"
 +import { Command, ComposerPill, Slot, type ComposerPillView, type MountedSession, type Plugin } from "@opencode/plugin/gui"
 +import { ProviderUsage, type ProviderUsageItem, type ProviderUsageState } from "./contract"
@@ -6667,7 +6702,23 @@ index 0000000..298ecb3
 +  return String(Math.round(v))
 +}
 +
-+async function fetchWebFallback(): Promise<ProviderUsageState> {
++// The usage server (`serve.ts`) the VS Code extension runs beside the web app: every provider, as on the desktop.
++async function fetchUsageServer(fresh: boolean): Promise<ProviderUsageState | undefined> {
++  const res = await fetch(`http://127.0.0.1:4397/usage${fresh ? "?fresh=1" : ""}`, {
++    signal: AbortSignal.timeout(fresh ? 60_000 : 30_000),
++  }).catch(() => undefined)
++
++  if (!res?.ok) return undefined
++
++  // SAFETY: serve.ts answers with collectAllProviders()'s ProviderUsageState, built by the same source.
++  return (await res.json().catch(() => undefined)) as ProviderUsageState | undefined
++}
++
++async function fetchWebFallback(fresh = false): Promise<ProviderUsageState> {
++  const served = await fetchUsageServer(fresh)
++
++  if (served) return served
++
 +  const providers: ProviderUsageItem[] = []
 +
 +  try {
@@ -6752,7 +6803,7 @@ index 0000000..298ecb3
 +    if (live.status === "active") {
 +      void live.value.refresh()
 +    } else {
-+      void fetchWebFallback().then(setWebState)
++      void fetchWebFallback(true).then(setWebState)
 +    }
 +  }
 +
@@ -6944,6 +6995,65 @@ index 0000000..298ecb3
 +}
 +
 +export default setup
+diff --git a/packages/gui-plugins/src/usage/serve.ts b/packages/gui-plugins/src/usage/serve.ts
+new file mode 100644
+index 0000000..939f52f
+--- /dev/null
++++ b/packages/gui-plugins/src/usage/serve.ts
+@@ -0,0 +1,53 @@
++import { collectAllProviders } from "./collect"
++import type { ProviderUsageState } from "./contract"
++
++/**
++ * Provider usage for PuxCode's web app, which has no Electron main process: the VS Code extension runs this with Bun
++ * next to the web server, and the usage bar reads `GET /usage` (`?fresh=1` collects again now). It answers only pages
++ * served from this machine, because the data names the user's accounts.
++ */
++const port = Number(process.env.PUXCODE_USAGE_PORT || 4397)
++
++const maxAgeMs = 30_000
++
++const local = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/
++
++// The last answer, and the collection in flight so concurrent requests share it.
++let last: ProviderUsageState | undefined
++
++let pending: Promise<ProviderUsageState> | undefined
++
++const collect = () => {
++  pending ??= collectAllProviders()
++    .then((state) => {
++      last = state
++
++      return state
++    })
++    .finally(() => {
++      pending = undefined
++    })
++
++  return pending
++}
++
++Bun.serve({
++  hostname: "127.0.0.1",
++  port,
++  fetch: async (request) => {
++    const url = new URL(request.url)
++    const origin = request.headers.get("origin")
++
++    if (origin && !local.test(origin)) return new Response("forbidden", { status: 403 })
++
++    const headers = { "access-control-allow-origin": origin ?? "*", vary: "origin", "cache-control": "no-store" }
++
++    if (url.pathname !== "/usage") return new Response("not found", { status: 404, headers })
++
++    if (url.searchParams.has("fresh") || !last || Date.now() - last.updatedAt > maxAgeMs) {
++      return Response.json(await collect(), { headers })
++    }
++
++    return Response.json(last, { headers })
++  },
++})
 diff --git a/packages/gui-plugins/src/workflow/contract.ts b/packages/gui-plugins/src/workflow/contract.ts
 new file mode 100644
 index 0000000..4d9abcf
