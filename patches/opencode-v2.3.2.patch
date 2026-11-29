@@ -4755,11 +4755,421 @@ index 0000000..1df1b12
 +    </Show>
 +  )
 +}
+diff --git a/packages/gui-plugins/src/remote/dialog.tsx b/packages/gui-plugins/src/remote/dialog.tsx
+new file mode 100644
+index 0000000..312a24e
+--- /dev/null
++++ b/packages/gui-plugins/src/remote/dialog.tsx
+@@ -0,0 +1,262 @@
++import { createMemo, createSignal, Match, onCleanup, Show, Switch } from "solid-js"
++import { Button } from "@opencode/ui/button"
++import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
++import { Loader } from "@opencode/ui/loader"
++import { renderSVG } from "@opencode/util/qr"
++import { createKeyed, usePlugin, type IpcClient, type Live, type ServerRef } from "@opencode/plugin/gui"
++import type { Pairing } from "../pairing/contract"
++import type definition from "./index"
++
++type View =
++  | { kind: "loading"; setup: boolean }
++  | { kind: "off" }
++  | { kind: "ready"; link: string; qr: string; expiresAt: number }
++  | { kind: "unavailable" }
++  | { kind: "error"; message: string }
++
++// How long the first tunnel may take to come up after remote access is turned on, and how often to look for it.
++const TUNNEL_WAIT_MS = 150_000
++
++const TUNNEL_POLL_MS = 3_000
++
++/**
++ * A QR code of this computer's pairing link (`https://<tunnel>/auth/connect/<code>`), which a phone's camera opens in
++ * the browser: the server redeems the single-use code, sets a session cookie and redirects to PuxCode's web app. The
++ * built-in pairing page shows the same code as JSON for the OpenCode mobile app's scanner, which a camera does not
++ * open. Remote access itself is the pairing plugin's setting (an OpenTunnel address for the background service);
++ * this dialog turns it on only when the user asks.
++ */
++export function RemoteDialog(props: {
++  server: () => ServerRef | undefined
++  pairing: () => Live<IpcClient<typeof Pairing.spec>>
++}) {
++  const ctx = usePlugin<typeof definition>()
++  const [view, setView] = createSignal<View>({ kind: "loading", setup: false })
++  const [now, setNow] = createSignal(Date.now())
++  const [copied, setCopied] = createSignal(false)
++  const controller = new AbortController()
++  const tick = setInterval(() => setNow(Date.now()), 1000)
++
++  onCleanup(() => {
++    controller.abort()
++    clearInterval(tick)
++  })
++
++  const aborted = () => controller.signal.aborted || ctx.signal.aborted
++
++  const main = () => {
++    const live = props.pairing()
++
++    return live.status === "active" ? live.value : undefined
++  }
++
++  const wait = (ms: number) =>
++    new Promise<void>((resolve) => {
++      const timer = setTimeout(resolve, ms)
++
++      controller.signal.addEventListener("abort", () => clearTimeout(timer), { once: true })
++    })
++
++  // The background service lists its OpenTunnel address, the one HTTPS URL among its own plain-HTTP ones.
++  const tunnel = async () => {
++    const server = props.server()
++
++    if (!server) return undefined
++
++    const info = await server.client.server.info({ signal: controller.signal })
++
++    return info.urls.map((value) => URL.parse(value)).find((url) => url?.protocol === "https:")?.origin
++  }
++
++  const showCode = async (origin: string) => {
++    const server = props.server()
++
++    if (!server) return setView({ kind: "unavailable" })
++
++    const code = await server.client.server.pair({ signal: controller.signal })
++
++    if (aborted()) return
++
++    const link = new URL(`/auth/connect/${code.code}`, origin).href
++    // Cameras read dark modules on a light quiet zone, so the code stays black on white in every theme.
++    setView({ kind: "ready", link, qr: renderSVG(link, { border: 4 }), expiresAt: Date.now() + code.expires_in * 1000 })
++  }
++
++  const run = async (task: () => Promise<View | undefined | void>) => {
++    try {
++      await task()
++    } catch (error) {
++      if (!aborted()) setView({ kind: "error", message: error instanceof Error ? error.message : String(error) })
++    }
++  }
++
++  const load = () =>
++    run(async () => {
++      setView({ kind: "loading", setup: false })
++
++      const remote = main()
++
++      if (!remote || !props.server()) return setView({ kind: "unavailable" })
++
++      const enabled = await remote.remote({ signal: controller.signal })
++      const origin = enabled ? await tunnel() : undefined
++
++      if (aborted()) return
++
++      if (!origin) return setView({ kind: "off" })
++
++      await showCode(origin)
++    })
++
++  const enable = () =>
++    run(async () => {
++      const remote = main()
++
++      if (!remote) return setView({ kind: "unavailable" })
++
++      setView({ kind: "loading", setup: true })
++      await remote.setRemote(true, { signal: controller.signal })
++
++      const deadline = Date.now() + TUNNEL_WAIT_MS
++
++      while (!aborted() && Date.now() < deadline) {
++        const origin = await tunnel().catch(() => undefined)
++
++        if (origin) return showCode(origin)
++
++        await wait(TUNNEL_POLL_MS)
++      }
++
++      if (!aborted()) setView({ kind: "error", message: "the tunnel did not come up in time" })
++    })
++
++  const disable = () =>
++    run(async () => {
++      const remote = main()
++
++      if (!remote) return setView({ kind: "unavailable" })
++
++      setView({ kind: "loading", setup: false })
++      await remote.setRemote(false, { signal: controller.signal })
++
++      if (!aborted()) setView({ kind: "off" })
++    })
++
++  const copy = (link: string) =>
++    void ctx.system.copy(link).then(() => {
++      setCopied(true)
++
++      const timer = setTimeout(() => setCopied(false), 1500)
++
++      controller.signal.addEventListener("abort", () => clearTimeout(timer), { once: true })
++    })
++
++  const remaining = createMemo(() => {
++    const current = view()
++
++    if (current.kind !== "ready") return 0
++
++    return Math.max(0, Math.round((current.expiresAt - now()) / 1000))
++  })
++
++  // Selectors for the view's states, so the markup reads typed values.
++  const settingUp = () => {
++    const current = view()
++
++    return current.kind === "loading" && current.setup
++  }
++
++  const errorMessage = () => {
++    const current = view()
++
++    return current.kind === "error" ? current.message : undefined
++  }
++
++  const ready = () => {
++    const current = view()
++
++    return current.kind === "ready" ? current : undefined
++  }
++
++  const countdown = () => `${Math.floor(remaining() / 60)}:${String(remaining() % 60).padStart(2, "0")}`
++
++  // Loads with each generation of pairing's main side (pending while the window starts); unavailable while inactive.
++  createKeyed(props.pairing, () => void load(), {
++    otherwise: () => {
++      if (props.pairing().status === "inactive") setView({ kind: "unavailable" })
++    },
++  })
++
++  return (
++    <Dialog fit>
++      <DialogHeader>
++        <DialogTitleGroup title={ctx.t("dialog.title")} description={ctx.t("dialog.description")} />
++      </DialogHeader>
++      <DialogBody class="flex w-[min(420px,90vw)] flex-col gap-3 px-4 pb-4">
++        <Switch>
++          <Match when={view().kind === "loading"}>
++            <div class="flex aspect-square w-full flex-col items-center justify-center gap-3 rounded-[6px] bg-v2-background-bg-base text-13-regular text-text-weak">
++              <Loader />
++              {settingUp() ? ctx.t("setup") : ctx.t("loading")}
++            </div>
++          </Match>
++
++          <Match when={view().kind === "off"}>
++            <div class="flex flex-col gap-3 rounded-[6px] border border-border-weak-base p-4">
++              <div class="text-13-medium text-text-strong">{ctx.t("off.title")}</div>
++              <div class="text-13-regular text-text-base">{ctx.t("off.body")}</div>
++              <Button variant="contrast" onClick={() => void enable()}>
++                {ctx.t("off.enable")}
++              </Button>
++            </div>
++          </Match>
++
++          <Match when={view().kind === "unavailable"}>
++            <div class="py-6 text-center text-13-regular text-text-weak">{ctx.t("unavailable")}</div>
++          </Match>
++
++          <Match when={errorMessage()}>
++            {(message) => (
++              <div class="flex flex-col items-center gap-3 py-4 text-center">
++                <div class="text-13-regular text-text-base">{ctx.t("error", { message: message() })}</div>
++                <Button variant="outline" onClick={() => void load()}>
++                  {ctx.t("retry")}
++                </Button>
++              </div>
++            )}
++          </Match>
++
++          <Match when={ready()}>
++            {(current) => (
++              <>
++                <div class="relative aspect-square w-full rounded-[6px] bg-white p-5 [&>svg]:size-full">
++                  <div class="size-full [&>svg]:size-full" role="img" aria-label={current().link} innerHTML={current().qr} />
++                  <Show when={remaining() === 0}>
++                    <div class="absolute inset-0 grid place-items-center rounded-[6px] bg-white/90 text-13-medium text-text-strong">
++                      {ctx.t("expired")}
++                    </div>
++                  </Show>
++                </div>
++                <div class="text-center font-mono text-[11px] text-text-weak">
++                  {remaining() > 0 ? ctx.t("expires", { time: countdown() }) : ctx.t("expired")}
++                </div>
++                <div class="flex flex-wrap justify-center gap-2">
++                  <Button variant="outline" icon="refresh" onClick={() => void load()}>
++                    {ctx.t("newCode")}
++                  </Button>
++                  <Button variant="ghost" icon="copy" onClick={() => copy(current().link)}>
++                    {copied() ? ctx.t("copied") : ctx.t("copy")}
++                  </Button>
++                  <Button variant="ghost" onClick={() => void disable()}>
++                    {ctx.t("disable")}
++                  </Button>
++                </div>
++                <div class="text-center text-[11px] text-text-weak">{ctx.t("tip")}</div>
++              </>
++            )}
++          </Match>
++        </Switch>
++      </DialogBody>
++    </Dialog>
++  )
++}
+diff --git a/packages/gui-plugins/src/remote/i18n/en.ts b/packages/gui-plugins/src/remote/i18n/en.ts
+new file mode 100644
+index 0000000..44c0729
+--- /dev/null
++++ b/packages/gui-plugins/src/remote/i18n/en.ts
+@@ -0,0 +1,25 @@
++export default {
++  "pill.label": "Phone",
++  "pill.title": "Use PuxCode from your phone",
++  "command.title": "Use PuxCode from your phone",
++  "command.description": "Show a QR code that opens this PuxCode in your phone's browser",
++  "command.category": "Remote",
++  "dialog.title": "Use PuxCode from your phone",
++  "dialog.description": "Scan the code with your phone's camera. It opens this PuxCode in the browser, signed in.",
++  "off.title": "Remote access is off",
++  "off.body":
++    "Your phone reaches this computer over the internet through an OpenTunnel address with its own HTTPS certificate. Only devices you pair with a code can sign in. Turning it on restarts PuxCode's background service, which stops agents that are running now.",
++  "off.enable": "Turn on remote access",
++  "setup": "Setting up remote access… the first time can take a minute.",
++  "loading": "Loading…",
++  "expires": "Single use · expires in {{time}}",
++  "expired": "This code expired.",
++  "newCode": "New code",
++  "copy": "Copy link",
++  "copied": "Copied",
++  "disable": "Turn off remote access",
++  "tip": "Keep this computer awake and PuxCode running while you use it from the phone.",
++  "unavailable": "Remote access needs the PuxCode desktop app.",
++  "error": "Could not set up remote access: {{message}}",
++  "retry": "Try again",
++}
+diff --git a/packages/gui-plugins/src/remote/i18n/vi.ts b/packages/gui-plugins/src/remote/i18n/vi.ts
+new file mode 100644
+index 0000000..66797f6
+--- /dev/null
++++ b/packages/gui-plugins/src/remote/i18n/vi.ts
+@@ -0,0 +1,25 @@
++export default {
++  "pill.label": "Điện thoại",
++  "pill.title": "Dùng PuxCode trên điện thoại",
++  "command.title": "Dùng PuxCode trên điện thoại",
++  "command.description": "Hiện mã QR mở PuxCode này trong trình duyệt điện thoại",
++  "command.category": "Từ xa",
++  "dialog.title": "Dùng PuxCode trên điện thoại",
++  "dialog.description": "Quét mã bằng camera điện thoại. Mã mở PuxCode này trong trình duyệt, đã đăng nhập sẵn.",
++  "off.title": "Truy cập từ xa đang tắt",
++  "off.body":
++    "Điện thoại kết nối tới máy này qua internet bằng một địa chỉ OpenTunnel có chứng chỉ HTTPS riêng. Chỉ thiết bị được ghép bằng mã mới đăng nhập được. Bật lên sẽ khởi động lại dịch vụ chạy nền của PuxCode, các agent đang chạy sẽ dừng.",
++  "off.enable": "Bật truy cập từ xa",
++  "setup": "Đang thiết lập truy cập từ xa… lần đầu có thể mất một phút.",
++  "loading": "Đang tải…",
++  "expires": "Dùng một lần · hết hạn sau {{time}}",
++  "expired": "Mã này đã hết hạn.",
++  "newCode": "Mã mới",
++  "copy": "Sao chép link",
++  "copied": "Đã sao chép",
++  "disable": "Tắt truy cập từ xa",
++  "tip": "Giữ máy tính không ngủ và PuxCode đang chạy trong lúc dùng trên điện thoại.",
++  "unavailable": "Truy cập từ xa cần app PuxCode trên máy tính.",
++  "error": "Không thiết lập được truy cập từ xa: {{message}}",
++  "retry": "Thử lại",
++}
+diff --git a/packages/gui-plugins/src/remote/index.ts b/packages/gui-plugins/src/remote/index.ts
+new file mode 100644
+index 0000000..c176e5b
+--- /dev/null
++++ b/packages/gui-plugins/src/remote/index.ts
+@@ -0,0 +1,10 @@
++import { builtinCatalog } from "@opencode/plugin/gui/builtin"
++import { Plugin } from "@opencode/plugin/gui"
++import en from "./i18n/en"
++
++export default Plugin.define({
++  i18n: builtinCatalog({
++    en,
++    vi: () => import("./i18n/vi"),
++  }),
++})
+diff --git a/packages/gui-plugins/src/remote/renderer.tsx b/packages/gui-plugins/src/remote/renderer.tsx
+new file mode 100644
+index 0000000..7f52d72
+--- /dev/null
++++ b/packages/gui-plugins/src/remote/renderer.tsx
+@@ -0,0 +1,58 @@
++import { lazy, Suspense } from "solid-js"
++import { Command, ComposerPill, type ComposerPillView, type Plugin } from "@opencode/plugin/gui"
++import { Pairing } from "../pairing/contract"
++import type definition from "./index"
++
++/**
++ * Use PuxCode from a phone: a Phone pill and `/remote` open a QR code of this computer's pairing link, which the
++ * phone's camera opens in the browser, signed in to PuxCode's web app. Desktop only: remote access is a setting of
++ * the app's background service, changed through the pairing plugin's main side.
++ */
++const setup: Plugin.Setup<typeof definition> = (ctx) => {
++  if (!ctx.desktop) return
++
++  // Followed from setup, like the pairing plugin's own page: the dialog reads its Live state.
++  const pairing = ctx.use(Pairing)
++  const RemoteDialog = lazy(() => import("./dialog").then((module) => ({ default: module.RemoteDialog })))
++
++  // The desktop's own server; its ref is already signed in in this window.
++  const local = () =>
++    ctx.servers
++      .list()
++      .map((id) => ctx.servers.get(id))
++      .find((server) => server?.builtin)
++
++  const open = () =>
++    ctx.dialogs.open(() => (
++      <Suspense>
++        <RemoteDialog server={local} pairing={pairing} />
++      </Suspense>
++    ))
++
++  ctx.add(
++    Command,
++    (): Command => ({
++      id: "open",
++      title: ctx.t("command.title"),
++      description: ctx.t("command.description"),
++      keywords: "remote phone mobile qr pair tunnel",
++      group: ctx.t("command.category"),
++      section: "session",
++      slash: { name: "remote" },
++      run: () => void open(),
++    }),
++  )
++
++  ctx.add(ComposerPill, {
++    id: "phone",
++    order: 48,
++    show: (): ComposerPillView => ({
++      label: ctx.t("pill.label"),
++      title: ctx.t("pill.title"),
++      icon: "outline-pair",
++      run: () => void open(),
++    }),
++  })
++}
++
++export default setup
 diff --git a/packages/gui-plugins/src/renderer.ts b/packages/gui-plugins/src/renderer.ts
-index 5c131e2..1ab6566 100644
+index 5c131e2..f928eb6 100644
 --- a/packages/gui-plugins/src/renderer.ts
 +++ b/packages/gui-plugins/src/renderer.ts
-@@ -29,6 +29,20 @@ import sources from "./sources"
+@@ -29,6 +29,22 @@ import sources from "./sources"
  import sourcesRenderer from "./sources/renderer"
  import goal from "./goal"
  import goalRenderer from "./goal/renderer"
@@ -4777,10 +5187,12 @@ index 5c131e2..1ab6566 100644
 +import workflowRenderer from "./workflow/renderer"
 +import harness from "./harness"
 +import harnessRenderer from "./harness/renderer"
++import remote from "./remote"
++import remoteRenderer from "./remote/renderer"
  
  // The window renders once every built-in is active, so the small renderer entries load with the app, like the
  // features they replaced. Heavy UI stays behind `lazy()` inside them.
-@@ -52,4 +66,11 @@ export const builtins = compose({
+@@ -52,4 +68,12 @@ export const builtins = compose({
    "microsoft-office": { ...microsoftOffice, windowEntry: eager(microsoftOfficeRenderer) },
    sources: { ...sources, windowEntry: eager(sourcesRenderer) },
    goal: { ...goal, windowEntry: eager(goalRenderer) },
@@ -4791,6 +5203,7 @@ index 5c131e2..1ab6566 100644
 +  usage: { ...usage, windowEntry: eager(usageRenderer) },
 +  workflow: { ...workflow, windowEntry: eager(workflowRenderer) },
 +  harness: { ...harness, windowEntry: eager(harnessRenderer) },
++  remote: { ...remote, windowEntry: eager(remoteRenderer) },
  })
 diff --git a/packages/gui-plugins/src/updater/main.ts b/packages/gui-plugins/src/updater/main.ts
 index 8043466..9b851b8 100644

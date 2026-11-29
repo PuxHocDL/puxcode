@@ -343,7 +343,9 @@ if (-not $Web -and ($Rebuild -or -not (Test-Path $AppExe) -or (Get-Marker $deskt
   $env:OPENCODE_CHANNEL = 'dev'
   try {
     Push-Location (Join-Path $OpenCode 'packages\cli')
-    try { Invoke-Native 'Building the OpenCode CLI' { Invoke-Bun run script/build.ts --single --baseline --skip-web-ui } } finally { Pop-Location }
+    # With the web app inside: the app's background service then serves PuxCode's web UI, which a phone opens through
+    # remote access (the Phone pill). Built with --skip-web-ui, a paired phone's browser got only a 404.
+    try { Invoke-Native 'Building the OpenCode CLI' { Invoke-Bun run script/build.ts --single --baseline } } finally { Pop-Location }
     Push-Location (Join-Path $OpenCode 'packages\desktop')
     try {
       Invoke-Native 'Building the desktop app' { Invoke-Bun run script/build.ts }
