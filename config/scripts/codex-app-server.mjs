@@ -146,8 +146,12 @@ function codexInput(prompt, history) {
     for (const part of typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content) {
       if (part.type === 'text') input.push({ type: 'text', text: history && message.role !== 'user' ? `${message.role}: ${part.text}` : part.text, text_elements: [] });
       else if (part.type === 'file' && part.mediaType?.startsWith('image/')) {
-        const url = part.data instanceof URL ? part.data.href : typeof part.data === 'string' ? part.data : `data:${part.mediaType};base64,${Buffer.from(part.data).toString('base64')}`;
-        input.push({ type: 'image', url });
+        const data = part.data instanceof URL ? part.data.href : part.data;
+        const base64 = typeof data === 'string'
+          ? data.replace(/^data:image\/[^;,]+;base64,/i, '')
+          : Buffer.from(data).toString('base64');
+        if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) throw new Error('Codex needs an inline image. Paste or upload the image instead of linking to it.');
+        input.push({ type: 'image', url: `data:${part.mediaType};base64,${base64}` });
       } else if (part.type === 'file') throw new Error('Codex harness accepts image attachments. Reference other files by their workspace path.');
       else if (history && part.type === 'tool-result') input.push({ type: 'text', text: `${part.toolName}: ${JSON.stringify(part.output)}`, text_elements: [] });
     }

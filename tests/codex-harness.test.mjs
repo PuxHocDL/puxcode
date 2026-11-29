@@ -110,6 +110,23 @@ test('Codex streams chat and native tool events, then resumes its saved thread',
   assert.equal(f.calls.filter(([m]) => m === 'thread/start').at(-1)[1].ephemeral, true);
 });
 
+test('Codex sends both pasted images as inline base64 data URLs', async () => {
+  const f = modelFixture();
+  const options = f.options();
+  options.prompt[0].content.push(
+    { type: 'file', mediaType: 'image/png', data: 'AQID' },
+    { type: 'file', mediaType: 'image/jpeg', data: 'BAUG' },
+  );
+
+  await Array.fromAsync((await f.model().doStream(options)).stream);
+
+  assert.deepEqual(f.calls.find(([method]) => method === 'turn/start')[1].input, [
+    { type: 'text', text: 'Hello', text_elements: [] },
+    { type: 'image', url: 'data:image/png;base64,AQID' },
+    { type: 'image', url: 'data:image/jpeg;base64,BAUG' },
+  ]);
+});
+
 test('Codex cancellation interrupts the running turn and closes its process', async () => {
   assert.equal(typeof runtime.CodexHarnessModel, 'function');
   const f = modelFixture();
