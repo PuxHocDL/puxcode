@@ -5221,11 +5221,11 @@ index 8043466..9b851b8 100644
    const runPromise = Effect.runPromiseWith(context)
 diff --git a/packages/gui-plugins/src/usage/bar.tsx b/packages/gui-plugins/src/usage/bar.tsx
 new file mode 100644
-index 0000000..5b71061
+index 0000000..3ae215f
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/bar.tsx
-@@ -0,0 +1,373 @@
-+import { createSignal, For, Show } from "solid-js"
+@@ -0,0 +1,449 @@
++import { createMemo, createSignal, For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
 +import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 +import { Icon } from "@opencode/ui/icon"
@@ -5387,8 +5387,34 @@ index 0000000..5b71061
 +
 +const RING_COLORS = { ok: "#30a46c", warn: "#f5a524", low: "#e5484d", offline: "#e5484d" }
 +
-+/** The provider's logo inside a ring that fills with what is left; under it, the percentage. */
-+function ProviderLogo(props: { item: ProviderUsageItem; size: number }) {
++// Two letters that tell one account from another: the initials of its first two words ("nguyen.van" → "NV"), else
++// its first two letters.
++function initialsOf(item: ProviderUsageItem) {
++  const account = accountOf(item.id) ?? item.name.split(" · ")[1] ?? item.name
++  const words = account.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
++  const initials = words.length > 1 ? `${words[0]![0]}${words[1]![0]}` : account.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 2)
++
++  return initials.toUpperCase()
++}
++
++/** Providers in order of first appearance, each with its items (ids share the part before ":"). */
++function groupProviders(providers: readonly ProviderUsageItem[]) {
++  const baseOf = (item: ProviderUsageItem) => item.id.split(":")[0] ?? item.id
++  const keys = [...new Set(providers.map(baseOf))]
++
++  return keys.map((key) => {
++    const items = providers.filter((item) => baseOf(item) === key)
++
++    // "Antigravity · nguyen…" names the provider before the dot.
++    return { key, title: items[0]?.name.split(" · ")[0] ?? key, items }
++  })
++}
++
++/**
++ * The provider's logo inside a ring that fills with what is left; under it, the percentage. With `initials`, the
++ * ring holds an account's initials instead, for an account shown inside its provider's group.
++ */
++function ProviderLogo(props: { item: ProviderUsageItem; size: number; initials?: string }) {
 +  const radius = () => props.size / 2 - 2
 +  const circumference = () => 2 * Math.PI * radius()
 +  const filled = () => (props.item.percent === null ? 100 : Math.max(0, Math.min(100, props.item.percent)))
@@ -5411,12 +5437,16 @@ index 0000000..5b71061
 +        />
 +      </svg>
 +      <Show
-+        when={logoFor(props.item.id)}
-+        fallback={<span class="text-[11px] font-bold text-text-strong">{props.item.name.charAt(0)}</span>}
++        when={!props.initials && logoFor(props.item.id)}
++        fallback={
++          <span data-slot="usage-initials" class="text-[9px] font-bold leading-none text-text-strong">
++            {props.initials ?? props.item.name.charAt(0)}
++          </span>
++        }
 +      >
 +        {(logo) => <ProviderIcon id={logo()} class="text-text-strong" style={{ width: `${props.size * 0.5}px`, height: `${props.size * 0.5}px` }} />}
 +      </Show>
-+      <Show when={accountOf(props.item.id)}>
++      <Show when={!props.initials && accountOf(props.item.id)}>
 +        {(account) => (
 +          <span class="absolute -bottom-0.5 -right-1 rounded-sm bg-surface-raised-stronger-non-alpha px-0.5 text-[8px] font-bold uppercase leading-[10px] text-text-strong">
 +            {account().charAt(0)}
@@ -5427,7 +5457,7 @@ index 0000000..5b71061
 +  )
 +}
 +
-+function ProviderBarChip(props: { item: ProviderUsageItem; expanded: boolean; onClick: () => void }) {
++function ProviderBarChip(props: { item: ProviderUsageItem; expanded: boolean; onClick: () => void; initials?: string }) {
 +  return (
 +    <Tooltip appearance="compact" value={`${props.item.name} · ${props.item.summary}`} placement="top">
 +      <button
@@ -5441,7 +5471,7 @@ index 0000000..5b71061
 +          "border-border-strong-base bg-surface-raised-base": props.expanded,
 +        }}
 +      >
-+        <ProviderLogo item={props.item} size={28} />
++        <ProviderLogo item={props.item} size={props.initials ? 24 : 28} initials={props.initials} />
 +        <span class="font-mono text-[9px] leading-none tabular-nums text-text-base">
 +          {props.item.percent === null ? (props.item.status === "offline" ? "off" : "·") : `${Math.round(props.item.percent)}%`}
 +        </span>
@@ -5478,6 +5508,7 @@ index 0000000..5b71061
 +  const [selectedId, setSelectedId] = createSignal<string | null>(null)
 +
 +  const selected = () => props.state.providers.find((p) => p.id === selectedId())
++  const groups = createMemo(() => groupProviders(props.state.providers))
 +
 +  return (
 +    <aside data-pux-panel="usage"
@@ -5552,14 +5583,59 @@ index 0000000..5b71061
 +          when={props.state.providers.length > 0}
 +          fallback={<span class="px-1 text-[11px] text-text-weak">{ctx.t("bar.empty")}</span>}
 +        >
-+          <For each={props.state.providers}>
-+            {(item) => (
-+              <ProviderBarChip
-+                item={item}
-+                expanded={selectedId() === item.id}
-+                onClick={() => setSelectedId((prev) => (prev === item.id ? null : item.id))}
-+              />
-+            )}
++          {/*
++            One logo per provider. A provider with several accounts (Copilot, Codex, Claude, Antigravity) shows its
++            logo once, then each account as a small ring with its initials, in one frame. Keyed by provider so a
++            refresh updates the groups in place.
++          */}
++          <For each={groups().map((group) => group.key)}>
++            {(key) => {
++              const group = () => groups().find((candidate) => candidate.key === key)
++              const items = () => group()?.items ?? []
++
++              return (
++                <Show
++                  when={items().length > 1}
++                  fallback={
++                    <For each={items()}>
++                      {(item) => (
++                        <ProviderBarChip
++                          item={item}
++                          expanded={selectedId() === item.id}
++                          onClick={() => setSelectedId((prev) => (prev === item.id ? null : item.id))}
++                        />
++                      )}
++                    </For>
++                  }
++                >
++                  <div
++                    data-slot="usage-group"
++                    class="flex shrink-0 items-center gap-0.5 rounded-lg border border-border-weak-base bg-surface-raised-base/30 py-0.5 pe-0.5 ps-1.5"
++                  >
++                    <Tooltip appearance="compact" value={group()?.title ?? key} placement="top">
++                      <span data-slot="usage-group-logo" class="grid shrink-0 place-items-center pe-0.5">
++                        <Show
++                          when={logoFor(key)}
++                          fallback={<span class="text-[11px] font-bold text-text-strong">{group()?.title.charAt(0)}</span>}
++                        >
++                          {(logo) => <ProviderIcon id={logo()} class="size-4 text-text-strong" />}
++                        </Show>
++                      </span>
++                    </Tooltip>
++                    <For each={items()}>
++                      {(item) => (
++                        <ProviderBarChip
++                          item={item}
++                          initials={initialsOf(item)}
++                          expanded={selectedId() === item.id}
++                          onClick={() => setSelectedId((prev) => (prev === item.id ? null : item.id))}
++                        />
++                      )}
++                    </For>
++                  </div>
++                </Show>
++              )
++            }}
 +          </For>
 +        </Show>
 +
