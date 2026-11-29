@@ -4668,15 +4668,16 @@ index 8043466..9b851b8 100644
    const runPromise = Effect.runPromiseWith(context)
 diff --git a/packages/gui-plugins/src/usage/bar.tsx b/packages/gui-plugins/src/usage/bar.tsx
 new file mode 100644
-index 0000000..e67e401
+index 0000000..77594c3
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/bar.tsx
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,324 @@
 +import { createSignal, For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
 +import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 +import { Icon } from "@opencode/ui/icon"
 +import { IconButton } from "@opencode/ui/icon-button"
++import { hasProviderIcon, ProviderIcon } from "@opencode/ui/provider-icon"
 +import { Tooltip } from "@opencode/ui/tooltip"
 +import { usePlugin } from "@opencode/plugin/gui"
 +import type { ProviderUsageItem, ProviderUsageState } from "./contract"
@@ -4803,32 +4804,88 @@ index 0000000..e67e401
 +  )
 +}
 +
-+function ProviderBarChip(props: { item: ProviderUsageItem; expanded: boolean; onClick: () => void }) {
-+  const pct = () => props.item.percent
++// The usage item's provider, as the id of its logo in OpenCode's provider sprite. Items are `<provider>` or
++// `<provider>:<account>`; API-key accounts are `<provider>-<name>`.
++const LOGOS: Record<string, string> = {
++  "copilot-proxy": "github-copilot",
++  claude: "anthropic",
++  codex: "openai",
++  antigravity: "google",
++}
++
++function logoFor(id: string) {
++  const base = id.split(":")[0] ?? id
++  const candidates = [LOGOS[base], base, base.split("-")[0]]
++
++  return candidates.find((name): name is string => !!name && hasProviderIcon(name))
++}
++
++// The account part of `<provider>:<account>`, so several accounts of one provider tell apart.
++function accountOf(id: string) {
++  const account = id.split(":")[1]
++
++  return account ? account.replace(/@.*/, "") : undefined
++}
++
++const RING_COLORS = { ok: "#30a46c", warn: "#f5a524", low: "#e5484d", offline: "#e5484d" }
++
++/** The provider's logo inside a ring that fills with what is left; under it, the percentage. */
++function ProviderLogo(props: { item: ProviderUsageItem; size: number }) {
++  const radius = () => props.size / 2 - 2
++  const circumference = () => 2 * Math.PI * radius()
++  const filled = () => (props.item.percent === null ? 100 : Math.max(0, Math.min(100, props.item.percent)))
 +
 +  return (
-+    <Tooltip appearance="compact" value={props.item.detail} placement="top">
++    <span class="relative grid shrink-0 place-items-center" style={{ width: `${props.size}px`, height: `${props.size}px` }}>
++      <svg class="absolute inset-0 -rotate-90" width={props.size} height={props.size} aria-hidden="true">
++        <circle cx={props.size / 2} cy={props.size / 2} r={radius()} fill="none" stroke-width="2.5" class="stroke-border-weak-base" />
++        <circle
++          cx={props.size / 2}
++          cy={props.size / 2}
++          r={radius()}
++          fill="none"
++          stroke-width="2.5"
++          stroke-linecap="round"
++          stroke={RING_COLORS[props.item.status]}
++          stroke-opacity={props.item.percent === null ? 0.45 : 1}
++          stroke-dasharray={`${(circumference() * filled()) / 100} ${circumference()}`}
++          class="transition-all duration-300"
++        />
++      </svg>
++      <Show
++        when={logoFor(props.item.id)}
++        fallback={<span class="text-[11px] font-bold text-text-strong">{props.item.name.charAt(0)}</span>}
++      >
++        {(logo) => <ProviderIcon id={logo()} class="text-text-strong" style={{ width: `${props.size * 0.5}px`, height: `${props.size * 0.5}px` }} />}
++      </Show>
++      <Show when={accountOf(props.item.id)}>
++        {(account) => (
++          <span class="absolute -bottom-0.5 -right-1 rounded-sm bg-surface-raised-stronger-non-alpha px-0.5 text-[8px] font-bold uppercase leading-[10px] text-text-strong">
++            {account().charAt(0)}
++          </span>
++        )}
++      </Show>
++    </span>
++  )
++}
++
++function ProviderBarChip(props: { item: ProviderUsageItem; expanded: boolean; onClick: () => void }) {
++  return (
++    <Tooltip appearance="compact" value={`${props.item.name} · ${props.item.summary}`} placement="top">
 +      <button
 +        type="button"
++        aria-label={`${props.item.name}: ${props.item.summary}`}
++        aria-expanded={props.expanded}
 +        onClick={() => props.onClick()}
 +        classList={{
-+          "flex min-w-[200px] flex-1 items-center gap-2 rounded-md border px-2 py-0.5 text-left transition-colors": true,
-+          "border-border-weak-base bg-surface-raised-base/60 hover:bg-surface-raised-base": !props.expanded,
++          "flex shrink-0 flex-col items-center gap-0.5 rounded-md border px-1.5 pt-1 pb-0.5 transition-colors": true,
++          "border-transparent hover:bg-surface-raised-base/60": !props.expanded,
 +          "border-border-strong-base bg-surface-raised-base": props.expanded,
 +        }}
 +      >
-+        <span class={`size-1.5 shrink-0 rounded-full ${dotClass(props.item.status)}`} />
-+        <span class="min-w-0 flex-1 truncate text-[11px] font-semibold text-text-strong">{props.item.name}</span>
-+        <Show when={pct() !== null}>
-+          <div class="h-1.5 w-32 shrink-0 overflow-hidden rounded-full bg-surface-base">
-+            <div
-+              class={`h-full rounded-full transition-all duration-300 ${barFillClass(props.item.status)}`}
-+              style={{ width: `${Math.max(3, Math.min(100, pct() ?? 0))}%` }}
-+            />
-+          </div>
-+        </Show>
-+        <span class="shrink-0 font-mono text-[10px] font-medium tabular-nums text-text-base">
-+          {props.item.summary}
++        <ProviderLogo item={props.item} size={28} />
++        <span class="font-mono text-[9px] leading-none tabular-nums text-text-base">
++          {props.item.percent === null ? (props.item.status === "offline" ? "off" : "·") : `${Math.round(props.item.percent)}%`}
 +        </span>
 +      </button>
 +    </Tooltip>
@@ -4854,9 +4911,18 @@ index 0000000..e67e401
 +        {(item) => (
 +          <div class="mb-1.5 max-h-[38vh] overflow-y-auto rounded-lg border border-border-weak-base bg-surface-raised-stronger-non-alpha p-2 shadow-sm">
 +            <div class="mb-1.5 flex items-center justify-between gap-2">
-+              <div class="flex items-center gap-2">
-+                <span class={`size-2 rounded-full ${dotClass(item().status)}`} />
-+                <span class="text-12-medium text-text-strong">{item().name}</span>
++              <div class="flex min-w-0 items-center gap-2">
++                <ProviderLogo item={item()} size={32} />
++                <div class="flex min-w-0 flex-col">
++                  <div class="flex min-w-0 items-center gap-1.5">
++                    <span class="truncate text-12-medium text-text-strong">{item().name}</span>
++                    <span class="shrink-0 rounded bg-surface-raised-base px-1.5 text-[10px] uppercase text-text-weak">{item().badge}</span>
++                  </div>
++                  <span class="truncate font-mono text-[11px] text-text-base">
++                    {item().summary}
++                    <Show when={item().resetDate}>{(date) => ` · ${ctx.t("bar.reset", { date: new Date(date()).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) })}`}</Show>
++                  </span>
++                </div>
 +              </div>
 +              <IconButton
 +                size="small"
@@ -4890,7 +4956,7 @@ index 0000000..e67e401
 +        )}
 +      </Show>
 +
-+      <div class="flex w-full items-center gap-1.5 overflow-x-auto">
++      <div class="flex w-full items-center gap-1 overflow-x-auto">
 +        <Show
 +          when={props.state.providers.length > 0}
 +          fallback={<span class="px-1 text-[11px] text-text-weak">{ctx.t("bar.empty")}</span>}
