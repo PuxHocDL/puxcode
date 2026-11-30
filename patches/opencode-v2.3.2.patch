@@ -5455,7 +5455,7 @@ index 8043466..9b851b8 100644
    const runPromise = Effect.runPromiseWith(context)
 diff --git a/packages/gui-plugins/src/usage/bar.tsx b/packages/gui-plugins/src/usage/bar.tsx
 new file mode 100644
-index 0000000..3ae215f
+index 0000000..fa0a062
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/bar.tsx
 @@ -0,0 +1,449 @@
@@ -5594,7 +5594,7 @@ index 0000000..3ae215f
 +// The usage item's provider, as the id of its logo in OpenCode's provider sprite. Items are `<provider>` or
 +// `<provider>:<account>`; API-key accounts are `<provider>-<name>`.
 +function logoAlias(base: string) {
-+  if (base === "copilot-proxy") return "github-copilot"
++  if (base === "copilot" || base === "copilot-proxy") return "github-copilot"
 +
 +  if (base === "claude") return "anthropic"
 +
@@ -5724,11 +5724,11 @@ index 0000000..3ae215f
 +  return date.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })
 +}
 +
-+/** The provider an item belongs to, when it is one whose accounts open in a terminal: `claude` or `codex`. */
++/** Native harness for the account's Open and Add account actions. */
 +export function terminalAgent(id: string) {
 +  const base = id.split(":")[0]
 +
-+  return base === "claude" || base === "codex" ? base : undefined
++  return base === "claude" || base === "codex" || base === "copilot" ? base : undefined
 +}
 +
 +export default function UsageBar(props: {
@@ -5910,10 +5910,10 @@ index 0000000..3ae215f
 +}
 diff --git a/packages/gui-plugins/src/usage/collect.ts b/packages/gui-plugins/src/usage/collect.ts
 new file mode 100644
-index 0000000..48889c9
+index 0000000..453e0a7
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/collect.ts
-@@ -0,0 +1,943 @@
+@@ -0,0 +1,961 @@
 +import { execFile } from "node:child_process"
 +import fs from "node:fs"
 +import os from "node:os"
@@ -6685,6 +6685,22 @@ index 0000000..48889c9
 +  }
 +}
 +
++function readCopilotUsage(scriptsDir: string): Promise<ProviderUsageItem | undefined> {
++  const scriptPath = path.join(scriptsDir, "copilot-usage.mjs")
++  if (!fs.existsSync(scriptPath)) return Promise.resolve(undefined)
++
++  return new Promise((resolve) => {
++    execFile("node", [scriptPath], { timeout: 12_000, windowsHide: true }, (error, stdout) => {
++      if (error || !stdout.trim()) return resolve(undefined)
++      try {
++        resolve(JSON.parse(stdout) as ProviderUsageItem)
++      } catch {
++        resolve(undefined)
++      }
++    })
++  })
++}
++
 +/**
 + * Reads every configured provider's quota and usage from this machine: local services, CLI credentials and account
 + * folders. Node built-ins only, so the desktop's main process and the web server (`serve.ts`, under Bun) share it.
@@ -6722,7 +6738,7 @@ index 0000000..48889c9
 +  const copilotIds = (copilotAccounts.accounts ?? []).map((a) => a.id)
 +  const multiCopilot = copilotIds.length > 1
 +
-+  const [copilot, claude, freellmapi, otherCopilot, codex] = await Promise.all([
++  const [copilot, claude, freellmapi, otherCopilot, codex, nativeCopilot] = await Promise.all([
 +    fetchCopilotProxy(
 +      copilotBaseUrl,
 +      undefined,
@@ -6738,6 +6754,7 @@ index 0000000..48889c9
 +        : [],
 +    ),
 +    readCodexQuota(scriptsDir),
++    readCopilotUsage(scriptsDir),
 +  ])
 +
 +  const items: ProviderUsageItem[] = []
@@ -6761,6 +6778,7 @@ index 0000000..48889c9
 +  }
 +
 +  items.push(...otherCopilot.filter((item): item is ProviderUsageItem => item !== undefined))
++  if (nativeCopilot) items.push(nativeCopilot)
 +
 +  items.push(...claude.filter((item): item is ProviderUsageItem => item !== undefined))
 +
@@ -7008,7 +7026,7 @@ index 0000000..81304f5
 +export default setup
 diff --git a/packages/gui-plugins/src/usage/renderer.tsx b/packages/gui-plugins/src/usage/renderer.tsx
 new file mode 100644
-index 0000000..a731eb5
+index 0000000..2b44fc5
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/renderer.tsx
 @@ -0,0 +1,306 @@
@@ -7268,7 +7286,7 @@ index 0000000..a731eb5
 +    if (!picked || ctx.signal.aborted) return
 +
 +    if (picked === "antigravity") return runHarness("antigravity-login", "Antigravity sign-in")
-+    if (picked === "copilot") return runHarness("copilot login", "GitHub Copilot sign-in")
++    if (picked === "copilot") return runHarness("copilot-login", "GitHub Copilot sign-in")
 +
 +    const title = PROVIDERS.find((p) => p.value === picked)?.title ?? picked
 +

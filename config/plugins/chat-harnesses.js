@@ -1,5 +1,5 @@
 import { CodexHarnessModel, codexHomes, findCodex } from '../scripts/codex-app-server.mjs';
-import { CopilotHarnessModel, loadCopilotSdk } from '../scripts/copilot-harness.mjs';
+import { CopilotHarnessModel, createCopilotClient, loadCopilotSdk } from '../scripts/copilot-harness.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -75,9 +75,7 @@ export async function registerChatHarnesses(ctx, { executable = findCodex(), acc
       event.sdk = { languageModel: (modelID) => new CopilotHarnessModel({
         modelID, directory: ctx.location.directory, storage: ctx.storage, assertPermission: (input, options) => ctx.permission.assert(input, options),
         skillsDirectory: fileURLToPath(new URL('../skills', import.meta.url)),
-        openClient: () => new copilotSdk.CopilotClient({
-          mode: 'coding-agent', runtime: copilotSdk.RuntimeConnection.forSpawnedStdio(),
-        }),
+        openClient: () => createCopilotClient(copilotSdk),
       }) };
     });
   }

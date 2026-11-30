@@ -116,8 +116,13 @@ function Install-CopilotHarness {
 
 if ($CopilotHarnessLogin) {
   Install-CopilotHarness
-  & (Join-Path $Root 'config\scripts\harness.ps1') copilot login
-  exit $LASTEXITCODE
+  Invoke-Native 'Signing in to GitHub Copilot CLI' {
+    & (Join-Path $Root 'config\scripts\harness.ps1') copilot login
+  }
+  Invoke-Native 'Checking GitHub Copilot model access' {
+    node (Join-Path $Root 'config\scripts\copilot-usage.mjs') --check-login
+  }
+  exit 0
 }
 
 function Test-Port([int]$Port) {

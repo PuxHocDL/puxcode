@@ -10,7 +10,7 @@
 # servers and working agreement. A new name signs in on first start. antigravity-login adds one more Google account
 # to the Antigravity plugin's pool. An agent that is missing is installed first, the same way puxcode does it.
 param(
-  [Parameter(Mandatory = $true, Position = 0)][ValidateSet('claude', 'codex', 'agy', 'copilot', 'antigravity-login')][string]$Name,
+  [Parameter(Mandatory = $true, Position = 0)][ValidateSet('claude', 'codex', 'agy', 'copilot', 'copilot-login', 'antigravity-login')][string]$Name,
   [string]$Account,
   [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest
 )
@@ -18,6 +18,11 @@ $ErrorActionPreference = 'Stop'
 
 $PuxcodeRoot = '__PUXCODE_ROOT__'
 $titles = @{ claude = 'Claude Code'; codex = 'Codex'; agy = 'Antigravity'; copilot = 'GitHub Copilot' }
+
+if ($Name -eq 'copilot-login') {
+  & (Join-Path $PuxcodeRoot 'puxcode.ps1') -CopilotHarnessLogin
+  return
+}
 
 if ($Name -eq 'antigravity-login') {
   $cli = Join-Path $PuxcodeRoot '.deps\opencode\dist\desktop\app\resources\opencode-cli.exe'
@@ -61,6 +66,7 @@ if (-not $exe) {
   $exe = Find-Agent $Name
 }
 if (-not $exe) {
+  if ($Name -eq 'copilot') { throw 'GitHub Copilot CLI installation did not provide a usable copilot command.' }
   Write-Host "Could not find $($titles[$Name]) after installing it. Open a new PuxCode terminal, or run .\puxcode again." -ForegroundColor Red
   return
 }

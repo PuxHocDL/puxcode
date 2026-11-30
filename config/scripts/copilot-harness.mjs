@@ -13,6 +13,12 @@ export async function loadCopilotSdk() {
   }
 }
 
+export function createCopilotClient(sdk) {
+  return new sdk.CopilotClient({
+    mode: 'coding-agent', runtime: sdk.RuntimeConnection.forSpawnedStdio(),
+  });
+}
+
 export async function copilotPermission(request, sessionID, assertPermission, signal) {
   const actions = {
     shell: ['shell', request.fullCommandText],
