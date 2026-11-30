@@ -7,13 +7,54 @@ test('GitHub Copilot has its own harness and leaves proxy models on OpenCode', (
   assert.equal(plugin.harnessFor('copilot-proxy'), 'opencode');
 });
 
+test('Copilot registers the signed-in account models and keeps Auto as the default', async () => {
+  let authenticated = true;
+  let stopped = 0;
+  let listed = 0;
+  const copilotSdk = {
+    RuntimeConnection: { forSpawnedStdio() {} },
+    CopilotClient: class {
+      async start() {}
+      async stop() { stopped++; }
+      async getAuthStatus() { return { isAuthenticated: authenticated }; }
+      async listModels() {
+        listed++;
+        return [
+          { id: 'example-model', name: 'Example Model', capabilities: { limits: { max_context_window_tokens: 200000, max_output_tokens: 16000 } } },
+          { id: 'auto', name: 'Auto' },
+          { id: 'disabled-model', name: 'Disabled', policy: { state: 'disabled' } },
+        ];
+      }
+    },
+  };
+  const hook = async () => {};
+  const providers = [];
+  const ctx = {
+    provider: { transform: async (fn) => fn({ add: (provider) => providers.push(provider) }) },
+    aisdk: { hook }, session: { hook }, permission: { hook },
+  };
+  const options = { executable: null, accounts: [], claudeAccounts: [], copilotSdk };
+  await plugin.registerChatHarnesses(ctx, options);
+  assert.deepEqual(providers[0].models.map(({ id }) => id), ['auto', 'example-model']);
+  const { modelID, providerID, name, limit } = providers[0].models[1];
+  assert.deepEqual({ modelID, providerID, name, limit }, {
+    modelID: 'example-model', providerID: 'copilot-agent', name: 'Example Model', limit: { context: 200000, output: 16000 },
+  });
+
+  authenticated = false;
+  await plugin.registerChatHarnesses(ctx, options);
+  assert.deepEqual(providers[1].models.map(({ id }) => id), ['auto']);
+  assert.equal(listed, 1);
+  assert.equal(stopped, 2);
+});
+
 test('Copilot streams a native response and resumes its conversation on the next turn', async () => {
   const { CopilotHarnessModel } = await import('../config/scripts/copilot-harness.mjs');
   const sessions = [];
   const prompts = [];
   const store = new Map();
-  const model = new CopilotHarnessModel({
-    modelID: 'auto', directory: 'test-project', storage: { get: (key) => store.get(key), set: (key, value) => store.set(key, value) },
+  const modelOptions = {
+    directory: 'test-project', storage: { get: (key) => store.get(key), set: (key, value) => store.set(key, value) },
     openClient: () => ({
       async start() {},
       async getAuthStatus() { return { isAuthenticated: true, login: 'test-account' }; },
@@ -21,7 +62,7 @@ test('Copilot streams a native response and resumes its conversation on the next
       resumeSession: async (id, config) => session(config, id),
       async stop() {},
     }),
-  });
+  };
   function session(config, resumed) {
     sessions.push({ config, resumed });
     let onEvent;
@@ -37,8 +78,9 @@ test('Copilot streams a native response and resumes its conversation on the next
       },
     };
   }
-  for (const expected of ['create', 'native-session']) {
-    const { stream } = await model.doStream({
+  for (const [expected, modelId] of [['create', 'example-model'], ['native-session', 'auto']]) {
+    const selectedModel = new CopilotHarnessModel({ ...modelOptions, modelID: modelId });
+    const { stream } = await selectedModel.doStream({
       headers: { 'x-puxcode-harness-kind': 'primary', 'x-opencode-session-id': 'chat' },
       prompt: [
         { role: 'system', content: 'Internal instructions' },
@@ -53,6 +95,7 @@ test('Copilot streams a native response and resumes its conversation on the next
     assert.equal(parts.find((part) => part.type === 'tool-result').isError, false);
     assert.equal(parts.at(-1).type, 'finish');
     assert.equal(sessions.at(-1).resumed, expected);
+    assert.equal(sessions.at(-1).config.model, modelId);
     assert.equal(sessions.at(-1).config.workingDirectory, 'test-project');
   }
   assert.deepEqual(prompts, ['user: Previous question\n\nassistant: Previous answer\n\nuser: Hello', 'Hello']);

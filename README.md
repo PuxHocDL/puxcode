@@ -172,7 +172,7 @@ Every `.\puxcode` run sets these up; there is nothing to do by hand.
 
 **Installation.** The launcher sets up missing agents. Set `PUXCODE_NO_AGENT_INSTALL=1` to set up only the agents you already have.
 
-**GitHub Copilot harness.** Choose **GitHub Copilot CLI** under **Add account**, run `.\puxcode -CopilotHarnessLogin`, or choose **PuxCode: Sign in to GitHub Copilot Harness** in VS Code. Setup verifies that the signed-in account can access Copilot models. The **CLI** item in the usage bar shows the active account and its quota when available. Restart PuxCode after first-time setup. In VS Code, run **PuxCode: Stop Background Services**, wait for it to finish, then run **PuxCode: Reload**. Open a new chat and choose **GitHub Copilot** in **Harness** or enter `/copilot`. Copilot selects its model automatically and asks for tool approval in the chat.
+**GitHub Copilot harness.** Choose **GitHub Copilot CLI** under **Add account**, run `.\puxcode -CopilotHarnessLogin`, or choose **PuxCode: Sign in to GitHub Copilot Harness** in VS Code. Setup verifies that the signed-in account can access Copilot models. The **CLI** item in the usage bar shows the active account and its quota when available. Restart PuxCode after first-time setup. In VS Code, run **PuxCode: Stop Background Services**, wait for it to finish, then run **PuxCode: Reload**. Open a new chat and choose **GitHub Copilot** in **Harness** or enter `/copilot`. Use the chat's model picker to choose a model available to your Copilot account, or leave it on **Auto**. Copilot asks for tool approval in the chat.
 
 **More than one account.** The **+** at the end of the usage bar (or **Add account** in a provider's details) signs in another account:
 

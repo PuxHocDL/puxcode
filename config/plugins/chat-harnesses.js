@@ -1,5 +1,5 @@
 import { CodexHarnessModel, codexHomes, findCodex } from '../scripts/codex-app-server.mjs';
-import { CopilotHarnessModel, createCopilotClient, loadCopilotSdk } from '../scripts/copilot-harness.mjs';
+import { CopilotHarnessModel, createCopilotClient, listCopilotModels, loadCopilotSdk } from '../scripts/copilot-harness.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -59,15 +59,26 @@ export async function registerChatHarnesses(ctx, { executable = findCodex(), acc
   }
   if (copilotSdk) {
     const packageName = `aisdk:${COPILOT_PACKAGE}`;
+    const catalog = await listCopilotModels(copilotSdk).catch((error) => {
+      console.warn('GitHub Copilot models could not load:', error.message);
+      return [];
+    });
+    const models = new Map([['auto', { id: 'auto', name: 'Auto' }]]);
+    for (const model of catalog) {
+      if (model.id && model.policy?.state !== 'disabled' && !models.has(model.id)) models.set(model.id, model);
+    }
     await ctx.provider.transform((editor) => {
       editor.add({
         info: { id: 'copilot-agent', name: 'GitHub Copilot', package: packageName, activation: 'enabled' },
-        models: [{
-          id: 'auto', modelID: 'auto', providerID: 'copilot-agent', name: 'Auto', family: 'copilot',
+        models: [...models.values()].map(({ id, name, capabilities }) => ({
+          id, modelID: id, providerID: 'copilot-agent', name: name || id, family: 'copilot',
           package: packageName, type: 'chat', capabilities: { tools: true, input: ['text'], output: ['text'] },
           variants: [], time: { released: 0 }, cost: [], status: 'active', enabled: true,
-          limit: { context: 128000, output: 8192 },
-        }],
+          limit: {
+            context: capabilities?.limits?.max_context_window_tokens ?? 128000,
+            output: capabilities?.limits?.max_output_tokens ?? 8192,
+          },
+        })),
       });
     });
     await ctx.aisdk.hook('sdk', (event) => {

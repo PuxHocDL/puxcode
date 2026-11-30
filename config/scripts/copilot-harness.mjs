@@ -19,6 +19,25 @@ export function createCopilotClient(sdk) {
   });
 }
 
+export async function listCopilotModels(sdk) {
+  const client = createCopilotClient(sdk);
+  let timer;
+  try {
+    const load = async () => {
+      await client.start();
+      const { isAuthenticated } = await client.getAuthStatus();
+      return isAuthenticated ? client.listModels() : [];
+    };
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Copilot model discovery timed out')), 8000);
+    });
+    return await Promise.race([load(), timeout]);
+  } finally {
+    clearTimeout(timer);
+    await client.stop().catch(() => {});
+  }
+}
+
 export async function copilotPermission(request, sessionID, assertPermission, signal) {
   const actions = {
     shell: ['shell', request.fullCommandText],
