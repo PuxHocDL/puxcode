@@ -24,71 +24,6 @@ index 7808353..c1ccc57 100644
        <Font />
        <ThemeProvider onThemeApplied={(mode, scheme) => props.onThemeApplied?.(mode, scheme)}>
          <LanguageProvider locale={props.locale} onNativeTranslations={props.onNativeTranslations}>
-diff --git a/packages/app/src/composer/composer.tsx b/packages/app/src/composer/composer.tsx
-index f469517..cb08731 100644
---- a/packages/app/src/composer/composer.tsx
-+++ b/packages/app/src/composer/composer.tsx
-@@ -14,6 +14,7 @@ import { formatKeybind, useCommand } from "@/shell/commands/command"
- import { useLanguage } from "@/runtime/i18n/language"
- import type { ComposerModel } from "./model"
- import type { ComposerModelLabel } from "./model-label"
-+import { HarnessControl } from "./harness-control"
- import {
-   createModelChipState,
-   selectModelChipPending,
-@@ -72,6 +73,8 @@ export function Composer(props: {
-         exitShellKeybind={[formatKeybind("esc", language.t)]}
-         suggestionBoundary={props.suggestionBoundary}
-         modelControl={
-+          <>
-+          <HarnessControl model={props.model.model.selection} />
-           <ComposerModelControl
-             loading={props.model.model.loading}
-             preview={!!props.model.model.preview}
-@@ -83,6 +86,7 @@ export function Composer(props: {
-             onClose={props.model.restoreFocus}
-             onUnpaidClick={() => dialog.show(() => <DialogSelectModelUnpaid model={props.model.model.selection} />)}
-           />
-+          </>
-         }
-       />
-     </div>
-diff --git a/packages/app/src/composer/harness-control.tsx b/packages/app/src/composer/harness-control.tsx
-new file mode 100644
-index 0000000..c8f2c09
---- /dev/null
-+++ b/packages/app/src/composer/harness-control.tsx
-@@ -0,0 +1,30 @@
-+import { createMemo } from "solid-js"
-+import { Select } from "@opencode/ui/select"
-+import { useLanguage } from "@/runtime/i18n/language"
-+import type { ModelSelection } from "@/providers/models/selection"
-+import { harnessForProvider, type Harness } from "@/providers/models/harness"
-+
-+const labels = { opencode: "OpenCode", codex: "Codex", claude: "Claude Agent", copilot: "GitHub Copilot" }
-+
-+export function HarnessControl(props: { model: ModelSelection }) {
-+  const language = useLanguage()
-+  const current = () => harnessForProvider(props.model.current()?.provider.id ?? "")
-+  const options = createMemo(() => [...new Set(props.model.list().map((m) => harnessForProvider(m.provider.id)))])
-+
-+  return (
-+    <Select
-+      aria-label={language.t("composer.harness.choose")}
-+      title={language.t("composer.harness.session")}
-+      options={options()}
-+      current={current()}
-+      label={(harness) => labels[harness]}
-+      appearance="inline"
-+      disabled={options().length < 2}
-+      onSelect={(harness: Harness | null) => {
-+        if (!harness || harness === current()) return
-+        const model = props.model.list().find((m) => harnessForProvider(m.provider.id) === harness)
-+        if (model) props.model.set({ providerID: model.provider.id, modelID: model.id }, { recent: true })
-+      }}
-+    />
-+  )
-+}
 diff --git a/packages/app/src/new-session/hidden-projects.ts b/packages/app/src/new-session/hidden-projects.ts
 new file mode 100644
 index 0000000..cbfcc85
@@ -429,19 +364,10 @@ index 93591a5..ab0dc3b 100644
          const target = workspace()
  
 diff --git a/packages/app/src/runtime/i18n/en.ts b/packages/app/src/runtime/i18n/en.ts
-index 0921724..4abddb2 100644
+index 0921724..8017051 100644
 --- a/packages/app/src/runtime/i18n/en.ts
 +++ b/packages/app/src/runtime/i18n/en.ts
-@@ -1,6 +1,8 @@
- import { DESKTOP_NATIVE_ENGLISH } from "./desktop-native"
- 
- export const dict = {
-+  "composer.harness.choose": "Choose harness",
-+  "composer.harness.session": "One harness per conversation. Start a new session to change it.",
-   "experiment.voiceCalls": "Voice calls",
-   "voice.call": "Call",
-   "voice.mute": "Mute",
-@@ -723,6 +725,7 @@ export const dict = {
+@@ -723,6 +723,7 @@ export const dict = {
    "session.new.project.new": "New project",
    "session.new.project.search": "Search projects",
    "session.new.project.other.search": "Search other projects",
@@ -449,7 +375,7 @@ index 0921724..4abddb2 100644
    "session.new.project.add": "Add project",
    "project.start.reconnect": "Reconnect",
    "session.new.project.trigger.tooltip": "Choose project",
-@@ -1202,6 +1205,7 @@ export const dict = {
+@@ -1202,6 +1203,7 @@ export const dict = {
    "sound.option.yup03": "Yup 03",
    "sound.option.yup04": "Yup 04",
    "sound.option.yup05": "Yup 05",
@@ -457,17 +383,6 @@ index 0921724..4abddb2 100644
    "sound.option.yup06": "Yup 06",
  
    "settings.general.notifications.agent.title": "Agent",
-diff --git a/packages/app/src/runtime/i18n/vi.ts b/packages/app/src/runtime/i18n/vi.ts
-index 6e6a686..f7d62b9 100644
---- a/packages/app/src/runtime/i18n/vi.ts
-+++ b/packages/app/src/runtime/i18n/vi.ts
-@@ -1,4 +1,6 @@
- export const dict = {
-+  "composer.harness.choose": "Chọn harness",
-+  "composer.harness.session": "Mỗi cuộc trò chuyện dùng một harness. Mở phiên mới để đổi.",
-   "desktop.menu.app": "OpenCode",
-   "desktop.menu.file": "Tệp",
-   "desktop.menu.edit": "Chỉnh sửa",
 diff --git a/packages/app/src/runtime/platform/web.ts b/packages/app/src/runtime/platform/web.ts
 index 28944b0..730acc0 100644
 --- a/packages/app/src/runtime/platform/web.ts
@@ -8316,6 +8231,35 @@ index 09481f4..9931dc8 100644
    /** The menu the pill opens. Omit it for a pill that runs `run` instead. Unused when the pill has a `menu`. */
    readonly rows?: readonly ComposerPillRow[]
    /** Runs when the user clicks a pill without `rows` or a `menu`. */
+diff --git a/packages/plugin/src/promise/adapter.ts b/packages/plugin/src/promise/adapter.ts
+index ec91156..75afe44 100644
+--- a/packages/plugin/src/promise/adapter.ts
++++ b/packages/plugin/src/promise/adapter.ts
+@@ -488,8 +488,11 @@ export function fromPromise(plugin: Plugin) {
+             list: adaptApiMethod(PermissionEndpoints["session.permission.list"], host.permission.list),
+             get: adaptApiMethod(PermissionEndpoints["session.permission.get"], host.permission.get),
+             reply: adaptApiMethod(PermissionEndpoints["session.permission.reply"], host.permission.reply),
+-            assert: (input) =>
+-              run(Schema.decodeUnknownEffect(AssertInput)(input).pipe(Effect.flatMap(host.permission.assert))),
++            assert: (input, options) =>
++              Effect.runPromiseWith(runtime)(
++                Schema.decodeUnknownEffect(AssertInput)(input).pipe(Effect.flatMap(host.permission.assert)),
++                options,
++              ),
+           },
+           plugin: {
+             list: adaptApiMethod(PluginEndpoints["plugin.list"], host.plugin.list),
+diff --git a/packages/plugin/src/promise/permission.ts b/packages/plugin/src/promise/permission.ts
+index f7eff1a..ad2b8c2 100644
+--- a/packages/plugin/src/promise/permission.ts
++++ b/packages/plugin/src/promise/permission.ts
+@@ -28,5 +28,5 @@ export type PermissionDomain = Pick<PermissionApi, "list" | "get" | "reply"> & {
+    * a `Tool.Error` carrying the reason. A plain rejection rejects with an error that ends the current
+    * step; rethrow it rather than returning it as tool output.
+    */
+-  readonly assert: (input: typeof AssertInput.Encoded) => Promise<void>
++  readonly assert: (input: typeof AssertInput.Encoded, options?: { signal?: AbortSignal }) => Promise<void>
+ }
 diff --git a/packages/ui/src/components/logo.tsx b/packages/ui/src/components/logo.tsx
 index 35b4e44..5734d51 100644
 --- a/packages/ui/src/components/logo.tsx
@@ -8501,32 +8445,3 @@ index 0000000..cb2e2c1
 +    }
 +  }
 +}
-diff --git a/packages/plugin/src/promise/adapter.ts b/packages/plugin/src/promise/adapter.ts
-index ec91156..75afe44 100644
---- a/packages/plugin/src/promise/adapter.ts
-+++ b/packages/plugin/src/promise/adapter.ts
-@@ -488,8 +488,11 @@ export function fromPromise(plugin: Plugin) {
-             list: adaptApiMethod(PermissionEndpoints["session.permission.list"], host.permission.list),
-             get: adaptApiMethod(PermissionEndpoints["session.permission.get"], host.permission.get),
-             reply: adaptApiMethod(PermissionEndpoints["session.permission.reply"], host.permission.reply),
--            assert: (input) =>
--              run(Schema.decodeUnknownEffect(AssertInput)(input).pipe(Effect.flatMap(host.permission.assert))),
-+            assert: (input, options) =>
-+              Effect.runPromiseWith(runtime)(
-+                Schema.decodeUnknownEffect(AssertInput)(input).pipe(Effect.flatMap(host.permission.assert)),
-+                options,
-+              ),
-           },
-           plugin: {
-             list: adaptApiMethod(PluginEndpoints["plugin.list"], host.plugin.list),
-diff --git a/packages/plugin/src/promise/permission.ts b/packages/plugin/src/promise/permission.ts
-index f7eff1a..ad2b8c2 100644
---- a/packages/plugin/src/promise/permission.ts
-+++ b/packages/plugin/src/promise/permission.ts
-@@ -28,5 +28,5 @@ export type PermissionDomain = Pick<PermissionApi, "list" | "get" | "reply"> & {
-    * a `Tool.Error` carrying the reason. A plain rejection rejects with an error that ends the current
-    * step; rethrow it rather than returning it as tool output.
-    */
--  readonly assert: (input: typeof AssertInput.Encoded) => Promise<void>
-+  readonly assert: (input: typeof AssertInput.Encoded, options?: { signal?: AbortSignal }) => Promise<void>
- }
