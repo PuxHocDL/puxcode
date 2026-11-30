@@ -85,7 +85,7 @@ After that, double-click **PuxCode** on your desktop every day. It keeps itself 
 
 **A pixel partner.** A Pokédex color theme, pixel type on the app's chrome, and the chat and composer framed like a handheld RPG text box. A partner Pokémon answers beside you and hops above the new-session wordmark: all 1025 species (Gen 1–9) plus 132 Mega, Gigantamax, Alolan, Galarian and Hisuian forms, filterable by generation and form. It can **Mega Evolve** (kept until you revert) or **Dynamax**/**Gigantamax** for the agent's next three turns, each with a short transformation scene. Up to 8 **pets** walk along the chat box, hop, nap, dance and talk in speech bubbles; click one for a reaction (three quick clicks make it cross), right-click to let it go. A sun/moon button beside Search (Ctrl+Alt+T) toggles light and dark, and 15 more color themes sit in Settings › Appearance. The pills above the chat are icon-only squares (the name shows in a tooltip) and widen only to show a status, such as your Copilot usage. When a chat finishes, PuxCode plays an 8-bit Pokémon-style jingle and shows a system notification with your partner as its icon; change or turn off either in Settings > Notifications.
 
-**The providers' own harnesses.** Choose OpenCode, Codex or Claude Agent in the new-session composer, then send messages in PuxCode. Codex and Claude run in the background with your local login. The first message fixes the harness for that session. Start a new session to switch. See [Provider agents](#provider-agents).
+**The providers' own harnesses.** Choose OpenCode, Codex, Claude Agent or GitHub Copilot in the new-session composer, then send messages in PuxCode. Native agents run in the background with your local login. The first message fixes the harness for that session. Start a new session to switch. See [Provider agents](#provider-agents).
 
 **Small token bills.** [Ponytail](https://github.com/DietrichGebert/ponytail) (*"The best code is the code you never wrote"*) injects a lazy senior dev ruleset at the active intensity (`lite`, `full`, `ultra`, `off`), cutting output tokens by about 45% and lines of code by about 53% while keeping tests and security. **Slim Context** (from [openslimedit](https://github.com/ASidorenkoCode/openslimedit) and [pangkas](https://github.com/sukirman1901/pangkas)) lets the model edit by line range (`oldString: "55-64"`) instead of echoing long code, and tunes background compaction and tool-output truncation. **Tool Guardrails** keeps `shell`, `read`, `edit`, `write`, `grep` and `glob` as direct tools, repairs tool and parameter names free models get wrong (`read_file` → `read`, `old_string` → `oldString`…), and keeps a compaction-proof tool cheat-sheet in context.
 
@@ -129,7 +129,7 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | Command | What it does |
 |---|---|
 | **Add folder** pill, `/folder` | Start a session in any folder |
-| Harness selector | Choose OpenCode, Codex or Claude Agent for a new chat |
+| Harness selector | Choose OpenCode, Codex, Claude Agent or GitHub Copilot for a new chat |
 | **Partner** pill, `/partner` | Choose the Pokémon that answers beside you, or a random one; its menu also Mega Evolves, Dynamaxes or reverts it |
 | `/mega`, `/dynamax` | Mega Evolve the partner, or Dynamax/Gigantamax it for three turns (run again to revert) |
 | **FreeLLMAPI** pill, `/quota`, Ctrl+Alt+Q | Show or hide FreeLLMAPI's dashboard beside the chat |
@@ -171,6 +171,8 @@ Every `.\puxcode` run sets these up; there is nothing to do by hand.
 **You sign in once.** Each agent asks for your own account the first time it starts: a Claude subscription or API key, ChatGPT or an OpenAI key, a Google account.
 
 **Installation.** The launcher sets up missing agents. Set `PUXCODE_NO_AGENT_INSTALL=1` to set up only the agents you already have.
+
+**GitHub Copilot harness.** Choose **GitHub Copilot CLI** under **Add account**, run `.\puxcode -CopilotHarnessLogin`, or choose **PuxCode: Sign in to GitHub Copilot Harness** in VS Code. Restart PuxCode after first-time setup, open a new chat, and choose **GitHub Copilot** in **Harness** or enter `/copilot`. Copilot selects its model automatically and asks for tool approval in the chat.
 
 **More than one account.** The **+** at the end of the usage bar (or **Add account** in a provider's details) signs in another account:
 

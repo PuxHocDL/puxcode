@@ -558,6 +558,7 @@ exports.activate = (context) => {
     vscode.commands.registerCommand('puxcode.copilotAuth', () =>
       runInTerminal('-Web', '-CopilotAuth', '-NoBrowser', '-NoShortcut')
     ),
+    vscode.commands.registerCommand('puxcode.copilotHarnessLogin', () => runInTerminal('-CopilotHarnessLogin')),
     vscode.commands.registerCommand('puxcode.stop', () => {
       if (activePanel) activePanel.dispose();
       return runInTerminal('-Stop');

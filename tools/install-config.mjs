@@ -46,6 +46,7 @@ fs.mkdirSync(PLUGINS, { recursive: true });
 // 1. scripts + commands, with placeholders replaced by real paths
 const render = (text) =>
   text
+    .replaceAll('"__COPILOT_SDK_ENTRY__"', JSON.stringify(slash(path.join(ROOT, '.deps', 'copilot-harness', 'node_modules', '@microsoft', 'copilot-sdk', 'dist', 'index.js'))))
     .replaceAll('__FREELLMAPI_HOME__', slash(FREELLMAPI))
     .replaceAll('__SCRIPTS_DIR__', slash(SCRIPTS))
     .replaceAll('__PUXCODE_ROOT__', slash(ROOT))

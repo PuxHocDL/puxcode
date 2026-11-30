@@ -55,7 +55,7 @@ index f469517..cb08731 100644
      </div>
 diff --git a/packages/app/src/composer/harness-control.tsx b/packages/app/src/composer/harness-control.tsx
 new file mode 100644
-index 0000000..84938f1
+index 0000000..c8f2c09
 --- /dev/null
 +++ b/packages/app/src/composer/harness-control.tsx
 @@ -0,0 +1,30 @@
@@ -65,7 +65,7 @@ index 0000000..84938f1
 +import type { ModelSelection } from "@/providers/models/selection"
 +import { harnessForProvider, type Harness } from "@/providers/models/harness"
 +
-+const labels = { opencode: "OpenCode", codex: "Codex", claude: "Claude Agent" }
++const labels = { opencode: "OpenCode", codex: "Codex", claude: "Claude Agent", copilot: "GitHub Copilot" }
 +
 +export function HarnessControl(props: { model: ModelSelection }) {
 +  const language = useLanguage()
@@ -333,10 +333,10 @@ index 067bcda..e47a806 100644
    const snapIn = (dt: number) => {
 diff --git a/packages/app/src/providers/models/harness.test.ts b/packages/app/src/providers/models/harness.test.ts
 new file mode 100644
-index 0000000..7154498
+index 0000000..4eab2c0
 --- /dev/null
 +++ b/packages/app/src/providers/models/harness.test.ts
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,27 @@
 +import { expect, test } from "bun:test"
 +import { allowsHarnessModel, harnessForProvider } from "./harness"
 +
@@ -344,12 +344,18 @@ index 0000000..7154498
 +  expect(harnessForProvider("openai")).toBe("opencode")
 +  expect(harnessForProvider("codex-agent-work")).toBe("codex")
 +  expect(harnessForProvider("claude-agent")).toBe("claude")
++  expect(harnessForProvider("copilot-agent")).toBe("copilot")
++  expect(harnessForProvider("copilot-proxy")).toBe("opencode")
 +})
 +
 +test("drafts can choose any harness while existing sessions retain their harness and native account", () => {
 +  expect(allowsHarnessModel(undefined, "codex-agent")).toBe(true)
 +  expect(allowsHarnessModel({ time: { idle: 1 } }, "codex-agent")).toBe(false)
 +  expect(allowsHarnessModel({ time: { idle: 1 } }, "copilot-proxy")).toBe(true)
++  expect(allowsHarnessModel(undefined, "copilot-agent")).toBe(true)
++  const copilot = { time: {}, metadata: { puxcodeHarness: { id: "copilot", providerID: "copilot-agent" } } }
++  expect(allowsHarnessModel(copilot, "copilot-agent")).toBe(true)
++  expect(allowsHarnessModel(copilot, "copilot-proxy")).toBe(false)
 +  const session = { time: {}, metadata: { puxcodeHarness: { id: "codex", providerID: "codex-agent-work" } } }
 +  expect(allowsHarnessModel(session, "codex-agent-work")).toBe(true)
 +  expect(allowsHarnessModel(session, "codex-agent")).toBe(false)
@@ -360,14 +366,18 @@ index 0000000..7154498
 +})
 diff --git a/packages/app/src/providers/models/harness.ts b/packages/app/src/providers/models/harness.ts
 new file mode 100644
-index 0000000..fb7e763
+index 0000000..a1eaf04
 --- /dev/null
 +++ b/packages/app/src/providers/models/harness.ts
-@@ -0,0 +1,15 @@
-+export type Harness = "opencode" | "codex" | "claude"
+@@ -0,0 +1,19 @@
++export type Harness = "opencode" | "codex" | "claude" | "copilot"
 +
-+export const harnessForProvider = (id: string): Harness =>
-+  id === "claude-agent" ? "claude" : id === "codex-agent" || id.startsWith("codex-agent-") ? "codex" : "opencode"
++export function harnessForProvider(id: string): Harness {
++  if (id === "claude-agent") return "claude"
++  if (id === "codex-agent" || id.startsWith("codex-agent-")) return "codex"
++  if (id === "copilot-agent") return "copilot"
++  return "opencode"
++}
 +
 +type Session = { metadata?: Record<string, unknown>; time: { idle?: number } }
 +
@@ -2531,17 +2541,22 @@ index 0000000..c176e5b
 +})
 diff --git a/packages/gui-plugins/src/harness/renderer.tsx b/packages/gui-plugins/src/harness/renderer.tsx
 new file mode 100644
-index 0000000..b2b31a3
+index 0000000..56655b1
 --- /dev/null
 +++ b/packages/gui-plugins/src/harness/renderer.tsx
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,26 @@
 +import { Command, type Plugin } from "@opencode/plugin/gui"
 +import { selectHarness } from "./select"
 +import type definition from "./index"
 +
 +// Harness selection runs in the chat composer; slash commands use the same model selection.
 +const setup: Plugin.Setup<typeof definition> = (ctx) => {
-+  for (const harness of [{ id: "opencode", name: "OpenCode" }, { id: "codex", name: "Codex" }, { id: "claude", name: "Claude Agent" }] as const) {
++  for (const harness of [
++    { id: "opencode", name: "OpenCode" },
++    { id: "codex", name: "Codex" },
++    { id: "claude", name: "Claude Agent" },
++    { id: "copilot", name: "GitHub Copilot" },
++  ] as const) {
 +    ctx.add(Command, (): Command => ({
 +      id: harness.id,
 +      title: harness.name,
@@ -2558,22 +2573,29 @@ index 0000000..b2b31a3
 +export default setup
 diff --git a/packages/gui-plugins/src/harness/select.ts b/packages/gui-plugins/src/harness/select.ts
 new file mode 100644
-index 0000000..46f062a
+index 0000000..44ce432
 --- /dev/null
 +++ b/packages/gui-plugins/src/harness/select.ts
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,24 @@
 +import type { Plugin } from "@opencode/plugin/gui"
 +
 +type Context = Pick<Parameters<Plugin.Setup>[0], "sessions" | "screen">
 +
-+export async function selectHarness(ctx: Context, harness: "opencode" | "codex" | "claude", account?: string) {
++export async function selectHarness(ctx: Context, harness: "opencode" | "codex" | "claude" | "copilot", account?: string) {
 +  const session = ctx.sessions.current()
 +  if (!session) throw new Error("Open a conversation first")
-+  const provider = harness === "claude" ? "claude-agent" : harness === "codex" ? `codex-agent${account ? `-${account}` : ""}` : undefined
++  const providers = {
++    opencode: undefined,
++    codex: `codex-agent${account ? `-${account}` : ""}`,
++    claude: "claude-agent",
++    copilot: "copilot-agent",
++  }
++  const provider = providers[harness]
 +  const response = await session.server.client.model.list({ location: session.location })
 +  if (ctx.sessions.current()?.key !== session.key) return
 +  const model = response.data.find((m) => provider ? m.providerID === provider && (harness !== "claude" || (account ? m.id.startsWith(`${account}/`) : !m.id.includes("/")))
-+    : m.providerID !== "claude-agent" && !m.providerID.startsWith("codex-agent"))
++    : m.providerID !== "claude-agent" && m.providerID !== "copilot-agent" && !m.providerID.startsWith("codex-agent"))
++  if (!model && harness === "copilot") throw new Error("Run puxcode -CopilotHarnessLogin, then restart PuxCode.")
 +  if (!model) throw new Error(`${harness} is not connected. Sign in and restart PuxCode.`)
 +  if (!ctx.screen.current()?.composer.setModel({ providerID: model.providerID, modelID: model.id })) {
 +    throw new Error("This conversation keeps its harness and account. Start a new session to change them.")
@@ -6986,10 +7008,10 @@ index 0000000..81304f5
 +export default setup
 diff --git a/packages/gui-plugins/src/usage/renderer.tsx b/packages/gui-plugins/src/usage/renderer.tsx
 new file mode 100644
-index 0000000..b38517d
+index 0000000..a731eb5
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/renderer.tsx
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,306 @@
 +import { createMemo, createSignal, onCleanup, Show } from "solid-js"
 +import { Command, ComposerPill, Slot, type ComposerPillView, type MountedSession, type Plugin } from "@opencode/plugin/gui"
 +import { ProviderUsage, type ProviderUsageItem, type ProviderUsageState } from "./contract"
@@ -7230,6 +7252,7 @@ index 0000000..b38517d
 +    { value: "codex", title: "Codex (ChatGPT)" },
 +    { value: "claude", title: "Claude Code" },
 +    { value: "antigravity", title: "Antigravity (Google)" },
++    { value: "copilot", title: "GitHub Copilot CLI" },
 +  ]
 +
 +  const AGENT_NAMES = new Map<string, string>([["codex", "Codex"], ["claude", "Claude Agent"]])
@@ -7245,6 +7268,7 @@ index 0000000..b38517d
 +    if (!picked || ctx.signal.aborted) return
 +
 +    if (picked === "antigravity") return runHarness("antigravity-login", "Antigravity sign-in")
++    if (picked === "copilot") return runHarness("copilot login", "GitHub Copilot sign-in")
 +
 +    const title = PROVIDERS.find((p) => p.value === picked)?.title ?? picked
 +
@@ -8459,3 +8483,32 @@ index 0000000..cb2e2c1
 +    }
 +  }
 +}
+diff --git a/packages/plugin/src/promise/adapter.ts b/packages/plugin/src/promise/adapter.ts
+index ec91156..75afe44 100644
+--- a/packages/plugin/src/promise/adapter.ts
++++ b/packages/plugin/src/promise/adapter.ts
+@@ -488,8 +488,11 @@ export function fromPromise(plugin: Plugin) {
+             list: adaptApiMethod(PermissionEndpoints["session.permission.list"], host.permission.list),
+             get: adaptApiMethod(PermissionEndpoints["session.permission.get"], host.permission.get),
+             reply: adaptApiMethod(PermissionEndpoints["session.permission.reply"], host.permission.reply),
+-            assert: (input) =>
+-              run(Schema.decodeUnknownEffect(AssertInput)(input).pipe(Effect.flatMap(host.permission.assert))),
++            assert: (input, options) =>
++              Effect.runPromiseWith(runtime)(
++                Schema.decodeUnknownEffect(AssertInput)(input).pipe(Effect.flatMap(host.permission.assert)),
++                options,
++              ),
+           },
+           plugin: {
+             list: adaptApiMethod(PluginEndpoints["plugin.list"], host.plugin.list),
+diff --git a/packages/plugin/src/promise/permission.ts b/packages/plugin/src/promise/permission.ts
+index f7eff1a..ad2b8c2 100644
+--- a/packages/plugin/src/promise/permission.ts
++++ b/packages/plugin/src/promise/permission.ts
+@@ -28,5 +28,5 @@ export type PermissionDomain = Pick<PermissionApi, "list" | "get" | "reply"> & {
+    * a `Tool.Error` carrying the reason. A plain rejection rejects with an error that ends the current
+    * step; rethrow it rather than returning it as tool output.
+    */
+-  readonly assert: (input: typeof AssertInput.Encoded) => Promise<void>
++  readonly assert: (input: typeof AssertInput.Encoded, options?: { signal?: AbortSignal }) => Promise<void>
+ }

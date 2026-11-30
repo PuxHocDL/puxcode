@@ -2,7 +2,7 @@
 # Antigravity CLI (agy). PuxCode's Harness pill, /claude, /codex, /agy and the usage bar's accounts run this in a
 # terminal tab; puxcode installs the agents and shares its skills, MCP servers and working agreement with them.
 #
-#   harness.ps1 <claude|codex|agy> [-Account <name>] [arguments for the agent...]
+#   harness.ps1 <claude|codex|agy|copilot> [-Account <name>] [arguments for the agent...]
 #   harness.ps1 antigravity-login
 #
 # -Account runs Claude Code or Codex on another signed-in account: each extra account keeps its own sign-in in
@@ -10,14 +10,14 @@
 # servers and working agreement. A new name signs in on first start. antigravity-login adds one more Google account
 # to the Antigravity plugin's pool. An agent that is missing is installed first, the same way puxcode does it.
 param(
-  [Parameter(Mandatory = $true, Position = 0)][ValidateSet('claude', 'codex', 'agy', 'antigravity-login')][string]$Name,
+  [Parameter(Mandatory = $true, Position = 0)][ValidateSet('claude', 'codex', 'agy', 'copilot', 'antigravity-login')][string]$Name,
   [string]$Account,
   [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest
 )
 $ErrorActionPreference = 'Stop'
 
 $PuxcodeRoot = '__PUXCODE_ROOT__'
-$titles = @{ claude = 'Claude Code'; codex = 'Codex'; agy = 'Antigravity' }
+$titles = @{ claude = 'Claude Code'; codex = 'Codex'; agy = 'Antigravity'; copilot = 'GitHub Copilot' }
 
 if ($Name -eq 'antigravity-login') {
   $cli = Join-Path $PuxcodeRoot '.deps\opencode\dist\desktop\app\resources\opencode-cli.exe'
@@ -39,6 +39,7 @@ function Find-Agent([string]$Name) {
   $candidates = @{
     claude = @((Join-Path $env:USERPROFILE '.local\bin\claude.exe'), $(if ($npm) { Join-Path $npm 'claude.cmd' }))
     codex  = @($(if ($npm) { Join-Path $npm 'codex.cmd' }))
+    copilot = @($(if ($npm) { Join-Path $npm 'copilot.cmd' }))
     agy    = @((Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'), (Join-Path $env:USERPROFILE '.gemini\bin\agy.exe'))
   }[$Name]
   return $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
@@ -49,6 +50,7 @@ function Install-Agent([string]$Name) {
   switch ($Name) {
     'claude' { npm install -g '@anthropic-ai/claude-code' }
     'codex' { npm install -g '@openai/codex' }
+    'copilot' { npm install -g '@github/copilot' }
     'agy' { Invoke-RestMethod 'https://antigravity.google/cli/install.ps1' | Invoke-Expression }
   }
 }
@@ -65,7 +67,7 @@ if (-not $exe) {
 
 $title = $titles[$Name]
 if ($Account) {
-  if ($Name -eq 'agy') { Write-Host 'The Antigravity CLI keeps one account; -Account is ignored.' -ForegroundColor Yellow }
+  if ($Name -in 'agy', 'copilot') { Write-Host "$title uses its own signed-in account; -Account is ignored." -ForegroundColor Yellow }
   elseif ($Account -notmatch '^[a-z0-9][a-z0-9-]{0,31}$') { Write-Host "Account names use a-z, 0-9 and '-' (got '$Account')." -ForegroundColor Red; return }
   else {
     # Creates the account's folder on first use and gives it the shared skills, MCP servers and working agreement.

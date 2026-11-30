@@ -8,7 +8,7 @@ Code with **[PuxCode](https://github.com/PuxHocDL/puxcode)** inside VS Code's Se
 - **Auto-start**: starts the local OpenCode web server (`127.0.0.1:4096`) and PuxCode's usage server (`127.0.0.1:4397`) in the background, already signed in.
 - **GitHub Copilot provider**: select the GitHub icon in the sidebar header and complete GitHub's device sign-in in the terminal. Then choose a GitHub Copilot model in PuxCode's model picker.
 - **Usage bar**: provider logos with quota rings at the bottom (GitHub Copilot, every Claude Code and Codex account, FreeLLMAPI, Antigravity). Click a logo for details, **Open** to start that account's agent, or **+** to sign in another account.
-- **Provider agents**: the **Harness** pill and `/claude`, `/codex`, `/agy` open Claude Code, Codex or Antigravity in their own harness, with PuxCode's skills, MCP servers and working agreement.
+- **Provider agents**: choose Claude Agent, Codex or GitHub Copilot from **Harness** in a new chat. `/claude`, `/codex` and `/copilot` select the same agents.
 
 ## Commands
 
@@ -20,6 +20,7 @@ Code with **[PuxCode](https://github.com/PuxHocDL/puxcode)** inside VS Code's Se
 | `PuxCode: Open Desktop App` | Start the PuxCode desktop app, which can also pair your phone (**Phone** pill) |
 | `PuxCode: Open in External Browser` | Open PuxCode web in your browser |
 | `PuxCode: Sign in to GitHub Copilot` | Connect your GitHub Copilot subscription to the sidebar and refresh its model list |
+| `PuxCode: Sign in to GitHub Copilot Harness` | Sign in to the native Copilot agent. Restart PuxCode after first-time setup. |
 | `PuxCode: Stop Background Services` | Stop FreeLLMAPI, Copilot Proxy, OpenCode web and the usage server |
 
 ## Requirements

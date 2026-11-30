@@ -1,11 +1,15 @@
 import { CodexHarnessModel, codexHomes, findCodex } from '../scripts/codex-app-server.mjs';
+import { CopilotHarnessModel, loadCopilotSdk } from '../scripts/copilot-harness.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const PACKAGE = '@puxcode/codex-agent';
+const COPILOT_PACKAGE = '@puxcode/copilot-agent';
 export const harnessFor = (providerID) => providerID === 'claude-agent' ? 'claude'
-  : providerID === 'codex-agent' || providerID.startsWith('codex-agent-') ? 'codex' : 'opencode';
+  : providerID === 'codex-agent' || providerID.startsWith('codex-agent-') ? 'codex'
+  : providerID === 'copilot-agent' ? 'copilot' : 'opencode';
 
 function claudeHomes() {
   const root = path.join(os.homedir(), '.claude-accounts');
@@ -14,7 +18,7 @@ function claudeHomes() {
     && fs.existsSync(path.join(root, e.name, '.credentials.json'))).map((e) => ({ name: e.name, home: path.join(root, e.name) }));
 }
 
-export async function registerChatHarnesses(ctx, { executable = findCodex(), accounts = codexHomes(), claudeAccounts = claudeHomes(), openServer } = {}) {
+export async function registerChatHarnesses(ctx, { executable = findCodex(), accounts = codexHomes(), claudeAccounts = claudeHomes(), openServer, copilotSdk } = {}) {
   if (claudeAccounts.length) {
     await ctx.provider.transform((editor) => {
       const base = editor.get('claude-agent');
@@ -53,6 +57,30 @@ export async function registerChatHarnesses(ctx, { executable = findCodex(), acc
       }) };
     });
   }
+  if (copilotSdk) {
+    const packageName = `aisdk:${COPILOT_PACKAGE}`;
+    await ctx.provider.transform((editor) => {
+      editor.add({
+        info: { id: 'copilot-agent', name: 'GitHub Copilot', package: packageName, activation: 'enabled' },
+        models: [{
+          id: 'auto', modelID: 'auto', providerID: 'copilot-agent', name: 'Auto', family: 'copilot',
+          package: packageName, type: 'chat', capabilities: { tools: true, input: ['text'], output: ['text'] },
+          variants: [], time: { released: 0 }, cost: [], status: 'active', enabled: true,
+          limit: { context: 128000, output: 8192 },
+        }],
+      });
+    });
+    await ctx.aisdk.hook('sdk', (event) => {
+      if (event.package !== COPILOT_PACKAGE) return;
+      event.sdk = { languageModel: (modelID) => new CopilotHarnessModel({
+        modelID, directory: ctx.location.directory, storage: ctx.storage, assertPermission: (input, options) => ctx.permission.assert(input, options),
+        skillsDirectory: fileURLToPath(new URL('../skills', import.meta.url)),
+        openClient: () => new copilotSdk.CopilotClient({
+          mode: 'coding-agent', runtime: copilotSdk.RuntimeConnection.forSpawnedStdio(),
+        }),
+      }) };
+    });
+  }
 
   // Utility calls can use another provider without changing the session's harness.
   await ctx.session.hook('experimental.model.resolve', async (event) => {
@@ -73,25 +101,35 @@ export async function registerChatHarnesses(ctx, { executable = findCodex(), acc
   });
 
   await ctx.session.hook('model.request', (event) => {
-    if (harnessFor(event.model.providerID) !== 'codex') return;
+    const harness = harnessFor(event.model.providerID);
+    if (harness !== 'codex' && harness !== 'copilot') return;
     event.headers['x-opencode-session-id'] = event.sessionID;
     event.headers['x-puxcode-harness-kind'] = event.kind;
   });
   await ctx.session.hook('context', (event) => {
-    if (harnessFor(event.model.providerID) === 'codex') {
-      // Codex runs its own tools; OpenCode only renders its provider-executed tool events.
+    const harness = harnessFor(event.model.providerID);
+    if (harness === 'codex' || harness === 'copilot') {
+      // Native harnesses execute their own tools; OpenCode renders their tool events.
       event.tools = {};
       delete event.options.maxTokens;
     }
   });
   await ctx.session.hook('retry', (event) => {
     // Replaying an entire native turn can repeat edits or commands after a transport failure.
-    if (harnessFor(event.model.providerID) === 'codex') event.decision = { retry: false };
+    const harness = harnessFor(event.model.providerID);
+    if (harness === 'codex' || harness === 'copilot') event.decision = { retry: false };
   });
   await ctx.permission.hook('evaluate', (event) => {
-    // A native Codex approval (especially humanCommand) requires a fresh in-chat decision.
-    if (event.metadata?.harness === 'Codex' && event.effect === 'allow') event.effect = 'ask';
+    if (['Codex', 'GitHub Copilot'].includes(event.metadata?.harness) && event.effect === 'allow') event.effect = 'ask';
   });
 }
 
-export default { id: 'puxcode-chat-harnesses', setup: (ctx) => registerChatHarnesses(ctx) };
+export default {
+  id: 'puxcode-chat-harnesses',
+  async setup(ctx) {
+    const copilotSdk = await loadCopilotSdk().catch((error) => {
+      console.warn('GitHub Copilot SDK could not load:', error.message);
+    });
+    await registerChatHarnesses(ctx, { copilotSdk });
+  },
+};

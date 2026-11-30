@@ -110,6 +110,12 @@ test('Copilot provider action connects to the sidebar web server on its configur
     command === 'puxcode.copilotAuth' && when === 'view == puxcode.sidebarView'));
 });
 
+test('Copilot harness sign-in opens the native login command', async (t) => {
+  const { commands, terminal } = openSidebar(t, { readyAt: 0 });
+  await commands.get('puxcode.copilotHarnessLogin')();
+  assert.match(terminal().text, /-CopilotHarnessLogin$/);
+});
+
 test('first startup opens the webview when setup takes longer than 90 seconds', async (t) => {
   const { webview } = openSidebar(t, { readyAt: 100_000 });
   await setImmediate();

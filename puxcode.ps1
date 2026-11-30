@@ -26,6 +26,7 @@ param(
   [switch]$Web,
   [ValidateRange(1, 65535)][int]$WebPort = 4096,
   [switch]$CopilotAuth,
+  [switch]$CopilotHarnessLogin,
   [string]$CopilotAddAccount,
   [ValidateSet('individual', 'business', 'enterprise')][string]$CopilotAccountType = 'individual'
 )
@@ -101,6 +102,22 @@ function Invoke-Native {
   $ErrorActionPreference = 'Continue'
   & $Command
   if ($LASTEXITCODE -ne 0) { throw "$Description failed (exit code $LASTEXITCODE)." }
+}
+
+function Install-CopilotHarness {
+  $prefix = Join-Path $Deps 'copilot-harness'
+  $manifest = Join-Path $prefix 'node_modules\@microsoft\copilot-sdk\package.json'
+  $version = '2.0.4'
+  if ((Test-Path -LiteralPath $manifest) -and ((Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).version -eq $version)) { return }
+  Invoke-Native 'Installing the GitHub Copilot SDK' {
+    npm install --prefix $prefix --no-audit --no-fund --save-exact "@microsoft/copilot-sdk@$version"
+  }
+}
+
+if ($CopilotHarnessLogin) {
+  Install-CopilotHarness
+  & (Join-Path $Root 'config\scripts\harness.ps1') copilot login
+  exit $LASTEXITCODE
 }
 
 function Test-Port([int]$Port) {
@@ -403,9 +420,12 @@ Invoke-Native 'Installing the configuration' { node (Join-Path $Root 'tools\inst
 # ── 4b. The providers' own agents: Claude Code, Codex, Antigravity CLI ───────
 # Install missing agents and share the skills, MCP servers and working agreement.
 # PuxCode uses the local Codex and Claude logins for chat. Setup failures do not stop startup.
-Write-Step 'Claude Code, Codex and Antigravity CLI (their own harnesses)'
+Write-Step 'Provider harnesses'
 node (Join-Path $Root 'tools\install-harnesses.mjs') --skills $Skills
 if ($LASTEXITCODE -ne 0) { Write-Note 'some agents could not be set up; puxcode tries again next run' }
+if ($env:PUXCODE_NO_AGENT_INSTALL -ne '1') {
+  try { Install-CopilotHarness } catch { Write-Warning $_.Exception.Message }
+}
 
 # The commit this install matches. The desktop launcher runs puxcode again (and so builds what changed) whenever the
 # clone's HEAD moves past it: after a pull, its own or yours.
