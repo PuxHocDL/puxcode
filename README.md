@@ -164,6 +164,8 @@ Every `.\puxcode` run sets these up; there is nothing to do by hand.
 | Codex (`codex`) | `npm install -g @openai/codex` | `~\.codex\skills` | `~\.codex\AGENTS.md` | `~\.codex\config.toml` |
 | Antigravity CLI (`agy`) | Google's installer, `antigravity.google/cli/install.ps1` | `~\.gemini\config\skills` | `~\.gemini\GEMINI.md` | `~\.gemini\config\mcp_config.json` |
 
+**Engineering workflows.** Use `performance-optimization` to benchmark and profile application slowdowns, `deprecation-and-migration` to plan compatibility and rollback, and `context-optimization` to compare token budgets, cache reads, and task quality. These skills load on demand. They are adapted from [Addy Osmani's Agent Skills 0.6.18](https://github.com/addyosmani/agent-skills/tree/e997ac5b9a74eab332d5e9793bb38a38c8cfdd74) and [Agent Skills for Context Engineering](https://github.com/muratcankoylan/Agent-Skills-for-Context-Engineering/tree/9f062cad10b9d2d46c0aa4206b025be6bb5a85b1), both MIT licensed.
+
 **Your own setup stays.** A skill folder of your own with the same name is never replaced. The working agreement (`config\HARNESS.md`) sits between `<!-- puxcode:begin -->` and `<!-- puxcode:end -->` in each instructions file, and a rerun replaces only that block. MCP servers (Playwright, Context7, DeepWiki, sequential thinking) are added only when the agent has none of that name.
 
 **You sign in once.** Each agent asks for your own account the first time it starts: a Claude subscription or API key, ChatGPT or an OpenAI key, a Google account.
