@@ -2,7 +2,7 @@
   "name": "puxcode",
   "displayName": "PuxCode",
   "description": "Code with PuxCode right inside VS Code's Secondary Side Bar alongside Claude Code, Codex, and Antigravity.",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "publisher": "puxpux",
   "license": "MIT",
   "icon": "icon.png",
@@ -11,7 +11,7 @@
     "url": "https://github.com/PuxHocDL/puxcode.git"
   },
   "engines": {
-    "vscode": "^1.80.0"
+    "vscode": "^1.106.0"
   },
   "categories": [
     "Other",
@@ -66,7 +66,8 @@
       },
       {
         "command": "puxcode.copilotAuth",
-        "title": "PuxCode: Sign in to GitHub Copilot"
+        "title": "PuxCode: Sign in to GitHub Copilot",
+        "icon": "$(github)"
       },
       {
         "command": "puxcode.stop",
@@ -82,6 +83,11 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "puxcode.copilotAuth",
+          "when": "view == puxcode.sidebarView",
+          "group": "navigation@3"
+        },
         {
           "command": "puxcode.reloadTab",
           "when": "view == puxcode.sidebarView",

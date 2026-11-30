@@ -2,6 +2,7 @@ const vscode = require('vscode');
 const cp = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
@@ -10,29 +11,25 @@ const path = require('node:path');
 let activePanel;
 /** @type {vscode.WebviewView | undefined} */
 let activeSidebarView;
-/** @type {cp.ChildProcess | undefined} */
-let serverProc;
+const webStartups = new Map();
+let output;
 
 function findRepo() {
   const cfg = vscode.workspace.getConfiguration('puxcode');
-  const configured = cfg.get('repoPath');
   const home = os.homedir();
   const candidates = [
-    configured,
-    ...(vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath),
+    cfg.get('repoPath'),
+    ...(vscode.workspace.workspaceFolders ?? []).flatMap(({ uri }) => [uri.fsPath, path.join(uri.fsPath, 'puxcode')]),
     path.join(home, 'Desktop', 'Free Agent', 'puxcode'),
     path.join(home, 'Desktop', 'puxcode'),
     path.join(home, 'puxcode'),
   ];
-  const found = candidates.find((dir) => dir && fs.existsSync(path.join(dir, 'puxcode.ps1')));
-  if (found && !configured) {
-    void cfg.update('repoPath', found, vscode.ConfigurationTarget.Global);
-  }
-  return found;
+  return candidates.find((dir) => dir && fs.existsSync(path.join(dir, 'puxcode.ps1')));
 }
 
 function getPort() {
-  return Number(vscode.workspace.getConfiguration('puxcode').get('port') || 4096);
+  const port = Number(vscode.workspace.getConfiguration('puxcode').get('port'));
+  return Number.isInteger(port) && port > 0 && port <= 65535 ? port : 4096;
 }
 
 function checkPort(port) {
@@ -47,6 +44,18 @@ function checkPort(port) {
     socket.once('connect', () => done(true));
     socket.once('error', () => done(false));
     socket.once('timeout', () => done(false));
+  });
+}
+
+function checkWebServer(port) {
+  return new Promise((resolve) => {
+    const request = http.request(`http://127.0.0.1:${port}/`, { method: 'HEAD', timeout: 2_000 }, (response) => {
+      response.resume();
+      resolve(response.statusCode === 200 && response.headers['content-type']?.startsWith('text/html'));
+    });
+    request.once('error', () => resolve(false));
+    request.once('timeout', () => request.destroy());
+    request.end();
   });
 }
 
@@ -77,63 +86,40 @@ function readAuthUrl(repo, port) {
 function findBunExe(repo) {
   const pinned = path.join(repo, '.deps', 'bun', 'node_modules', 'bun', 'bin', 'bun.exe');
   if (fs.existsSync(pinned)) return pinned;
-  return 'bun';
+  return 'bun.exe';
 }
 
 function ensureWebServer(repo, port) {
-  if (serverProc && serverProc.exitCode === null) return;
+  if (webStartups.has(port)) return webStartups.get(port);
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
 
-  const ocDir = path.join(repo, '.deps', 'opencode');
-  const webDist = path.join(ocDir, 'packages', 'app', 'dist', 'index.html');
-  const pw = ensurePassword(repo);
-
-  // Fast path: OpenCode web app is already built — launch the web server directly in ~2 seconds!
-  if (fs.existsSync(webDist)) {
-    const bunExe = findBunExe(repo);
-    serverProc = cp.spawn(
-      bunExe,
-      ['run', '--cwd', 'packages/cli', 'src/index.ts', 'serve', '--hostname', '127.0.0.1', '--port', String(port)],
-      {
-        cwd: ocDir,
-        env: { ...env, OPENCODE_PASSWORD: pw },
-        windowsHide: true,
-        stdio: 'ignore',
-        detached: true,
-      }
-    );
-    serverProc.unref();
-
-    // Sync FreeLLMAPI + Copilot Proxy credentials into the web server once it answers.
-    const syncScript = path.join(repo, 'tools', 'sync-opencode-credential.mjs');
-    const pwFile = path.join(repo, '.deps', 'opencode-password.txt');
-    if (fs.existsSync(syncScript) && fs.existsSync(pwFile)) {
-      const syncProc = cp.spawn('node', [syncScript, '--password-file', pwFile, '--url', `http://127.0.0.1:${port}`], {
-        cwd: repo,
-        env,
-        windowsHide: true,
-        stdio: 'ignore',
-        detached: true,
-      });
-      syncProc.unref();
-    }
-    return;
-  }
-
-  // First-run fallback: let puxcode.ps1 install & build everything.
-  serverProc = cp.spawn(
-    'powershell',
-    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(repo, 'puxcode.ps1'), '-Web', '-NoBrowser', '-Headless'],
-    {
-      cwd: repo,
-      env,
-      windowsHide: true,
-      stdio: 'ignore',
-      detached: true,
-    }
-  );
-  serverProc.unref();
+  const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(repo, 'puxcode.ps1'), '-Web', '-NoBrowser', '-Headless'];
+  if (port !== 4096) args.push('-WebPort', String(port));
+  output.appendLine(`Starting PuxCode web on port ${port}...`);
+  // Windows PowerShell can exit without running -File when launched detached.
+  const child = cp.spawn('powershell.exe', args, {
+    cwd: repo,
+    env,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const startup = { failure: undefined };
+  webStartups.set(port, startup);
+  child.stdout.on('data', (data) => output.append(data.toString()));
+  child.stderr.on('data', (data) => output.append(data.toString()));
+  child.once('error', (error) => {
+    startup.failure = 'PowerShell could not start.';
+    output.appendLine(error.message);
+    webStartups.delete(port);
+  });
+  child.once('exit', (code, signal) => {
+    startup.failure = code === 0 ? 'The launcher exited before the web app was ready.' : `The launcher exited (${signal ?? code}).`;
+    output.appendLine(`PuxCode launcher exited (${signal ?? code}).`);
+    webStartups.delete(port);
+  });
+  child.unref();
+  return startup;
 }
 
 /**
@@ -387,25 +373,28 @@ async function mountIntoWebview(webview, isAlive, repo, extensionPath, port) {
     return;
   }
 
-  void ensureUsageServer(repo);
-
-  let ready = await checkPort(port);
+  let ready = await checkWebServer(port);
+  if (!isAlive()) return;
+  let failure;
   if (!ready) {
     webview.html = loadingHtml(
       repo,
       extensionPath,
       'Loading',
-      'Starting FreeLLMAPI, GitHub Copilot Proxy & OpenCode server'
+      'Setting up and starting PuxCode. A first run or update can take several minutes.'
     );
-    ensureWebServer(repo, port);
-
-    const deadline = Date.now() + 90_000;
-    while (Date.now() < deadline) {
+    const startup = ensureWebServer(repo, port);
+    const deadline = Date.now() + 25 * 60_000;
+    while (!startup.failure && Date.now() < deadline) {
       if (!isAlive()) return;
       await new Promise((r) => setTimeout(r, 900));
-      ready = await checkPort(port);
+      ready = await checkWebServer(port);
       if (ready) break;
     }
+    if (!ready && startup.failure) ready = await checkWebServer(port);
+    failure = startup.failure ?? 'The web app is still starting after 25 minutes.';
+  } else {
+    void ensureUsageServer(repo);
   }
 
   if (!isAlive()) return;
@@ -415,7 +404,7 @@ async function mountIntoWebview(webview, isAlive, repo, extensionPath, port) {
       repo,
       extensionPath,
       'Could not connect',
-      `Port ${port} did not respond within 90s. Check .deps\\puxcode.log or click Try again.`,
+      `${failure} See PuxCode in the Output panel for details.`,
       true
     );
     return;
@@ -470,7 +459,7 @@ async function openEditorTab(context, column) {
   await mountIntoWebview(panel.webview, () => activePanel === panel, repo, context.extensionPath, getPort());
 }
 
-async function runInTerminal(flags) {
+async function runInTerminal(...flags) {
   if (process.platform !== 'win32') return vscode.window.showErrorMessage('PuxCode runs on Windows only.');
   const repo = findRepo();
   if (!repo) {
@@ -483,12 +472,19 @@ async function runInTerminal(flags) {
     if (pick === 'Open repository') vscode.env.openExternal(vscode.Uri.parse('https://github.com/PuxHocDL/puxcode'));
     return;
   }
-  const term = vscode.window.createTerminal({ name: 'PuxCode', cwd: repo });
+  const term = vscode.window.createTerminal({ name: 'PuxCode', cwd: repo, shellPath: 'powershell.exe' });
   term.show();
-  term.sendText(`powershell -NoProfile -ExecutionPolicy Bypass -File .\\puxcode.ps1 ${flags}`.trim());
+  const port = getPort();
+  if (port !== 4096 && (flags.includes('-Web') || flags.includes('-Stop'))) {
+    flags.push('-WebPort', String(port));
+  }
+  term.sendText(['powershell -NoProfile -ExecutionPolicy Bypass -File .\\puxcode.ps1', ...flags].join(' '));
 }
 
 exports.activate = (context) => {
+  output = vscode.window.createOutputChannel('PuxCode');
+  context.subscriptions.push(output);
+
   // 1. Secondary Side Bar WebviewView (joins Claude Code | Chat | Codex | Antigravity | PuxCode)
   const sidebarProvider = {
     resolveWebviewView(webviewView) {
@@ -557,9 +553,11 @@ exports.activate = (context) => {
         await vscode.commands.executeCommand('puxcode.sidebarView.focus');
       }
     }),
-    vscode.commands.registerCommand('puxcode.start', () => runInTerminal('')),
+    vscode.commands.registerCommand('puxcode.start', () => runInTerminal()),
     vscode.commands.registerCommand('puxcode.web', () => runInTerminal('-Web')),
-    vscode.commands.registerCommand('puxcode.copilotAuth', () => runInTerminal('-CopilotAuth')),
+    vscode.commands.registerCommand('puxcode.copilotAuth', () =>
+      runInTerminal('-Web', '-CopilotAuth', '-NoBrowser', '-NoShortcut')
+    ),
     vscode.commands.registerCommand('puxcode.stop', () => {
       if (activePanel) activePanel.dispose();
       return runInTerminal('-Stop');

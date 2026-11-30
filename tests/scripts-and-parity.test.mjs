@@ -35,6 +35,39 @@ test('syntax check: all shipped JS/MJS/CJS scripts parse cleanly', () => {
   assert.ok(checked >= 10, `Expected >= 10 JS files checked, got ${checked}`);
 });
 
+test('desktop shortcut save failure lets PuxCode continue startup', { skip: process.platform !== 'win32' }, () => {
+  const run = `
+    $ErrorActionPreference = 'Stop'
+    $launcher = [System.Management.Automation.Language.Parser]::ParseFile(
+      (Join-Path $PWD 'puxcode.ps1'), [ref]$null, [ref]$null)
+    $shortcutStep = $launcher.EndBlock.Statements | Where-Object {
+      $_ -is [System.Management.Automation.Language.IfStatementAst] -and $_.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.CommandAst] -and
+          $node.GetCommandName() -eq 'New-DesktopShortcut'
+      }, $true)
+    }
+    if (-not $shortcutStep) { throw 'Desktop shortcut step was not found' }
+    function Write-Step($text) { Write-Host $text }
+    function Write-Note($text) { Write-Host $text }
+    function New-DesktopShortcut {
+      $missingDesktop = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+      $shell = New-Object -ComObject WScript.Shell
+      $shortcut = $shell.CreateShortcut((Join-Path $missingDesktop 'PuxCode.lnk'))
+      $shortcut.TargetPath = Join-Path $env:WINDIR 'System32\\wscript.exe'
+      $shortcut.Save()
+    }
+    Invoke-Expression $shortcutStep.Extent.Text
+    Write-Output 'Startup continued'
+  `;
+  const res = spawnSync('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(run, 'utf16le').toString('base64'),
+  ], { cwd: ROOT, encoding: 'utf8', timeout: 15_000, windowsHide: true });
+  assert.equal(res.status, 0, res.error?.message || res.stderr);
+  assert.match(res.stderr + res.stdout, /Could not finish desktop shortcut setup/i);
+  assert.match(res.stdout, /Startup continued/);
+});
+
 test('ponytail characterization: frontmatter & config behavior matches Rust port spec', () => {
   const { parseCommandFile, parseSkillFile } = require(
     path.join(ROOT, 'config', 'plugins', 'ponytail', 'ponytail-frontmatter.cjs'),

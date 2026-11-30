@@ -8,7 +8,7 @@
 // the stale ones. Keys and passwords are never printed.
 //
 //   node sync-opencode-credential.mjs --cli <opencode-cli.exe>          the PuxCode desktop app's service
-//   node sync-opencode-credential.mjs --password-file <file> [--url u]  OpenCode web (puxcode -Web)
+//   node sync-opencode-credential.mjs --password-file <file> [--url u] [--reload]  OpenCode web (puxcode -Web)
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -85,12 +85,12 @@ async function main() {
     service = CLI ? serviceFromCli() : serviceFromFile();
     if (service) {
       const auth = `Basic ${Buffer.from(`opencode:${service.password}`).toString('base64')}`;
-      service.api = async (method, route, body) => {
+      service.api = async (method, route, body, timeout = 10_000) => {
         const response = await fetch(`${service.url.replace(/\/+$/, '')}${route}`, {
           method,
           headers: { Authorization: auth, ...(body ? { 'Content-Type': 'application/json' } : {}) },
           body: body ? JSON.stringify(body) : undefined,
-          signal: AbortSignal.timeout(10_000),
+          signal: AbortSignal.timeout(timeout),
         });
         const text = await response.text();
         if (!response.ok) throw new Error(`${method} ${route} → HTTP ${response.status}`);
@@ -110,6 +110,10 @@ async function main() {
   await syncProviderKey(service, list, 'copilot-proxy', 'GitHub Copilot Proxy', copilotKey);
   await syncCodexCredentials(service, list, codexAccounts);
   await syncClaudeHarness(service, list, claudeReady);
+  if (args.includes('--reload')) {
+    await service.api('POST', '/api/location/reload', undefined, 60_000);
+    console.log('    OpenCode configuration reloaded');
+  }
   return 0;
 }
 

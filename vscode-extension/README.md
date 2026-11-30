@@ -6,6 +6,7 @@ Code with **[PuxCode](https://github.com/PuxHocDL/puxcode)** inside VS Code's Se
 
 - **Secondary Side Bar** (`Ctrl+Alt+P`, or **PuxCode** in the Status Bar): PuxCode opens beside your code and keeps its state while hidden. **Open in Editor Tab** moves it into a regular tab.
 - **Auto-start**: starts the local OpenCode web server (`127.0.0.1:4096`) and PuxCode's usage server (`127.0.0.1:4397`) in the background, already signed in.
+- **GitHub Copilot provider**: select the GitHub icon in the sidebar header and complete GitHub's device sign-in in the terminal. Then choose a GitHub Copilot model in PuxCode's model picker.
 - **Usage bar**: provider logos with quota rings at the bottom (GitHub Copilot, every Claude Code and Codex account, FreeLLMAPI, Antigravity). Click a logo for details, **Open** to start that account's agent, or **+** to sign in another account.
 - **Provider agents**: the **Harness** pill and `/claude`, `/codex`, `/agy` open Claude Code, Codex or Antigravity in their own harness, with PuxCode's skills, MCP servers and working agreement.
 
@@ -18,10 +19,12 @@ Code with **[PuxCode](https://github.com/PuxHocDL/puxcode)** inside VS Code's Se
 | `PuxCode: Reload` | Reload the embedded PuxCode |
 | `PuxCode: Open Desktop App` | Start the PuxCode desktop app, which can also pair your phone (**Phone** pill) |
 | `PuxCode: Open in External Browser` | Open PuxCode web in your browser |
-| `PuxCode: Sign in to GitHub Copilot` | Sign in to your GitHub Copilot subscription |
+| `PuxCode: Sign in to GitHub Copilot` | Connect your GitHub Copilot subscription to the sidebar and refresh its model list |
 | `PuxCode: Stop Background Services` | Stop FreeLLMAPI, Copilot Proxy, OpenCode web and the usage server |
 
 ## Requirements
 
-- Windows 10/11 with Git and Node.js 22+.
-- A local clone of [PuxHocDL/puxcode](https://github.com/PuxHocDL/puxcode), set up once with `.\puxcode` (auto-detected, or set `puxcode.repoPath` in Settings). Pull it to get new PuxCode features: the extension runs the clone's code.
+- VS Code 1.106 or later on Windows 10/11 with Git and Node.js 22+.
+- A local clone of [PuxHocDL/puxcode](https://github.com/PuxHocDL/puxcode) (auto-detected, or set `puxcode.repoPath` in Settings). Opening the PuxCode view starts setup when needed. Pull the clone to get new PuxCode features.
+
+If startup fails, open the **PuxCode** channel in VS Code's **Output** panel for the launch log.

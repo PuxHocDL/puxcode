@@ -6,6 +6,7 @@
 #
 #   .\puxcode               run (or double-click puxcode.cmd); also puts a PuxCode shortcut on the desktop
 #   .\puxcode -Web          use OpenCode web in the browser instead of the desktop app
+#   .\puxcode -Web -WebPort 4196  use a different port for OpenCode web
 #   .\puxcode -Rebuild      reinstall dependencies and rebuild OpenCode and the app
 #   .\puxcode -Stop         stop the PuxCode app, OpenCode web and FreeLLMAPI
 #   .\puxcode -InstallOnly  install and configure, start nothing
@@ -23,6 +24,7 @@ param(
   [switch]$NoShortcut,
   [switch]$Headless,
   [switch]$Web,
+  [ValidateRange(1, 65535)][int]$WebPort = 4096,
   [switch]$CopilotAuth,
   [string]$CopilotAddAccount,
   [ValidateSet('individual', 'business', 'enterprise')][string]$CopilotAccountType = 'individual'
@@ -74,11 +76,13 @@ $AppCli = Join-Path $AppDir 'resources\opencode-cli.exe'
 # OpenCode's build scripts require the pinned bun. When another version is installed, use a private copy in
 # .deps\bun instead, so nobody's global bun gets replaced. (npx cannot run bun's package from PowerShell.)
 function Get-PinnedBun {
-  if ((bun --version) -eq $Pins.Bun) { return 'bun' }
+  # Start-Process needs the executable path, even when bun is available through npm's PowerShell shim.
+  $systemBun = Get-Command bun.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($systemBun -and (& $systemBun.Source --version) -eq $Pins.Bun) { return $systemBun.Source }
   $prefix = Join-Path $Deps 'bun'
   $exe = Join-Path $prefix 'node_modules\bun\bin\bun.exe'
   if (-not (Test-Path $exe) -or (& $exe --version) -ne $Pins.Bun) {
-    Invoke-Native "Installing bun $($Pins.Bun) into .deps\bun" { npm install --prefix $prefix --no-audit --no-fund "bun@$($Pins.Bun)" }
+    Invoke-Native "Installing bun $($Pins.Bun) into .deps\bun" { npm install --prefix $prefix --no-audit --no-fund "bun@$($Pins.Bun)" } | Out-Host
   }
   return $exe
 }
@@ -235,7 +239,7 @@ if ($Stop) {
     Write-Note "stopped the PuxCode app (PID $($_.Id))"
   }
   if (Test-Path $AppCli) { & $AppCli service stop 2>$null | Out-Null; Write-Note "stopped the app's background service" }
-  Stop-PortOwner 4096 'OpenCode web'
+  Stop-PortOwner $WebPort 'OpenCode web'
   Stop-PortOwner 5173 'FreeLLMAPI dashboard'
   Stop-PortOwner 3001 'FreeLLMAPI'
   Stop-PortOwner 4399 'Copilot Proxy'
@@ -501,7 +505,11 @@ if (-not $setupDone -and -not $NoBrowser) { Start-Process $Dashboard }
 
 if (-not $NoShortcut -and -not $Headless) {
   Write-Step 'Desktop shortcut'
-  Write-Note "$(New-DesktopShortcut)  (double-click it next time: loading screen, then PuxCode)"
+  try {
+    Write-Note "$(New-DesktopShortcut)  (double-click it next time: loading screen, then PuxCode)"
+  } catch {
+    Write-Warning "Could not finish desktop shortcut setup. PuxCode will continue. $($_.Exception.Message)"
+  }
 }
 
 # ── 8. The PuxCode desktop app ───────────────────────────────────────────────
@@ -524,7 +532,7 @@ if (-not $Web) {
 }
 
 # ── 8 (-Web). OpenCode web ───────────────────────────────────────────────────
-Write-Step 'OpenCode web (port 4096)'
+Write-Step "OpenCode web (port $WebPort)"
 if (-not (Test-Path $PasswordFile)) {
   $bytes = New-Object byte[] 24
   [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
@@ -533,10 +541,11 @@ if (-not (Test-Path $PasswordFile)) {
 }
 $password = Get-Marker $PasswordFile
 $token = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("opencode:$password"))
-$url = "http://127.0.0.1:4096/?auth_token=$([Uri]::EscapeDataString($token))"
+$baseUrl = "http://127.0.0.1:$WebPort"
+$url = "$baseUrl/?auth_token=$([Uri]::EscapeDataString($token))"
 
 Write-Host ""
-Write-Host "  OpenCode     http://127.0.0.1:4096" -ForegroundColor Green
+Write-Host "  OpenCode     $baseUrl" -ForegroundColor Green
 Write-Host "  Password     $PasswordFile" -ForegroundColor DarkGray
 Write-Host "  FreeLLMAPI   $Dashboard" -ForegroundColor DarkGray
 Write-Host ""
@@ -544,7 +553,7 @@ Write-Host ""
 # The shortcut's launcher opens its own app window, so a headless run never opens the browser itself.
 $openBrowser = -not $NoBrowser -and -not $Headless
 # OpenCode 2 imported auth.json once; give its credential store the key FreeLLMAPI uses now.
-$syncArgs = @("`"$(Join-Path $Root 'tools\sync-opencode-credential.mjs')`"", '--password-file', "`"$PasswordFile`"")
+$syncArgs = @("`"$(Join-Path $Root 'tools\sync-opencode-credential.mjs')`"", '--password-file', "`"$PasswordFile`"", '--url', $baseUrl)
 
 # The web app has no desktop main process, so the usage bar reads every provider's quota from this small server.
 if (-not (Test-Port 4397)) {
@@ -552,9 +561,12 @@ if (-not (Test-Port 4397)) {
     -WindowStyle Hidden -RedirectStandardOutput (Join-Path $Deps 'usage-server.log') -RedirectStandardError (Join-Path $Deps 'usage-server.err.log')
 }
 
-if (Test-Port 4096) {
+if (Test-Port $WebPort) {
   Write-Note 'OpenCode web is already running'
-  Invoke-Native 'Syncing the FreeLLMAPI key into OpenCode' { node (Join-Path $Root 'tools\sync-opencode-credential.mjs') --password-file $PasswordFile }
+  $reloadArgs = @(if ($CopilotAuth) { '--reload' })
+  Invoke-Native 'Syncing provider credentials into OpenCode' {
+    node (Join-Path $Root 'tools\sync-opencode-credential.mjs') --password-file $PasswordFile --url $baseUrl @reloadArgs
+  }
   if ($openBrowser) { Start-Process $url }
   exit 0
 }
@@ -565,11 +577,12 @@ Start-Process -FilePath node -ArgumentList $syncArgs -WindowStyle Hidden `
 
 if ($openBrowser) {
   # Open the browser, already signed in, once the server is up.
-  $wait = "for (`$i = 0; `$i -lt 180; `$i++) { if (Get-NetTCPConnection -LocalPort 4096 -State Listen -ErrorAction SilentlyContinue) { Start-Process '$url'; break }; Start-Sleep 1 }"
+  $wait = "for (`$i = 0; `$i -lt 180; `$i++) { if (Get-NetTCPConnection -LocalPort $WebPort -State Listen -ErrorAction SilentlyContinue) { Start-Process '$url'; break }; Start-Sleep 1 }"
   Start-Process powershell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', $wait)
 }
 
 Write-Note 'keep this window open; close it (or press Ctrl+C) to stop OpenCode web'
 $env:OPENCODE_PASSWORD = $password
 Set-Location $OpenCode
-bun run --cwd packages/cli src/index.ts serve --hostname 127.0.0.1 --port 4096
+Invoke-Bun run --cwd packages/cli src/index.ts serve --hostname 127.0.0.1 --port $WebPort
+exit $LASTEXITCODE
