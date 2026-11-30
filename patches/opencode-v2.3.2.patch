@@ -5888,10 +5888,10 @@ index 0000000..3ae215f
 +}
 diff --git a/packages/gui-plugins/src/usage/collect.ts b/packages/gui-plugins/src/usage/collect.ts
 new file mode 100644
-index 0000000..859cbd8
+index 0000000..48889c9
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/collect.ts
-@@ -0,0 +1,930 @@
+@@ -0,0 +1,943 @@
 +import { execFile } from "node:child_process"
 +import fs from "node:fs"
 +import os from "node:os"
@@ -6247,47 +6247,59 @@ index 0000000..859cbd8
 +  return [{ dir: path.join(os.homedir(), ".claude") }, ...extra]
 +}
 +
-+async function fetchClaudeOAuthUsage(dir: string, account?: string): Promise<ProviderUsageItem | undefined> {
-+  const credsPath = path.join(dir, ".credentials.json")
++type ClaudeUsageWindow = { utilization?: number | null; resets_at?: string | null }
++type ClaudeQuota = {
++  signedIn: boolean | null
++  plan?: string
++  limits?: {
++    five_hour?: ClaudeUsageWindow | null
++    seven_day?: ClaudeUsageWindow | null
++    seven_day_opus?: ClaudeUsageWindow | null
++    seven_day_sonnet?: ClaudeUsageWindow | null
++    extra_usage?: {
++      is_enabled?: boolean
++      used_credits?: number | null
++      monthly_limit?: number | null
++      currency?: string | null
++    } | null
++    seven_day_breakdown?: { rows?: Array<{ display_name: string; percent_of_limit: number }> } | null
++  }
++}
++
++const claudeQuotaCache = new Map<string, { updatedAt: number; result: Promise<ClaudeQuota | undefined> }>()
++
++function readClaudeQuota(scriptsDir: string, dir: string): Promise<ClaudeQuota | undefined> {
++  const scriptPath = path.join(scriptsDir, "claude-quota.mjs")
++  const key = path.join(scriptPath, dir)
++  const cached = claudeQuotaCache.get(key)
++  const now = Date.now()
++  if (cached && now - cached.updatedAt < 3 * 60_000) return cached.result
++  if (!fs.existsSync(scriptPath)) return Promise.resolve(undefined)
++
++  const result = new Promise<ClaudeQuota | undefined>((resolve) => {
++    execFile("node", [scriptPath, dir], { timeout: 16_000, windowsHide: true }, (err, stdout) => {
++      if (err) return resolve(undefined)
++      try {
++        resolve(JSON.parse(stdout) as ClaudeQuota)
++      } catch {
++        resolve(undefined)
++      }
++    })
++  })
++  claudeQuotaCache.set(key, { updatedAt: now, result })
++  return result
++}
++
++async function fetchClaudeUsage(scriptsDir: string, dir: string, account?: string): Promise<ProviderUsageItem | undefined> {
 +  const id = account ? `claude:${account}` : "claude"
 +  const name = account ? `Claude · ${account}` : "Claude"
++  const quota = await readClaudeQuota(scriptsDir, dir)
++  if (quota?.signedIn !== true && !fs.existsSync(path.join(dir, ".credentials.json"))) return undefined
 +
-+  const creds = readJsonSafe(credsPath) as {
-+    claudeAiOauth?: {
-+      accessToken?: string
-+      subscriptionType?: string
-+      rateLimitTier?: string
-+    }
-+  }
++  const plan = quota?.plan ? cap(quota.plan) : "Account"
++  const data = quota?.limits
 +
-+  const token = creds.claudeAiOauth?.accessToken?.trim()
-+
-+  if (!token) return undefined
-+
-+  const plan = creds.claudeAiOauth?.subscriptionType ? cap(creds.claudeAiOauth.subscriptionType) : "Account"
-+
-+  try {
-+    const res = await fetch("https://api.anthropic.com/api/oauth/usage", {
-+      headers: {
-+        Authorization: `Bearer ${token}`,
-+        "anthropic-beta": "oauth-2025-04-20",
-+        "User-Agent": "claude-code/2.1.0",
-+      },
-+      signal: AbortSignal.timeout(4500),
-+    })
-+
-+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-+
-+    const data = (await res.json()) as {
-+      five_hour?: { utilization?: number; resets_at?: string | null }
-+      seven_day?: { utilization?: number; resets_at?: string | null }
-+      seven_day_opus?: { utilization?: number; resets_at?: string | null } | null
-+      seven_day_sonnet?: { utilization?: number; resets_at?: string | null } | null
-+      extra_usage?: { is_enabled?: boolean; used_credits?: number | null; monthly_limit?: number | null; currency?: string | null } | null
-+      seven_day_breakdown?: {
-+        rows?: Array<{ key: string; display_name: string; percent: number; percent_of_limit: number }>
-+      } | null
-+    }
++  if (data) {
 +
 +    const metrics: UsageMetric[] = []
 +    let fiveRem: number | null = null
@@ -6387,20 +6399,21 @@ index 0000000..859cbd8
 +      resetDate: primaryReset,
 +      metrics,
 +    }
-+  } catch {
-+    return {
-+      id,
-+      name,
-+      badge: plan,
-+      status: "warn",
-+      percent: null,
-+      summary: "Auth expired / offline",
-+      detail: `Claude ${plan} · Could not fetch live usage from Anthropic OAuth`,
-+      modelsReady: 0,
-+      modelsTotal: 0,
-+      resetDate: null,
-+      metrics: [{ label: "Status", value: "Could not refresh Claude usage", percent: null, tone: "warn" }],
-+    }
++  }
++
++  const summary = quota?.signedIn === false ? "Sign in to Claude Code" : "Usage unavailable"
++  return {
++    id,
++    name,
++    badge: plan,
++    status: "warn",
++    percent: null,
++    summary,
++    detail: `Claude ${plan} · ${summary}`,
++    modelsReady: 0,
++    modelsTotal: 0,
++    resetDate: null,
++    metrics: [{ label: "Status", value: summary, percent: null, tone: "warn" }],
 +  }
 +}
 +
@@ -6693,7 +6706,7 @@ index 0000000..859cbd8
 +      undefined,
 +      multiCopilot ? `GitHub Copilot · ${copilotAccounts.defaultAccount ?? copilotIds[0]}` : undefined,
 +    ),
-+    Promise.all(claudeAccounts().map((entry) => fetchClaudeOAuthUsage(entry.dir, entry.account))),
++    Promise.all(claudeAccounts().map((entry) => fetchClaudeUsage(scriptsDir, entry.dir, entry.account))),
 +    fetchFreeLLMAPI(freellmBaseUrl, freellmKey, scriptsDir),
 +    Promise.all(
 +      multiCopilot
