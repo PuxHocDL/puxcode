@@ -35,3 +35,21 @@ test('Claude distinguishes a signed-out account from missing quota data', async 
   assert.deepEqual(await readClaudeQuota('account', 'claude', query('none')), { signedIn: false });
   assert.deepEqual(await readClaudeQuota('account', 'claude', query('claudeai')), { signedIn: true });
 });
+
+test('Claude finds the binary bundled with an IDE extension when it is not on PATH', async () => {
+  const { findExtensionClaude } = await import('../config/scripts/claude-quota.mjs');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-home-'));
+  try {
+    assert.equal(findExtensionClaude(home, true), undefined);
+    const bin = path.join(home, '.antigravity-ide', 'extensions', 'anthropic.claude-code-2.1.332-win32-x64', 'resources', 'native-binary');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, 'claude.exe'), '');
+    fs.mkdirSync(path.join(home, '.vscode', 'extensions', 'other.extension'), { recursive: true });
+    assert.equal(findExtensionClaude(home, true), path.join(bin, 'claude.exe'));
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

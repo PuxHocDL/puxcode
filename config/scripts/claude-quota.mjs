@@ -37,11 +37,28 @@ export async function readClaudeQuota(directory, executable, query) {
   }
 }
 
+// Claude Code installed only as a VS Code-family extension (VS Code, Cursor, Antigravity, ...)
+// ships its own binary and never puts it on PATH.
+export function findExtensionClaude(home, windows) {
+  const binary = windows ? 'claude.exe' : 'claude';
+  const found = [];
+  const list = (dir) => { try { return fs.readdirSync(dir); } catch { return []; } };
+  for (const ide of list(home).filter((name) => name.startsWith('.'))) {
+    const extensions = path.join(home, ide, 'extensions');
+    for (const ext of list(extensions).filter((name) => name.startsWith('anthropic.claude-code-'))) {
+      const candidate = path.join(extensions, ext, 'resources', 'native-binary', binary);
+      if (fs.existsSync(candidate)) found.push({ candidate, mtime: fs.statSync(candidate).mtimeMs });
+    }
+  }
+  return found.sort((a, b) => b.mtime - a.mtime)[0]?.candidate;
+}
+
 async function main(directory) {
   const windows = process.platform === 'win32';
   const lookup = spawnSync(windows ? 'where.exe' : 'which', ['claude'], { encoding: 'utf8', windowsHide: true });
   const onPath = (lookup.stdout ?? '').split(/\r?\n/).map((line) => line.trim()).find((line) => line && (!windows || /\.exe$/i.test(line)));
-  const executable = onPath ?? path.join(os.homedir(), '.local', 'bin', windows ? 'claude.exe' : 'claude');
+  const local = path.join(os.homedir(), '.local', 'bin', windows ? 'claude.exe' : 'claude');
+  const executable = onPath ?? (fs.existsSync(local) ? local : findExtensionClaude(os.homedir(), windows) ?? local);
   if (!directory || !fs.existsSync(executable)) return { signedIn: null };
   const installedRoot = '__PUXCODE_ROOT__';
   const root = path.isAbsolute(installedRoot) ? installedRoot : fileURLToPath(new URL('../../', import.meta.url));
