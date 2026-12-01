@@ -13,18 +13,74 @@ let activePanel;
 let activeSidebarView;
 const webStartups = new Map();
 let output;
+let extensionContext;
+let repoInstall;
+const repoUrl = 'https://github.com/PuxHocDL/puxcode.git';
+
+function hasLauncher(dir) {
+  try { return Boolean(dir && fs.statSync(path.join(dir, 'puxcode.ps1'), { throwIfNoEntry: false })?.isFile()); }
+  catch { return false; }
+}
 
 function findRepo() {
   const cfg = vscode.workspace.getConfiguration('puxcode');
   const home = os.homedir();
   const candidates = [
     cfg.get('repoPath'),
+    extensionContext.globalState.get('selectedRepoPath'),
     ...(vscode.workspace.workspaceFolders ?? []).flatMap(({ uri }) => [uri.fsPath, path.join(uri.fsPath, 'puxcode')]),
     path.join(home, 'Desktop', 'Free Agent', 'puxcode'),
     path.join(home, 'Desktop', 'puxcode'),
     path.join(home, 'puxcode'),
+    path.join(extensionContext.globalStorageUri.fsPath, 'puxcode'),
   ];
-  return candidates.find((dir) => dir && fs.existsSync(path.join(dir, 'puxcode.ps1')));
+  return candidates.find(hasLauncher);
+}
+
+function installRepo() {
+  if (repoInstall) return repoInstall;
+  const storage = extensionContext.globalStorageUri.fsPath;
+  const destination = path.join(storage, 'puxcode');
+  repoInstall = (async () => {
+    if (hasLauncher(destination)) return;
+    if (fs.existsSync(destination)) throw new Error('The managed PuxCode folder already exists. Choose an existing PuxCode folder to continue.');
+    fs.mkdirSync(storage, { recursive: true });
+    const staging = fs.mkdtempSync(path.join(storage, 'download-'));
+    const checkout = path.join(staging, 'puxcode');
+    try {
+      output.appendLine('Downloading PuxCode from GitHub...');
+      await new Promise((resolve, reject) => {
+        cp.execFile('git', ['clone', '--depth', '1', repoUrl, checkout], { windowsHide: true, timeout: 300_000 },
+          (error, _stdout, stderr) => {
+            if (stderr) output.appendLine(stderr);
+            if (!error) return resolve();
+            output.appendLine(error.message);
+            reject(new Error(error.code === 'ENOENT'
+              ? 'Install Git for Windows, then restart VS Code and try again.'
+              : 'Could not download PuxCode from GitHub. See PuxCode in the Output panel for details.'));
+          });
+      });
+      if (!hasLauncher(checkout)) throw new Error('The downloaded folder is missing puxcode.ps1. Try installing again.');
+      try {
+        fs.renameSync(checkout, destination);
+      } catch (error) {
+        if (!hasLauncher(destination)) throw error;
+      }
+    } finally {
+      try { fs.rmSync(staging, { recursive: true, force: true }); }
+      catch (error) { output.appendLine(`Could not remove temporary download: ${error.message}`); }
+    }
+  })().finally(() => { repoInstall = undefined; });
+  return repoInstall;
+}
+
+async function chooseRepo() {
+  const [folder] = await vscode.window.showOpenDialog({
+    canSelectFolders: true, canSelectFiles: false, canSelectMany: false, openLabel: 'Use PuxCode folder',
+  }) ?? [];
+  if (!folder) return;
+  if (!hasLauncher(folder.fsPath)) throw new Error('Choose the PuxCode folder that contains puxcode.ps1.');
+  await extensionContext.globalState.update('selectedRepoPath', folder.fsPath);
 }
 
 function getPort() {
@@ -185,7 +241,11 @@ function loadPixelAssets(repo, extensionPath) {
  * hard 3px pixel border, stepped shadow, hopping random Pokémon sprite, Pixelify Sans wordmark,
  * stepped block progress bar, and ticking 3-dot status text.
  */
-function loadingHtml(repo, extensionPath, statusText, detailText, isError = false) {
+function escapeHtml(text) {
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
+function loadingHtml(repo, extensionPath, statusText, detailText, isError = false, setup = false) {
   const { fontDataUri, spriteDataUri } = loadPixelAssets(repo, extensionPath);
   const fontFace = fontDataUri
     ? `@font-face { font-family: "Pux Pixel"; src: url("${fontDataUri}") format("truetype"); font-weight: 400 700; font-display: block; }`
@@ -274,7 +334,7 @@ function loadingHtml(repo, extensionPath, statusText, detailText, isError = fals
     font-family: var(--vscode-font-family, system-ui, sans-serif);
   }
   .actions {
-    margin-top: 16px; display: flex; gap: 8px;
+    margin-top: 16px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
   }
   .btn {
     border: 2px solid var(--ink); background: var(--accent); color: #fff;
@@ -322,13 +382,15 @@ function loadingHtml(repo, extensionPath, statusText, detailText, isError = fals
     <div class="wordmark">PuxCode</div>
     <div class="tagline">A wild coding agent appeared!</div>
     <div class="loader"><span></span></div>
-    <div class="status" role="status">${statusText}</div>
-    <div class="detail">${detailText}</div>
-    ${isError ? '<div class="actions"><button class="btn" onclick="retry()">Try again</button></div>' : ''}
+    <div class="status" role="status">${escapeHtml(statusText)}</div>
+    <div class="detail">${escapeHtml(detailText)}</div>
+    ${setup ? `<div class="actions"><button class="btn" onclick="send('install')">Install PuxCode</button>
+      <button class="btn" onclick="send('chooseRepo')">Choose existing folder</button></div>`
+      : isError ? `<div class="actions"><button class="btn" onclick="send('retry')">Try again</button></div>` : ''}
   </div>
   <script>
     const vscodeApi = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : null;
-    function retry() { if (vscodeApi) vscodeApi.postMessage({ type: 'retry' }); }
+    function send(type) { if (vscodeApi) vscodeApi.postMessage({ type }); }
   </script>
 </body>
 </html>`;
@@ -361,13 +423,18 @@ function frameHtml(targetUrl) {
 </html>`;
 }
 
-async function mountIntoWebview(webview, isAlive, repo, extensionPath, port) {
+async function mountIntoWebview(webview, isAlive, repo, extensionPath, port, setupError) {
+  if (process.platform !== 'win32') {
+    webview.html = loadingHtml(undefined, extensionPath, 'Windows required', 'PuxCode runs on Windows only.');
+    return;
+  }
   if (!repo) {
     webview.html = loadingHtml(
       repo,
       extensionPath,
       'Setup required',
-      'puxcode.ps1 not found. Set "puxcode.repoPath" in Settings to your PuxHocDL/puxcode folder.',
+      setupError ?? 'Download PuxCode from GitHub or choose the folder where it is already installed.',
+      Boolean(setupError),
       true
     );
     return;
@@ -414,21 +481,34 @@ async function mountIntoWebview(webview, isAlive, repo, extensionPath, port) {
   webview.html = frameHtml(url);
 }
 
+function connectWebview(webview, isAlive, extensionPath) {
+  let busy = false;
+  const mount = (setupError) => mountIntoWebview(webview, isAlive, findRepo(), extensionPath, getPort(), setupError);
+  webview.onDidReceiveMessage(async (message) => {
+    const type = message?.type;
+    if (!isAlive() || busy || !['retry', 'install', 'chooseRepo'].includes(type)) return;
+    busy = true;
+    try {
+      if (!findRepo() && process.platform === 'win32') {
+        if (type === 'install') {
+          webview.html = loadingHtml(undefined, extensionPath, 'Downloading PuxCode', 'Downloading from GitHub. Setup will start automatically.');
+          await installRepo();
+        } else if (type === 'chooseRepo') await chooseRepo();
+      }
+      if (isAlive()) await mount();
+    } catch (error) {
+      output.appendLine(error.message);
+      if (isAlive()) await mount('Could not complete setup. ' + (error.code ? 'See PuxCode in the Output panel for details.' : error.message));
+    } finally {
+      busy = false;
+    }
+  });
+  return mount();
+}
+
 async function openEditorTab(context, column) {
   if (process.platform !== 'win32') {
     return vscode.window.showErrorMessage('PuxCode runs on Windows only.');
-  }
-
-  const repo = findRepo();
-  if (!repo) {
-    const pick = await vscode.window.showErrorMessage(
-      'puxcode.ps1 not found. Set "puxcode.repoPath" to your clone of PuxHocDL/puxcode.',
-      'Open settings',
-      'Open repository'
-    );
-    if (pick === 'Open settings') vscode.commands.executeCommand('workbench.action.openSettings', 'puxcode.repoPath');
-    if (pick === 'Open repository') vscode.env.openExternal(vscode.Uri.parse('https://github.com/PuxHocDL/puxcode'));
-    return;
   }
 
   if (activePanel) {
@@ -450,13 +530,7 @@ async function openEditorTab(context, column) {
   panel.onDidDispose(() => {
     if (activePanel === panel) activePanel = undefined;
   });
-  panel.webview.onDidReceiveMessage((msg) => {
-    if (msg?.type === 'retry') {
-      void mountIntoWebview(panel.webview, () => activePanel === panel, findRepo(), context.extensionPath, getPort());
-    }
-  });
-
-  await mountIntoWebview(panel.webview, () => activePanel === panel, repo, context.extensionPath, getPort());
+  await connectWebview(panel.webview, () => activePanel === panel, context.extensionPath);
 }
 
 async function runInTerminal(...flags) {
@@ -464,12 +538,10 @@ async function runInTerminal(...flags) {
   const repo = findRepo();
   if (!repo) {
     const pick = await vscode.window.showErrorMessage(
-      'puxcode.ps1 not found. Set "puxcode.repoPath" to your clone of PuxHocDL/puxcode.',
-      'Open settings',
-      'Open repository'
+      'Set up PuxCode in the sidebar first.',
+      'Open PuxCode'
     );
-    if (pick === 'Open settings') vscode.commands.executeCommand('workbench.action.openSettings', 'puxcode.repoPath');
-    if (pick === 'Open repository') vscode.env.openExternal(vscode.Uri.parse('https://github.com/PuxHocDL/puxcode'));
+    if (pick === 'Open PuxCode') await vscode.commands.executeCommand('puxcode.sidebarView.focus');
     return;
   }
   const term = vscode.window.createTerminal({ name: 'PuxCode', cwd: repo, shellPath: 'powershell.exe' });
@@ -482,6 +554,7 @@ async function runInTerminal(...flags) {
 }
 
 exports.activate = (context) => {
+  extensionContext = context;
   output = vscode.window.createOutputChannel('PuxCode');
   context.subscriptions.push(output);
 
@@ -493,24 +566,7 @@ exports.activate = (context) => {
       webviewView.onDidDispose(() => {
         if (activeSidebarView === webviewView) activeSidebarView = undefined;
       });
-      webviewView.webview.onDidReceiveMessage((msg) => {
-        if (msg?.type === 'retry') {
-          void mountIntoWebview(
-            webviewView.webview,
-            () => activeSidebarView === webviewView,
-            findRepo(),
-            context.extensionPath,
-            getPort()
-          );
-        }
-      });
-      void mountIntoWebview(
-        webviewView.webview,
-        () => activeSidebarView === webviewView,
-        findRepo(),
-        context.extensionPath,
-        getPort()
-      );
+      void connectWebview(webviewView.webview, () => activeSidebarView === webviewView, context.extensionPath);
     },
   };
 

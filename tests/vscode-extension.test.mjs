@@ -12,18 +12,23 @@ const require = createRequire(import.meta.url);
 const source = fs.readFileSync(new URL('../vscode-extension/extension.js', import.meta.url), 'utf8');
 const manifest = require('../vscode-extension/package.json');
 
-function openSidebar(t, { readyAt, fails = false, nested = false, port = 4096, launcher }) {
+function openSidebar(t, { readyAt, fails = false, nested = false, missing = false, port = 4096, launcher, cloneError }) {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'puxcode-extension-test-'));
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
   const repo = nested ? path.join(workspace, 'puxcode') : workspace;
   fs.mkdirSync(repo, { recursive: true });
-  fs.writeFileSync(path.join(repo, 'puxcode.ps1'), launcher ?? '');
+  if (!missing) fs.writeFileSync(path.join(repo, 'puxcode.ps1'), launcher ?? '');
+  const storage = path.join(workspace, 'extension-storage');
+  const existing = path.join(workspace, 'Existing PuxCode clone');
+  const saved = new Map();
+  const clones = [];
   let elapsed = 0;
   let startup;
   let provider;
   let terminal;
   const commands = new Map();
-  const webview = { html: '', onDidReceiveMessage() {} };
+  let receive;
+  const webview = { html: '', onDidReceiveMessage(handler) { receive = handler; } };
   const output = { append() {}, appendLine() {}, dispose() {} };
   const vscode = {
     workspace: {
@@ -32,6 +37,7 @@ function openSidebar(t, { readyAt, fails = false, nested = false, port = 4096, l
     },
     StatusBarAlignment: { Right: 1 },
     window: {
+      showOpenDialog: async () => [{ fsPath: existing }],
       registerWebviewViewProvider(_id, value) { provider = value; },
       createStatusBarItem: () => ({ show() {} }),
       createOutputChannel: () => output,
@@ -55,6 +61,16 @@ function openSidebar(t, { readyAt, fails = false, nested = false, port = 4096, l
       if (id === 'node:os') return { homedir: () => workspace };
       if (id === 'node:child_process' && launcher) return require(id);
       if (id === 'node:child_process') return {
+        execFile(command, args, _options, callback) {
+          clones.push([command, ...args]);
+          queueMicrotask(() => {
+            if (cloneError) return callback(cloneError);
+            const dir = args.at(-1);
+            fs.mkdirSync(dir, { recursive: true });
+            fs.writeFileSync(path.join(dir, 'puxcode.ps1'), '');
+            callback(null, '', '');
+          });
+        },
         spawn(_command, args) {
           startup = args;
           const child = new EventEmitter();
@@ -96,9 +112,12 @@ function openSidebar(t, { readyAt, fails = false, nested = false, port = 4096, l
       return require(id);
     },
   });
-  exports.activate({ extensionPath: workspace, subscriptions: [] });
+  exports.activate({ extensionPath: workspace, globalStorageUri: { fsPath: storage }, globalState: {
+    get: (key) => saved.get(key), update: async (key, value) => saved.set(key, value),
+  }, subscriptions: [] });
   provider.resolveWebviewView({ webview, onDidDispose() {} });
-  return { repo, webview, elapsed: () => elapsed, startup: () => startup, commands, terminal: () => terminal };
+  return { repo, webview, elapsed: () => elapsed, startup: () => startup, commands, terminal: () => terminal,
+    storage, existing, clones, message: (type) => receive({ type }) };
 }
 
 test('Copilot provider action connects to the sidebar web server on its configured port', async (t) => {
@@ -127,6 +146,39 @@ test('a failed startup promptly offers to try again', async (t) => {
   await setImmediate();
   assert.match(webview.html, /Try again/);
   assert.ok(elapsed() < 5_000);
+});
+
+test('fresh installs offer setup and clone only after the user chooses install', async (t) => {
+  const { webview, storage, clones, message, startup } = openSidebar(t, { readyAt: 2_000, missing: true });
+  assert.match(webview.html, /Install PuxCode/);
+  assert.match(webview.html, /Choose existing folder/);
+  assert.equal(clones.length, 0);
+  await message('install');
+  assert.equal(clones.length, 1);
+  assert.deepEqual(clones[0].slice(0, -1), ['git', 'clone', '--depth', '1', 'https://github.com/PuxHocDL/puxcode.git']);
+  assert.ok(startup().includes(path.join(storage, 'puxcode', 'puxcode.ps1')));
+  assert.match(webview.html, /<iframe/);
+});
+
+test('users can select a clone outside the detected locations without downloading again', async (t) => {
+  const { webview, existing, clones, message, startup } = openSidebar(t, { readyAt: 2_000, missing: true });
+  fs.mkdirSync(existing);
+  fs.writeFileSync(path.join(existing, 'puxcode.ps1'), '');
+  await message('chooseRepo');
+  assert.equal(clones.length, 0);
+  assert.ok(startup().includes(path.join(existing, 'puxcode.ps1')));
+  assert.match(webview.html, /<iframe/);
+});
+
+test('missing Git leaves setup usable and no partial clone behind', async (t) => {
+  const { webview, storage, message, startup } = openSidebar(t, {
+    readyAt: 0, missing: true, cloneError: Object.assign(new Error('git not found'), { code: 'ENOENT' }),
+  });
+  await message('install');
+  assert.match(webview.html, /Install Git for Windows/);
+  assert.match(webview.html, /Choose existing folder/);
+  assert.deepEqual(fs.readdirSync(storage), []);
+  assert.equal(startup(), undefined);
 });
 
 test('startup discovers the clone inside a parent workspace and uses the configured port', async (t) => {

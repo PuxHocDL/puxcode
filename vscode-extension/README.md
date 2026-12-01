@@ -26,6 +26,7 @@ Code with **[PuxCode](https://github.com/PuxHocDL/puxcode)** inside VS Code's Se
 ## Requirements
 
 - VS Code 1.106 or later on Windows 10/11 with Git and Node.js 22+.
-- A local clone of [PuxHocDL/puxcode](https://github.com/PuxHocDL/puxcode) (auto-detected, or set `puxcode.repoPath` in Settings). Opening the PuxCode view starts setup when needed. Pull the clone to get new PuxCode features.
+
+Open the PuxCode view and select **Install PuxCode** to download [PuxHocDL/puxcode](https://github.com/PuxHocDL/puxcode) into VS Code's extension storage and start setup. If you already have a clone, select **Choose existing folder** and pick the folder containing `puxcode.ps1`. You can also set `puxcode.repoPath` in Settings.
 
 If startup fails, open the **PuxCode** channel in VS Code's **Output** panel for the launch log.
