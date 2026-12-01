@@ -2,7 +2,7 @@
   "name": "puxcode",
   "displayName": "PuxCode",
   "description": "Code with PuxCode right inside VS Code's Secondary Side Bar alongside Claude Code, Codex, GitHub Copilot, and Antigravity.",
-  "version": "1.3.4",
+  "version": "1.3.5",
   "publisher": "puxpux",
   "license": "MIT",
   "icon": "icon.png",
