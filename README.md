@@ -62,6 +62,8 @@ After that, double-click **PuxCode** on your desktop every day. It keeps itself 
 
 **One command, everything pinned.** `.\puxcode` clones FreeLLMAPI, copilot-proxy and OpenCode 2.3.2 at pinned versions, applies the PuxCode patch, builds the desktop app and installs the configuration. Running it again updates whatever changed and starts whatever is not running yet. Versions are pinned in `puxcode.ps1`, so everyone runs the same thing.
 
+**Remove a duplicate provider.** In **Settings → Providers**, check the ID next to the provider name, choose **Remove**, and confirm. PuxCode removes that provider and its models from the server's catalog while preserving its sign-in. To restore it, remove its ID from `disabledProviderIDs` in the server's user `opencode.json` or `opencode.jsonc`.
+
 **Free models first.** [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) pools the free tiers of dozens of providers (Gemini, Groq, Cerebras, OpenRouter…) behind one API and switches models when one runs out of quota. A **FreeLLMAPI** pill (or Ctrl+Alt+Q) shows its own dashboard beside the conversation, with every model's quota, usage and keys.
 
 **Your Copilot plan, as an API.** [Jer-y/copilot-proxy](https://github.com/Jer-y/copilot-proxy) turns your VS Code GitHub Copilot subscription into a local OpenAI and Anthropic compatible server on `http://127.0.0.1:4399` (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`, with multi-account routing, streaming and WebSocket). Every Copilot model (`claude-sonnet-4.5`, `claude-opus-4.6`, `gpt-5`, `gpt-5-codex`, `gpt-4.1`, `gemini-2.5-pro`, `o3-mini`…) shows up in PuxCode's model picker.

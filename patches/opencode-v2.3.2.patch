@@ -407,7 +407,7 @@ index 93591a5..ab0dc3b 100644
          const target = workspace()
  
 diff --git a/packages/app/src/runtime/i18n/en.ts b/packages/app/src/runtime/i18n/en.ts
-index 0921724..8017051 100644
+index 0921724..40cee0f 100644
 --- a/packages/app/src/runtime/i18n/en.ts
 +++ b/packages/app/src/runtime/i18n/en.ts
 @@ -723,6 +723,7 @@ export const dict = {
@@ -424,8 +424,19 @@ index 0921724..8017051 100644
    "sound.option.yup05": "Yup 05",
 +  "sound.option.pokemon": "Pokémon jingle",
    "sound.option.yup06": "Yup 06",
- 
+
    "settings.general.notifications.agent.title": "Agent",
+@@ -1249,6 +1251,10 @@ export const dict = {
+   "settings.providers.section.connected": "Connected providers",
+   "settings.providers.connected.empty": "No connected providers",
+   "settings.providers.connected.environmentDescription": "Connected from your environment variables",
++  "settings.providers.remove.action": "Remove",
++  "settings.providers.remove.title": "Remove {{provider}}",
++  "settings.providers.remove.description": "Remove {{id}} from PuxCode on this server. Chats that use this provider will need another model. Sign-in details are kept.",
++  "settings.providers.remove.success": "Removed {{id}}",
+   "settings.providers.account.manage": "Manage {{provider}} accounts",
+   "settings.providers.account.group": "Accounts",
+   "settings.providers.account.add": "Add account",
 diff --git a/packages/app/src/runtime/platform/web.ts b/packages/app/src/runtime/platform/web.ts
 index 28944b0..730acc0 100644
 --- a/packages/app/src/runtime/platform/web.ts
@@ -8488,3 +8499,371 @@ index 0000000..cb2e2c1
 +    }
 +  }
 +}
+diff --git a/packages/app/src/runtime/i18n/vi.ts b/packages/app/src/runtime/i18n/vi.ts
+index 6e6a686..fa798fb 100644
+--- a/packages/app/src/runtime/i18n/vi.ts
++++ b/packages/app/src/runtime/i18n/vi.ts
+@@ -532,6 +532,10 @@ export const dict = {
+   "settings.providers.section.connected": "Nhà cung cấp được kết nối",
+   "settings.providers.connected.empty": "Không có nhà cung cấp được kết nối",
+   "settings.providers.connected.environmentDescription": "Đã kết nối từ các biến môi trường của bạn",
++  "settings.providers.remove.action": "Xóa",
++  "settings.providers.remove.title": "Xóa {{provider}}",
++  "settings.providers.remove.description": "Xóa {{id}} khỏi PuxCode trên máy chủ này. Các cuộc chat đang dùng nhà cung cấp này cần chọn model khác. Thông tin đăng nhập vẫn được giữ.",
++  "settings.providers.remove.success": "Đã xóa {{id}}",
+   "settings.providers.section.popular": "Nhà cung cấp phổ biến",
+   "settings.providers.tag.environment": "Môi trường",
+   "settings.providers.tag.config": "Cấu hình",
+diff --git a/packages/app/src/settings/providers/providers.tsx b/packages/app/src/settings/providers/providers.tsx
+index 1a51d3d..16d77ca 100644
+--- a/packages/app/src/settings/providers/providers.tsx
++++ b/packages/app/src/settings/providers/providers.tsx
+@@ -325,6 +325,40 @@ export const SettingsProviders: Component<{
+     ))
+   }
+
++  const removeProvider = (item: ProviderItem) => {
++    void dialog.push(() => (
++      <DialogConfirmProviderRemoval
++        title={language.t("settings.providers.remove.title", { provider: item.name })}
++        description={language.t("settings.providers.remove.description", { id: item.id })}
++        action={language.t("settings.providers.remove.action")}
++        onConfirm={() => {
++          void serverSdk.api.experimental.config.update({ disableProvider: item.id }).then(
++            () => showToast({
++              variant: "success",
++              title: language.t("settings.providers.remove.success", { id: item.id }),
++            }),
++            (error: unknown) => showToast({
++              variant: "error",
++              title: language.t("common.requestFailed"),
++              description: formatServerError(error, language.t),
++            }),
++          )
++        }}
++      />
++    ))
++  }
++
++  const RemoveProviderButton = (props: { item: ProviderItem }) => (
++    <Button
++      size="normal"
++      variant="ghost-muted"
++      aria-label={language.t("settings.providers.remove.title", { provider: props.item.id })}
++      onClick={() => removeProvider(props.item)}
++    >
++      {language.t("settings.providers.remove.action")}
++    </Button>
++  )
++
+   const activate = (provider: ProviderItem, providerName: string, account: ProviderAccount) =>
+     dispatch({
+       type: "account.activate.requested",
+@@ -509,40 +543,44 @@ export const SettingsProviders: Component<{
+                             <div class="settings-provider-main">
+                               <span class="settings-provider-name truncate">{item.name}</span>
+                               <Badge>{type(item)}</Badge>
++                              <span class="truncate text-11-regular text-v2-text-text-muted" title={item.id}>{item.id}</span>
+                             </div>
+                           </div>
+-                          <Show
+-                            when={canManageAccounts(item)}
+-                            fallback={
+-                              <Show
+-                                when={canDisconnect(item)}
+-                                fallback={
+-                                  <span class="settings-provider-env-hint">
+-                                    {language.t("settings.providers.connected.environmentDescription")}
+-                                  </span>
+-                                }
+-                              >
+-                                <Button size="normal" variant="ghost-muted" onClick={() => disconnect(item, item.name)}>
+-                                  {language.t("common.disconnect")}
+-                                </Button>
+-                              </Show>
+-                            }
+-                          >
+-                            <Show when={activeProviderAccount(integration(item))?.status}>
+-                              {(status) => (
+-                                <Button
+-                                  size="normal"
+-                                  variant="ghost-muted"
+-                                  class="text-[var(--v2-state-fg-warning)]"
+-                                  title={status().message}
+-                                  onClick={() => connect(item.id)}
++                          <div class="flex flex-wrap items-center gap-2">
++                            <Show
++                              when={canManageAccounts(item)}
++                              fallback={
++                                <Show
++                                  when={canDisconnect(item)}
++                                  fallback={
++                                    <span class="settings-provider-env-hint">
++                                      {language.t("settings.providers.connected.environmentDescription")}
++                                    </span>
++                                  }
+                                 >
+-                                  {language.t("dialog.provider.needsSignIn")}
+-                                </Button>
+-                              )}
++                                  <Button size="normal" variant="ghost-muted" onClick={() => disconnect(item, item.name)}>
++                                    {language.t("common.disconnect")}
++                                  </Button>
++                                </Show>
++                              }
++                            >
++                              <Show when={activeProviderAccount(integration(item))?.status}>
++                                {(status) => (
++                                  <Button
++                                    size="normal"
++                                    variant="ghost-muted"
++                                    class="text-[var(--v2-state-fg-warning)]"
++                                    title={status().message}
++                                    onClick={() => connect(item.id)}
++                                  >
++                                    {language.t("dialog.provider.needsSignIn")}
++                                  </Button>
++                                )}
++                              </Show>
++                              <AccountMenu provider={item} />
+                             </Show>
+-                            <AccountMenu provider={item} />
+-                          </Show>
++                            <RemoveProviderButton item={item} />
++                          </div>
+                         </div>
+                       }
+                     >
+@@ -603,17 +641,18 @@ export const SettingsProviders: Component<{
+                               <div class="settings-provider-console-separator" aria-hidden="true" />
+                               <For each={group().providers}>
+                                 {(provider) => (
+-                                  <button
+-                                    type="button"
+-                                    class="settings-provider-console-item"
+-                                    onClick={() => props.onSelectProvider?.(provider.id)}
+-                                  >
+-                                    <span>{provider.name.slice(group().prefix.length)}</span>
+-                                    <Icon
+-                                      name="chevron-right"
+-                                      class="settings-provider-console-item-chevron"
+-                                    />
+-                                  </button>
++                                  <div class="flex items-center gap-2">
++                                    <button
++                                      type="button"
++                                      class="settings-provider-console-item"
++                                      onClick={() => props.onSelectProvider?.(provider.id)}
++                                    >
++                                      <span>{provider.name.slice(group().prefix.length)}</span>
++                                      <span class="truncate text-11-regular text-v2-text-text-muted">{provider.id}</span>
++                                      <Icon name="chevron-right" class="settings-provider-console-item-chevron" />
++                                    </button>
++                                    <RemoveProviderButton item={provider} />
++                                  </div>
+                                 )}
+                               </For>
+                             </div>
+diff --git a/packages/client/src/effect/api/api.ts b/packages/client/src/effect/api/api.ts
+index 54d8d8c..cad43e4 100644
+--- a/packages/client/src/effect/api/api.ts
++++ b/packages/client/src/effect/api/api.ts
+@@ -2835,7 +2835,7 @@ export interface ConfigApi<E = never> {
+   readonly update: ExperimentalConfigUpdateOperation<E>
+ }
+
+-export type ExperimentalConfigUpdateInput = { readonly shell: string | null }
++export type ExperimentalConfigUpdateInput = { readonly shell?: string | null; readonly disableProvider?: string }
+ export type ExperimentalConfigUpdateOutput = void
+ export type ExperimentalConfigUpdateOperation<E = never> = (
+   input: ExperimentalConfigUpdateInput,
+diff --git a/packages/client/src/effect/generated/client.ts b/packages/client/src/effect/generated/client.ts
+index b4c8500..08e3429 100644
+--- a/packages/client/src/effect/generated/client.ts
++++ b/packages/client/src/effect/generated/client.ts
+@@ -1990,7 +1990,7 @@ const adaptGroupConfig = (raw: RawClient["server.config"]) => ({
+
+ const EndpointExperimentalConfigUpdate = (raw: RawClient["server.config"]) => (input: ExperimentalConfigUpdateInput) =>
+   preserveEffect<ExperimentalConfigUpdateOutput>()(
+-    raw["config.update"]({ payload: { shell: input["shell"] } }).pipe(Effect.mapError(mapClientError)),
++    raw["config.update"]({ payload: input }).pipe(Effect.mapError(mapClientError)),
+   )
+
+ const adaptGroupExperimentalConfig = (raw: RawClient["server.config"]) => ({
+diff --git a/packages/client/src/promise/generated/client.ts b/packages/client/src/promise/generated/client.ts
+index f638909..d2b89c3 100644
+--- a/packages/client/src/promise/generated/client.ts
++++ b/packages/client/src/promise/generated/client.ts
+@@ -1791,7 +1791,7 @@ export function make(options: ClientOptions) {
+             {
+               method: "PATCH",
+               path: `/api/experimental/config`,
+-              body: { shell: input["shell"] },
++              body: input,
+               successStatus: 204,
+               declaredStatuses: [400, 401, 404],
+               empty: true,
+diff --git a/packages/client/src/promise/generated/types.ts b/packages/client/src/promise/generated/types.ts
+index a6a62e3..07e205f 100644
+--- a/packages/client/src/promise/generated/types.ts
++++ b/packages/client/src/promise/generated/types.ts
+@@ -4943,7 +4943,7 @@ export type ConfigGetOutput = Array<ConfigEntry>
+
+ export type ConfigShellsOutput = Array<ConfigShellOption>
+
+-export type ExperimentalConfigUpdateInput = { readonly shell: string | null }
++export type ExperimentalConfigUpdateInput = { readonly shell?: string | null; readonly disableProvider?: string }
+
+ export type ExperimentalConfigUpdateOutput = void
+
+diff --git a/packages/core/src/config.ts b/packages/core/src/config.ts
+index 48d6e05..f825ffb 100644
+--- a/packages/core/src/config.ts
++++ b/packages/core/src/config.ts
+@@ -474,15 +474,29 @@ export const layer = (options?: Options) =>
+             (yield* Effect.filter(candidates, fs.isFile)).at(-1) ?? path.join(directory, "opencode.jsonc")
+           const text = (yield* fs.readFileStringSafe(filepath)) ?? "{}\n"
+           const updated = yield* Effect.try({
+-            try: () =>
+-              applyEdits(
+-                text,
+-                modify(text, ["shell"], patch.shell ?? undefined, {
+-                  formattingOptions: { tabSize: 2, insertSpaces: true },
+-                }),
+-              ),
++            try: () => {
++              const options = { formattingOptions: { tabSize: 2, insertSpaces: true } }
++              let next = text
++              if (patch.shell !== undefined) next = applyEdits(next, modify(next, ["shell"], patch.shell ?? undefined, options))
++              if (patch.disableProvider !== undefined) {
++                const errors: ParseError[] = []
++                const current = parse(next, errors, { allowTrailingComma: true })
++                if (errors.length || !current || typeof current !== "object" || Array.isArray(current)) {
++                  throw new Error("Cannot remove a provider from invalid configuration")
++                }
++                const disabled: unknown = current.disabledProviderIDs ?? []
++                if (!Array.isArray(disabled) || disabled.some((id) => typeof id !== "string")) {
++                  throw new Error("Invalid disabled provider list")
++                }
++                if (!disabled.includes(patch.disableProvider)) {
++                  next = applyEdits(next, modify(next, ["disabledProviderIDs", -1], patch.disableProvider, options))
++                }
++              }
++              return next
++            },
+             catch: (cause) => new FSUtil.FileSystemError({ method: "config.update", cause }),
+           })
++          if (updated === text) return
+           yield* fs.writeWithDirs(filepath, updated.endsWith("\n") ? updated : `${updated}\n`)
+           yield* requestReload
+         },
+diff --git a/packages/core/src/config/normalize.ts b/packages/core/src/config/normalize.ts
+index a3138bd..52da317 100644
+--- a/packages/core/src/config/normalize.ts
++++ b/packages/core/src/config/normalize.ts
+@@ -206,6 +206,7 @@ export function normalize(input: unknown): Result {
+   const nativeAtomic = {
+     $schema: Info.fields.$schema,
+     shell: Info.fields.shell,
++    disabledProviderIDs: Info.fields.disabledProviderIDs,
+     default_agent: Info.fields.default_agent,
+     share: Info.fields.share,
+     enterprise: Info.fields.enterprise,
+diff --git a/packages/core/src/config/plugin/policy.ts b/packages/core/src/config/plugin/policy.ts
+index 2e74062..6aaa481 100644
+--- a/packages/core/src/config/plugin/policy.ts
++++ b/packages/core/src/config/plugin/policy.ts
+@@ -57,9 +57,13 @@ export const Plugin = define({
+       const statements = policies()
+       // A provider a well-known origin defines belongs to that origin; others to their own integration.
+       const suppliers = ConfigIntegration.suppliers(loaded.entries)
++      const disabled = new Set(
++        loaded.entries.flatMap((entry) => (entry.type === "document" ? entry.info.disabledProviderIDs ?? [] : [])),
++      )
+       const denied: string[] = []
+       for (const record of providers.list()) {
+         const provider =
++          disabled.has(record.provider.id) ||
+           ManagedPolicy.decision(statements, "provider.use", record.provider.id) === "deny" ||
+           integrationDenied(
+             statements,
+diff --git a/packages/schema/src/config.ts b/packages/schema/src/config.ts
+index e78cbae..ad72c49 100644
+--- a/packages/schema/src/config.ts
++++ b/packages/schema/src/config.ts
+@@ -113,11 +113,15 @@ export class Info extends Schema.Class<Info>("Config.Info")({
+     description: "Keep recently active sessions warm with transient model requests (default: false)",
+   }),
+   providers: Schema.Record(Schema.String, ConfigProvider.Info).pipe(optional),
++  disabledProviderIDs: optional(Schema.Array(Schema.String)).annotate({
++    description: "Exact provider IDs removed from the catalog",
++  }),
+   experimental: ConfigExperimental.Info.pipe(optional),
+ }) {}
+
+ export const Patch = Schema.Struct({
+-  shell: Schema.NullOr(Schema.String),
++  shell: Schema.optionalKey(Schema.NullOr(Schema.String)),
++  disableProvider: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1))),
+ }).annotate({ identifier: "Config.Patch" })
+ export interface Patch extends Schema.Schema.Type<typeof Patch> {}
+
+diff --git a/packages/server/test/config.test.ts b/packages/server/test/config.test.ts
+index 44d7a29..9d608dd 100644
+--- a/packages/server/test/config.test.ts
++++ b/packages/server/test/config.test.ts
+@@ -99,6 +99,54 @@ it.live("updates the global shell without replacing unrelated JSONC", () =>
+   }),
+ )
+
++it.live("removes just the selected provider from the catalog and persists the choice", () =>
++  Effect.gen(function* () {
++    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-remove-provider-")))
++    const config = path.join(tmp.path, "opencode.jsonc")
++    const provider = {
++      name: "Duplicate Provider",
++      npm: "@ai-sdk/openai-compatible",
++      options: { apiKey: "fixture", baseURL: "http://127.0.0.1:1/v1" },
++      models: { example: { name: "Example", limit: { context: 8192, output: 2048 } } },
++    }
++    const original = JSON.stringify({ shell: "bash", provider: { "duplicate-one": provider, "duplicate-two": provider } })
++    yield* Effect.promise(() => fs.writeFile(config, original))
++    const server = yield* startServer(tmp.path)
++    const catalog = (target = server) =>
++      Effect.promise(async () => {
++        const response = await fetch(new URL("/api/provider", target.base), { headers: target.headers })
++        expect(response.status).toBe(200)
++        return (await response.json() as { data: Array<{ id: string }> }).data.map(({ id }) => id)
++      })
++    expect(yield* catalog()).toEqual(expect.arrayContaining(["duplicate-one", "duplicate-two"]))
++
++    const remove = () => Effect.promise(() =>
++      fetch(new URL("/api/experimental/config", server.base), {
++        method: "PATCH",
++        headers: { ...server.headers, "content-type": "application/json" },
++        body: JSON.stringify({ disableProvider: "duplicate-two" }),
++      }),
++    )
++    expect((yield* remove()).status).toBe(204)
++    expect((yield* remove()).status).toBe(204)
++    const stored = JSON.parse(yield* Effect.promise(() => fs.readFile(config, "utf8")))
++    expect(stored).toEqual({
++      ...JSON.parse(original),
++      disabledProviderIDs: ["duplicate-two"],
++    })
++    let ids = yield* catalog()
++    for (let attempt = 0; attempt < 50 && ids.includes("duplicate-two"); attempt++) {
++      yield* Effect.sleep("50 millis")
++      ids = yield* catalog()
++    }
++    expect(ids).toContain("duplicate-one")
++    expect(ids).not.toContain("duplicate-two")
++    const restarted = yield* startServer(tmp.path)
++    expect(yield* catalog(restarted)).toContain("duplicate-one")
++    expect(yield* catalog(restarted)).not.toContain("duplicate-two")
++  }),
++)
++
+ function isRecord(value: unknown): value is Record<string, unknown> {
+   return typeof value === "object" && value !== null && !Array.isArray(value)
+ }
