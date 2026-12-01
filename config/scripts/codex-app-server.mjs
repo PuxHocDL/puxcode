@@ -5,6 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+// Codex app-server counts the Unicode code points across all text items in turn/start.
+const MAX_TURN_TEXT_CHARS = 1_048_576;
+
 export function findCodex() {
   const where = spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', ['codex'], { encoding: 'utf8', windowsHide: true });
   return (where.stdout ?? '').split(/\r?\n/).map((s) => s.trim()).find((s) => process.platform !== 'win32' || /\.(cmd|exe)$/i.test(s));
@@ -157,6 +160,16 @@ function codexInput(prompt, history) {
     }
   }
   if (!input.length) throw new Error('Codex received no user input');
+  const text = input.filter((part) => part.type === 'text');
+  if (text.reduce((length, part) => length + part.text.length, 0) > MAX_TURN_TEXT_CHARS) {
+    let characters = 0;
+    for (const part of text) {
+      for (const _ of part.text) characters++;
+    }
+    if (characters > MAX_TURN_TEXT_CHARS) {
+      throw new Error(`Codex input contains ${characters.toLocaleString('en-US')} characters. The limit is 1,048,576 per turn. Shorten the message or refer to large content by workspace path. If a short message still fails, start a new chat to avoid replaying its history.`);
+    }
+  }
   return input;
 }
 
@@ -196,12 +209,15 @@ export class CodexHarnessModel {
   }
 
   async run(options, signal, emit, rebuildHistory = false) {
+    signal.throwIfAborted();
     const primary = options.headers?.['x-puxcode-harness-kind'] === 'primary';
     const sessionID = primary ? options.headers?.['x-opencode-session-id'] : undefined;
     if (primary && !sessionID) throw new Error('Codex harness needs an OpenCode session');
     const key = sessionID && `thread:${sessionID}`;
     const saved = key && !rebuildHistory ? await this.storage.get(key) : undefined;
     if (saved && (saved.home !== this.home || saved.directory !== this.directory)) throw new Error('This Codex session belongs to another account or folder. Start a new session.');
+    const input = codexInput(options.prompt, !saved);
+    signal.throwIfAborted();
     const server = this.openServer({ home: this.home, cwd: this.directory });
     let threadID;
     let turnID;
@@ -231,7 +247,6 @@ export class CodexHarnessModel {
         ? await server.call('thread/resume', { threadId: saved.threadID, ...settings }, signal)
         : await server.call('thread/start', { ...settings, ephemeral: !primary }, signal);
       threadID = thread.thread.id;
-      if (key && !rebuildHistory) await this.storage.set(key, { threadID, home: this.home, directory: this.directory });
       server.onRequest = (method, params) => {
         turnActivity = true;
         return codexApproval(method, params, { sessionID, threadID, assertPermission: this.assertPermission, changes: tools.get(params.itemId)?.changes ?? [] });
@@ -276,9 +291,9 @@ export class CodexHarnessModel {
           else finish();
         } else if (method === 'error' && !params.willRetry) fail(new Error(params.error?.message ?? 'Codex failed'));
       };
-      const result = await server.call('turn/start', { threadId: threadID, model: this.modelId, input: codexInput(options.prompt, !saved), effort: options.providerOptions?.[this.provider]?.reasoningEffort ?? null }, signal);
+      const result = await server.call('turn/start', { threadId: threadID, model: this.modelId, input, effort: options.providerOptions?.[this.provider]?.reasoningEffort ?? null }, signal);
       turnID = result.turn.id;
-      if (key && rebuildHistory) await this.storage.set(key, { threadID, home: this.home, directory: this.directory });
+      if (key) await this.storage.set(key, { threadID, home: this.home, directory: this.directory });
       await Promise.race([completed, server.stopped.then((error) => { throw error; })]);
       signal.throwIfAborted();
       for (const id of text.keys()) emit({ type: 'text-end', id });

@@ -47,7 +47,7 @@ test('Codex transport rejects pending calls on abort and process exit', async ()
   client.close();
 });
 
-function modelFixture(events = [], { corruptThread } = {}) {
+function modelFixture(events = [], { corruptThread, turnStartError } = {}) {
   const calls = [];
   const store = new Map();
   const servers = [];
@@ -63,6 +63,7 @@ function modelFixture(events = [], { corruptThread } = {}) {
         calls.push([method, params]);
         if (method === 'thread/start' || method === 'thread/resume') return { thread: { id: params.threadId ?? 'thread-one' } };
         if (method === 'turn/start') {
+          if (turnStartError) throw turnStartError;
           if (!pending) setTimeout(() => {
             if (params.threadId === corruptThread) {
               server.onNotification('turn/completed', { threadId: params.threadId, turn: {
@@ -131,6 +132,51 @@ test('Codex sends both pasted images as inline base64 data URLs', async () => {
     { type: 'image', url: 'data:image/png;base64,AQID' },
     { type: 'image', url: 'data:image/jpeg;base64,BAUG' },
   ]);
+});
+
+test('Codex rejects oversized text before starting a native thread', async () => {
+  const f = modelFixture();
+  const options = f.options();
+  options.prompt[0].content = [
+    { type: 'text', text: 'x'.repeat(524288) },
+    { type: 'text', text: 'y'.repeat(524289) },
+  ];
+  const { stream } = await f.model().doStream(options);
+  await assert.rejects(Array.fromAsync(stream), /1,048,577 characters.*1,048,576.*workspace path/);
+  assert.equal(f.servers.length, 0);
+  assert.equal(f.store.size, 0);
+});
+
+test('Codex counts Unicode code points at the input limit', async () => {
+  const f = modelFixture();
+  const options = f.options();
+  const text = '\u{1F680}'.repeat(524288) + 'x'.repeat(524288);
+  options.prompt[0].content = [{ type: 'text', text }];
+  await Array.fromAsync((await f.model().doStream(options)).stream);
+  assert.equal(f.calls.find(([method]) => method === 'turn/start')[1].input[0].text, text);
+});
+
+test('Codex propagates terminal failures and interruptions without a success finish', async () => {
+  for (const [status, error] of [['failed', { message: 'Native turn failed' }], ['interrupted', undefined]]) {
+    const f = modelFixture([
+      ['error', { willRetry: true, error: { message: 'Retrying' } }],
+      ['turn/completed', { turn: { id: 'turn-one', status, error } }],
+    ]);
+    const parts = [];
+    await assert.rejects(f.model().run(f.options(), new AbortController().signal, (part) => parts.push(part)),
+      error ? { message: error.message } : { name: 'AbortError' });
+    assert.equal(parts.some((part) => part.type === 'finish'), false);
+    assert.equal(f.servers[0].closed, true);
+  }
+});
+
+test('Codex does not save a thread when turn/start fails before terminal events can fire', async () => {
+  const f = modelFixture([], { turnStartError: new Error('Turn rejected') });
+  const parts = [];
+  await assert.rejects(f.model().run(f.options(), new AbortController().signal, (part) => parts.push(part)), /Turn rejected/);
+  assert.equal(parts.some((part) => part.type === 'finish'), false);
+  assert.equal(f.store.size, 0);
+  assert.equal(f.servers[0].closed, true);
 });
 
 test('Codex recovers an existing chat whose saved thread contains malformed images', async () => {
