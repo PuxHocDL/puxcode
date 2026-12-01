@@ -8,7 +8,7 @@ Code with **[PuxCode](https://github.com/PuxHocDL/puxcode)** inside VS Code's Se
 - **Auto-start**: starts the local OpenCode web server (`127.0.0.1:4096`) and PuxCode's usage server (`127.0.0.1:4397`) in the background, already signed in.
 - **GitHub Copilot provider**: select the GitHub icon in the sidebar header and complete GitHub's device sign-in in the terminal. Then choose a GitHub Copilot model in PuxCode's model picker.
 - **Usage bar**: provider logos with quota rings at the bottom (GitHub Copilot, every Claude Code and Codex account, FreeLLMAPI, Antigravity). Click a logo for details, **Open** to start that account's agent, or **+** to sign in another account.
-- **Provider agents**: choose Claude Agent, Codex or GitHub Copilot from **Harness** in a new chat. `/claude`, `/codex` and `/copilot` select the same agents.
+- **Provider agents**: use `/claude`, `/codex` or `/copilot` in a new chat. With Copilot selected, the model picker shows models from the signed-in Copilot CLI account.
 
 ## Commands
 

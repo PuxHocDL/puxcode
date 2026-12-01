@@ -324,6 +324,49 @@ index 0000000..a1eaf04
 +  if (owner.id === "claude" && "account" in owner && owner.account !== (modelID.includes("/") ? modelID.split("/")[0] : "main")) return false
 +  return owner.id === "opencode" || !("providerID" in owner) || owner.providerID === providerID
 +}
+diff --git a/packages/app/src/providers/models/select-dialog.tsx b/packages/app/src/providers/models/select-dialog.tsx
+index 73feba5..30793b0 100644
+--- a/packages/app/src/providers/models/select-dialog.tsx
++++ b/packages/app/src/providers/models/select-dialog.tsx
+@@ -477,16 +477,19 @@ function createModelSelectorController(input: {
+   onSelect: () => void
+ }) {
+   const model = input.model ?? useLocal().model
++  const inProvider = (item: ModelItem) => {
++    // Models from the Copilot proxy can have the same names as models in the native harness.
++    const provider = input.provider() ?? (model.current()?.provider.id === "copilot-agent" ? "copilot-agent" : undefined)
++    return !provider || item.provider.id === provider
++  }
++  const catalog = () => model.list().filter(inProvider)
+
+   const allModels = createMemo(() =>
+-    model
+-      .list()
+-      .filter((item) => model.visible({ modelID: item.id, providerID: item.provider.id }))
+-      .filter((item) => (input.provider() ? item.provider.id === input.provider() : true)),
++    catalog().filter((item) => model.visible({ modelID: item.id, providerID: item.provider.id })),
+   )
+
+   return {
+-    all: () => model.list().filter((item) => (input.provider() ? item.provider.id === input.provider() : true)),
++    all: catalog,
+     models: (search: string) => {
+       const query = search.trim()
+
+@@ -517,11 +520,8 @@ function createModelSelectorController(input: {
+       input.onSelect()
+     },
+     variant: (item: ModelItem) => model.variant.current({ providerID: item.provider.id, modelID: item.id }),
+-    favorites: () => model.favorite.list().filter((item) => !input.provider() || item.provider.id === input.provider()),
+-    recent: () =>
+-      model
+-        .recent()
+-        .flatMap((item) => (item && (!input.provider() || item.provider.id === input.provider()) ? [item] : [])),
++    favorites: () => model.favorite.list().filter(inProvider),
++    recent: () => model.recent().flatMap((item) => (item && inProvider(item) ? [item] : [])),
+     toggleFavorite: (item: ModelItem) => model.favorite.toggle({ providerID: item.provider.id, modelID: item.id }),
+   }
+ }
 diff --git a/packages/app/src/providers/models/selection.tsx b/packages/app/src/providers/models/selection.tsx
 index 93591a5..ab0dc3b 100644
 --- a/packages/app/src/providers/models/selection.tsx

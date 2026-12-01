@@ -120,7 +120,7 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | GitHub Copilot | copilot-proxy on `:4399`, `.\puxcode -CopilotAuth` | plan and quota, one chip per account |
 | Antigravity | `opencode-antigravity-auth`, `opencode auth login google` | quota per account |
 | API-key accounts | `puxcode-accounts.json` | OpenRouter credit; others connected |
-| Codex (ChatGPT plan) | **OpenAI** in the model picker or **Codex** in the harness selector | 5-hour and weekly windows, reset times |
+| Codex (ChatGPT plan) | **OpenAI** in the model picker or `/codex` for the native harness | 5-hour and weekly windows, reset times |
 
 **FreeLLMAPI** needs no account beyond its dashboard. **Copilot**, **Antigravity** and **Codex** sign in with your own accounts. The usage bar (Ctrl+Alt+U) refreshes every 30 seconds.
 
@@ -129,7 +129,7 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | Command | What it does |
 |---|---|
 | **Add folder** pill, `/folder` | Start a session in any folder |
-| Harness selector | Choose OpenCode, Codex, Claude Agent or GitHub Copilot for a new chat |
+| `/opencode`, `/codex`, `/claude`, `/copilot` | Choose a harness for a new chat |
 | **Partner** pill, `/partner` | Choose the Pokémon that answers beside you, or a random one; its menu also Mega Evolves, Dynamaxes or reverts it |
 | `/mega`, `/dynamax` | Mega Evolve the partner, or Dynamax/Gigantamax it for three turns (run again to revert) |
 | **FreeLLMAPI** pill, `/quota`, Ctrl+Alt+Q | Show or hide FreeLLMAPI's dashboard beside the chat |
@@ -172,7 +172,7 @@ Every `.\puxcode` run sets these up; there is nothing to do by hand.
 
 **Installation.** The launcher sets up missing agents. Set `PUXCODE_NO_AGENT_INSTALL=1` to set up only the agents you already have.
 
-**GitHub Copilot harness.** Choose **GitHub Copilot CLI** under **Add account**, run `.\puxcode -CopilotHarnessLogin`, or choose **PuxCode: Sign in to GitHub Copilot Harness** in VS Code. Setup verifies that the signed-in account can access Copilot models. The **CLI** item in the usage bar shows the active account and its quota when available. Restart PuxCode after first-time setup. In VS Code, run **PuxCode: Stop Background Services**, wait for it to finish, then run **PuxCode: Reload**. Open a new chat and choose **GitHub Copilot** in **Harness** or enter `/copilot`. Use the chat's model picker to choose a model available to your Copilot account, or leave it on **Auto**. Copilot asks for tool approval in the chat.
+**GitHub Copilot harness.** Choose **GitHub Copilot CLI** under **Add account**, run `.\puxcode -CopilotHarnessLogin`, or choose **PuxCode: Sign in to GitHub Copilot Harness** in VS Code. Setup verifies that the signed-in account can access Copilot models. The **CLI** item in the usage bar shows the active account and its quota when available. Restart PuxCode after first-time setup. In VS Code, run **PuxCode: Stop Background Services**, wait for it to finish, then run **PuxCode: Reload**. Enter `/copilot` in a new chat. The model picker shows **Auto** and the models available to your Copilot CLI account. Use `/opencode` in a new chat to select an OpenCode provider such as Copilot Proxy. Copilot asks for tool approval in the chat.
 
 **More than one account.** The **+** at the end of the usage bar (or **Add account** in a provider's details) signs in another account:
 
@@ -213,7 +213,7 @@ Each account gets its own logo in the usage bar (a small letter marks which). **
 
 Everything listens on your machine only. OpenCode's configuration lives in `%USERPROFILE%\.config\opencode\`. puxcode only **adds** to it (MCP servers, commands, skills) and never removes your own settings; `AGENTS.md` is created only when you have none.
 
-**VS Code.** The [PuxCode extension](https://marketplace.visualstudio.com/items?itemName=puxpux.puxcode) (`vscode-extension/`) puts PuxCode in VS Code's Secondary Side Bar (`Ctrl+Alt+P`), with the usage bar, the Harness pill and the provider agents. It runs this clone's code, so pulling the repo updates it. Build it with `npx @vscode/vsce package` inside that folder; pushing a `v*.*.*` tag publishes it.
+**VS Code.** The [PuxCode extension](https://marketplace.visualstudio.com/items?itemName=puxpux.puxcode) (`vscode-extension/`) puts PuxCode in VS Code's Secondary Side Bar (`Ctrl+Alt+P`), with the usage bar and provider agents. It runs this clone's code, so pulling the repo updates it. Build it with `npx @vscode/vsce package` inside that folder; pushing a `v*.*.*` tag publishes it.
 
 ## Troubleshooting
 
@@ -225,7 +225,7 @@ Everything listens on your machine only. OpenCode's configuration lives in `%USE
 | The FreeLLMAPI tab asks you to sign in | It keeps its own sign-in, separate from a browser tab. Sign in once with your FreeLLMAPI account. |
 | The FreeLLMAPI tab is blank | FreeLLMAPI is not running. Start PuxCode again. |
 | "Invalid API key" in a chat | OpenCode holds an old FreeLLMAPI key. Starting PuxCode fixes it (`tools\sync-opencode-credential.mjs`). |
-| Codex or Claude Agent is missing from the harness selector | Sign in to the agent and restart PuxCode. |
+| `/codex` or `/claude` cannot find a model | Sign in to the agent and restart PuxCode. |
 | The loading screen shows an error | Click **Open log**, or read `.deps\puxcode.log` and `.deps\freellmapi.log`. |
 
 ## Uninstall
