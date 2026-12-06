@@ -325,7 +325,7 @@ index 0000000..a1eaf04
 +  return owner.id === "opencode" || !("providerID" in owner) || owner.providerID === providerID
 +}
 diff --git a/packages/app/src/providers/models/select-dialog.tsx b/packages/app/src/providers/models/select-dialog.tsx
-index 73feba5..3ce8ebc 100644
+index 73feba5..a1d0b5c 100644
 --- a/packages/app/src/providers/models/select-dialog.tsx
 +++ b/packages/app/src/providers/models/select-dialog.tsx
 @@ -13,6 +13,7 @@ import {
@@ -336,7 +336,7 @@ index 73feba5..3ce8ebc 100644
  } from "solid-js"
  import { createStore } from "solid-js/store"
  import { useLocal, type ModelSelection } from "@/providers/models/selection"
-@@ -27,6 +28,7 @@ import { IconButton } from "@opencode/ui/icon-button"
+@@ -27,13 +28,12 @@ import { IconButton } from "@opencode/ui/icon-button"
  import { Keybind } from "@opencode/ui/keybind"
  import { MenuScroll } from "@opencode/ui/menu-scroll"
  import { SearchHighlight, SearchList, type SearchListHandle, type SearchListRow } from "@opencode/ui/search-list"
@@ -344,7 +344,14 @@ index 73feba5..3ce8ebc 100644
  import { Tooltip } from "@opencode/ui/tooltip"
  import { TextInput } from "@opencode/ui/text-input"
  import { ModelTooltip } from "./tooltip"
-@@ -56,7 +58,9 @@ import {
+ import { ModelDetails } from "./details"
+ import { useLanguage } from "@/runtime/i18n/language"
+-import { ExternalLink } from "@/runtime/platform/external-link"
+-import { useData } from "@/runtime/server/current"
+ import { useWorkspaceLocation } from "@/workspaces/location"
+ import { createModelUsage, ModelUsageTag } from "@/usage/model"
+ import {
+@@ -56,12 +56,13 @@ import {
  } from "./select-dialog-machine"
  import { formatKeybindParts, matchKeybind, parseKeybind } from "@/shell/commands/command"
  import { createEventListener } from "@solid-primitives/event-listener"
@@ -354,7 +361,63 @@ index 73feba5..3ce8ebc 100644
  import { SettingsList } from "@/settings/list"
  import {
    CONSOLE_GROUP_KEY,
-@@ -477,16 +481,21 @@ function createModelSelectorController(input: {
+   consoleModelGroup,
+-  ProviderModelIcon,
+   ProviderModelSections,
+ } from "@/providers/models/provider-group"
+ import { consoleProviderName } from "@/providers/catalog/console"
+@@ -316,14 +317,6 @@ export function ModelSelectorDrawer(props: {
+   const dialog = useDialog()
+   const location = useWorkspaceLocation()
+ 
+-  const controller = createModelSelectorController({
+-    model: props.model,
+-    provider: () => props.provider,
+-    onSelect: () => props.onClose?.(),
+-  })
+-
+-  const chatgptPlan = createChatgptPlan(controller.current)
+-
+   const manage = async () => {
+     const { DialogManageModels } = await import("./manage")
+     void dialog.show(() => <DialogManageModels />)
+@@ -341,7 +334,6 @@ export function ModelSelectorDrawer(props: {
+       model={props.model}
+       provider={props.provider}
+       onConnect={connect}
+-      chatgptPlan={chatgptPlan()}
+       onClose={() => props.onClose?.()}
+     />
+   )
+@@ -351,7 +343,6 @@ function ModelDrawer(props: {
+   trigger: ModelSelectorTrigger
+   model?: ModelState
+   provider?: string
+-  chatgptPlan?: boolean
+   onClose: () => void
+   onManage: () => void
+   onConnect?: () => void
+@@ -449,19 +440,6 @@ function ModelDrawer(props: {
+                     {language.t("command.provider.connect")}
+                   </Button>
+                 </Show>
+-                <Show when={props.chatgptPlan}>
+-                  <div class="flex min-h-10 items-center gap-2 border-t border-v2-border-border-muted px-3 py-2 text-[13px] leading-5 text-v2-text-text-base">
+-                    <ProviderModelIcon provider={{ id: "openai", name: "OpenAI" }} class="shrink-0" />
+-                    <span class="min-w-0 flex-1 truncate">{language.t("dialog.model.chatgptPlan")}</span>
+-                    <ExternalLink
+-                      href="https://chatgpt.com/settings/usage"
+-                      class="flex shrink-0 items-center gap-1 rounded-sm text-v2-text-text-muted no-underline hover:text-v2-text-text-base focus-visible:outline focus-visible:outline-2"
+-                    >
+-                      {language.t("dialog.model.chatgptManageUsage")}
+-                      <Icon name="arrow-up-right" size="small" />
+-                    </ExternalLink>
+-                  </div>
+-                </Show>
+               </div>
+             </div>
+           </MobilePanelDrawer>
+@@ -477,16 +455,21 @@ function createModelSelectorController(input: {
    onSelect: () => void
  }) {
    const model = input.model ?? useLocal().model
@@ -381,7 +444,7 @@ index 73feba5..3ce8ebc 100644
      models: (search: string) => {
        const query = search.trim()
  
-@@ -511,17 +520,25 @@ function createModelSelectorController(input: {
+@@ -511,17 +494,25 @@ function createModelSelectorController(input: {
        return value ? modelKey(value) : undefined
      },
      select: (item: ModelItem, variant?: string | null) => {
@@ -413,17 +476,59 @@ index 73feba5..3ce8ebc 100644
      toggleFavorite: (item: ModelItem) => model.favorite.toggle({ providerID: item.provider.id, modelID: item.id }),
    }
  }
-@@ -627,6 +644,9 @@ function ChatgptPlanFooter() {
-   )
- }
+@@ -591,41 +582,8 @@ const round = (value: number) => Math.round(value * 1000) / 1000
  
+ type ModelRow = { id: string; item: ModelItem; group: ModelGroup }
+ 
+-function createChatgptPlan(current: () => string | undefined) {
+-  const data = useData()
+-  const location = useWorkspaceLocation()
+-
+-  return () => {
+-    if (!current()?.startsWith("openai:")) return false
+-
+-    const connection = data.location.integration
+-      .list(location().ref)
+-      ?.find((integration) => integration.id === "openai")?.connections[0]
+-
+-    return connection?.type === "credential" && connection.method === "oauth"
+-  }
+-}
+-
+-function ChatgptPlanFooter() {
+-  const language = useLanguage()
+-
+-  return (
+-    <>
+-      <div class="h-px bg-v2-border-border-muted" />
+-      <div class="flex min-h-10 items-center gap-2 px-3 py-2 text-[13px] leading-5 text-v2-text-text-base">
+-        <ProviderModelIcon provider={{ id: "openai", name: "OpenAI" }} class="shrink-0" />
+-        <span class="min-w-0 flex-1 truncate">{language.t("dialog.model.chatgptPlan")}</span>
+-        <ExternalLink
+-          href="https://chatgpt.com/settings/usage"
+-          class="flex shrink-0 items-center gap-1 rounded-sm text-v2-text-text-muted no-underline hover:text-v2-text-text-base focus-visible:outline focus-visible:outline-2"
+-        >
+-          {language.t("dialog.model.chatgptManageUsage")}
+-          <Icon name="arrow-up-right" size="small" />
+-        </ExternalLink>
+-      </div>
+-    </>
+-  )
+-}
 +// The tab the dialog last showed, so it opens on the subscription the user was choosing from.
 +let lastFamily: ModelFamily | "all" = "all"
-+
+ 
  export function DialogSelectModel(props: { provider?: string; model?: ModelState }) {
    const dialog = useDialog()
-   const language = useLanguage()
-@@ -651,15 +671,26 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -638,7 +596,6 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+   })
+ 
+   const labels = createProviderLabels(controller.all)
+-  const chatgptPlan = createChatgptPlan(controller.current)
+   const usage = createModelUsage({ refresh: true })
+ 
+   // `navigated`: the arrows have moved through the results since the query last changed.
+@@ -651,15 +608,26 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
    let timer: ReturnType<typeof setTimeout> | undefined
    let pointer: { x: number; y: number } | undefined
  
@@ -453,7 +558,7 @@ index 73feba5..3ce8ebc 100644
        titles: { favorite: language.t("dialog.model.favorites"), recent: language.t("dialog.model.recent") },
      })
    })
-@@ -690,6 +721,15 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -690,6 +658,15 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
      dispatch({ type: "keyboard", id: list?.active()?.id, repeat: false })
    }
  
@@ -469,7 +574,7 @@ index 73feba5..3ce8ebc 100644
    // The row moves between Favorites and its group under the same key. From the keys, the highlight and its flyout
    // follow it; from a click, the flyout would be left beside nothing.
    const toggleFavorite = (item: ModelItem, input: "keyboard" | "pointer") => {
-@@ -1083,31 +1123,70 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -1083,31 +1060,70 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
              query={query.search}
              onQuery={setSearch}
              placeholder={language.t("dialog.model.search.placeholder")}
@@ -565,6 +670,16 @@ index 73feba5..3ce8ebc 100644
              items={rows()}
              key={(row) => row.id}
              section={(row) => row.group.category}
+@@ -1126,9 +1142,6 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+             {(row, attrs) => <Row model={row()} attrs={attrs} />}
+           </SearchList>
+         </div>
+-        <Show when={chatgptPlan()}>
+-          <ChatgptPlanFooter />
+-        </Show>
+       </DialogBody>
+       <Show when={flyoutItem()}>
+         {(item) => (
 diff --git a/packages/app/src/providers/models/selection.tsx b/packages/app/src/providers/models/selection.tsx
 index 93591a5..8678ca0 100644
 --- a/packages/app/src/providers/models/selection.tsx
@@ -10869,74 +10984,6 @@ index ebd303a..5b0438e 100644
    it.effect("completes code OAuth once and stores the credential", () =>
      Effect.gen(function* () {
        const integrations = yield* Integration.Service
-diff --git a/packages/gui-plugins/src/usage/bar.test.ts b/packages/gui-plugins/src/usage/bar.test.ts
-new file mode 100644
-index 0000000..7ee1c97
---- /dev/null
-+++ b/packages/gui-plugins/src/usage/bar.test.ts
-@@ -0,0 +1,24 @@
-+import { expect, test } from "bun:test"
-+import type { CredentialEntry } from "@opencode/client/promise"
-+import { settingsAccount } from "./bar"
-+
-+const credential = (id: string, integrationID: string, value: CredentialEntry["value"], active = true) =>
-+  ({ id, integrationID, label: id, active, value }) as CredentialEntry
-+
-+const credentials = [
-+  credential("main", "claude-agent", { type: "external", methodID: "claude-login" }),
-+  credential("added", "claude-agent", { type: "key", key: "claude-config:C:\\Users\\me\\.claude-accounts\\work" }, false),
-+  credential("chatgpt", "openai", { type: "oauth", methodID: "chatgpt-browser", access: "a", refresh: "r", expires: 1 }),
-+]
-+
-+// The usage bar lists each Claude Code folder it finds; only those connected in Settings are accounts to show.
-+test.each([
-+  { bar: "claude", account: "main" },
-+  { bar: "claude:work", account: "added" },
-+  { bar: "claude:signed-in-twice", account: undefined },
-+  { bar: "codex", account: "chatgpt" },
-+  { bar: "codex:cli-only", account: undefined },
-+  { bar: "freellmapi", account: undefined },
-+])("the $bar bar reads Settings account $account", (row) => {
-+  expect(settingsAccount(row.bar, credentials)?.id).toBe(row.account)
-+})
-diff --git a/packages/app/e2e/utils/mock-api.ts b/packages/app/e2e/utils/mock-api.ts
-index 914ed5c..23d8db9 100644
---- a/packages/app/e2e/utils/mock-api.ts
-+++ b/packages/app/e2e/utils/mock-api.ts
-@@ -188,6 +188,7 @@ const Group = HttpApiGroup.make("mock")
-       success: NoContent,
-     }),
-   )
-+  .add(HttpApiEndpoint.get("credentialList", "/api/credential", { success: Json }))
-   .add(
-     HttpApiEndpoint.delete("credentialRemove", "/api/credential/:credentialID", {
-       params: { credentialID: Schema.String },
-diff --git a/packages/app/e2e/utils/mock-server.ts b/packages/app/e2e/utils/mock-server.ts
-index 6b06efc..7156376 100644
---- a/packages/app/e2e/utils/mock-server.ts
-+++ b/packages/app/e2e/utils/mock-server.ts
-@@ -903,6 +903,8 @@ function mockHandlers(
-             Effect.andThen(noContent),
-           ),
-         credentialRemove: () => noContent,
-+        // The usage bar names each account by its stored credential; these fixtures store none.
-+        credentialList: () => Effect.succeed({ data: [] }),
-         command: (ctx) =>
-           Effect.sync(() => ({
-             location: location(config, requestDirectory(config, ctx.request)),
-diff --git a/packages/ui/src/feedback/toast/toast.css b/packages/ui/src/feedback/toast/toast.css
-index a652575..f803155 100644
---- a/packages/ui/src/feedback/toast/toast.css
-+++ b/packages/ui/src/feedback/toast/toast.css
-@@ -1,3 +1,8 @@
-+/* Sonner's stylesheet gives [data-sonner-toaster] a literal system font; toasts take the UI font like the rest. */
-+.toast-v2-region[data-sonner-toaster] {
-+  font-family: var(--font-family-sans);
-+}
-+
- .toast-v2-region {
-   z-index: 1000;
-   max-width: min(320px, calc(100vw - 64px));
 diff --git a/packages/core/src/plugin/provider/openai.ts b/packages/core/src/plugin/provider/openai.ts
 index 5a663ac..f0ef59a 100644
 --- a/packages/core/src/plugin/provider/openai.ts
@@ -10981,3 +11028,71 @@ index 5a663ac..f0ef59a 100644
  function claim(token: string) {
    const part = token.split(".")[1]
    if (!part) return
+diff --git a/packages/gui-plugins/src/usage/bar.test.ts b/packages/gui-plugins/src/usage/bar.test.ts
+new file mode 100644
+index 0000000..7ee1c97
+--- /dev/null
++++ b/packages/gui-plugins/src/usage/bar.test.ts
+@@ -0,0 +1,24 @@
++import { expect, test } from "bun:test"
++import type { CredentialEntry } from "@opencode/client/promise"
++import { settingsAccount } from "./bar"
++
++const credential = (id: string, integrationID: string, value: CredentialEntry["value"], active = true) =>
++  ({ id, integrationID, label: id, active, value }) as CredentialEntry
++
++const credentials = [
++  credential("main", "claude-agent", { type: "external", methodID: "claude-login" }),
++  credential("added", "claude-agent", { type: "key", key: "claude-config:C:\\Users\\me\\.claude-accounts\\work" }, false),
++  credential("chatgpt", "openai", { type: "oauth", methodID: "chatgpt-browser", access: "a", refresh: "r", expires: 1 }),
++]
++
++// The usage bar lists each Claude Code folder it finds; only those connected in Settings are accounts to show.
++test.each([
++  { bar: "claude", account: "main" },
++  { bar: "claude:work", account: "added" },
++  { bar: "claude:signed-in-twice", account: undefined },
++  { bar: "codex", account: "chatgpt" },
++  { bar: "codex:cli-only", account: undefined },
++  { bar: "freellmapi", account: undefined },
++])("the $bar bar reads Settings account $account", (row) => {
++  expect(settingsAccount(row.bar, credentials)?.id).toBe(row.account)
++})
+diff --git a/packages/ui/src/feedback/toast/toast.css b/packages/ui/src/feedback/toast/toast.css
+index a652575..f803155 100644
+--- a/packages/ui/src/feedback/toast/toast.css
++++ b/packages/ui/src/feedback/toast/toast.css
+@@ -1,3 +1,8 @@
++/* Sonner's stylesheet gives [data-sonner-toaster] a literal system font; toasts take the UI font like the rest. */
++.toast-v2-region[data-sonner-toaster] {
++  font-family: var(--font-family-sans);
++}
++
+ .toast-v2-region {
+   z-index: 1000;
+   max-width: min(320px, calc(100vw - 64px));
+diff --git a/packages/app/e2e/utils/mock-api.ts b/packages/app/e2e/utils/mock-api.ts
+index 914ed5c..23d8db9 100644
+--- a/packages/app/e2e/utils/mock-api.ts
++++ b/packages/app/e2e/utils/mock-api.ts
+@@ -188,6 +188,7 @@ const Group = HttpApiGroup.make("mock")
+       success: NoContent,
+     }),
+   )
++  .add(HttpApiEndpoint.get("credentialList", "/api/credential", { success: Json }))
+   .add(
+     HttpApiEndpoint.delete("credentialRemove", "/api/credential/:credentialID", {
+       params: { credentialID: Schema.String },
+diff --git a/packages/app/e2e/utils/mock-server.ts b/packages/app/e2e/utils/mock-server.ts
+index 6b06efc..7156376 100644
+--- a/packages/app/e2e/utils/mock-server.ts
++++ b/packages/app/e2e/utils/mock-server.ts
+@@ -903,6 +903,8 @@ function mockHandlers(
+             Effect.andThen(noContent),
+           ),
+         credentialRemove: () => noContent,
++        // The usage bar names each account by its stored credential; these fixtures store none.
++        credentialList: () => Effect.succeed({ data: [] }),
+         command: (ctx) =>
+           Effect.sync(() => ({
+             location: location(config, requestDirectory(config, ctx.request)),
