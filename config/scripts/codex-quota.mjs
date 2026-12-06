@@ -7,7 +7,7 @@
 // 3 minutes in codex-quota-cache.json and dropped when it signs in again, so the usage bar's 30 s poll does not
 // start Codex every time.
 //
-// Output: { installed, accounts: [{ account: null | name, signedIn, email?, plan?,
+// Output: { installed, pending (PuxCode's service did not answer yet), accounts: [{ account: null | name, signedIn, email?, plan?,
 //           windows: [{ label, usedPercent, resetsAt }], resetCredits, error? }] }
 
 import fs from 'node:fs';
@@ -62,7 +62,7 @@ const accounts = [
 ];
 fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
 fs.writeFileSync(cacheFile, JSON.stringify({ homes: cache }));
-print({ installed: Boolean(exe) || accounts.length > 0, accounts });
+print({ installed: Boolean(exe) || accounts.length > 0, pending: signedIn === null, accounts });
 
 // PuxCode's ChatGPT sign-ins, read through the desktop app's own service, each with its usage from ChatGPT.
 async function puxcodeAccounts() {

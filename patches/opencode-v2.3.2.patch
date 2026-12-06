@@ -916,7 +916,7 @@ index 93591a5..8678ca0 100644
 +> &
 +  Partial<Pick<ReturnType<typeof useLocal>["model"], "trackSessionCommit" | "preview" | "all" | "fits">>
 diff --git a/packages/app/src/runtime/i18n/en.ts b/packages/app/src/runtime/i18n/en.ts
-index 0921724..b9d3267 100644
+index 0921724..14a9b22 100644
 --- a/packages/app/src/runtime/i18n/en.ts
 +++ b/packages/app/src/runtime/i18n/en.ts
 @@ -166,6 +166,15 @@ export const dict = {
@@ -943,7 +943,7 @@ index 0921724..b9d3267 100644
    "session.new.project.add": "Add project",
    "project.start.reconnect": "Reconnect",
    "session.new.project.trigger.tooltip": "Choose project",
-@@ -976,6 +986,20 @@ export const dict = {
+@@ -976,6 +986,21 @@ export const dict = {
    "settings.about.notices.crates.appliesTo": "Applies to {{names}}",
    "settings.about.tagline": "AI can’t build great software, without you",
    "settings.about.copyright": "© Anomaly Innovations, Inc.",
@@ -960,11 +960,12 @@ index 0921724..b9d3267 100644
 +  "settings.about.pux.row.skills": "Skills",
 +  "settings.about.pux.row.sprites": "Sprites",
 +  "settings.about.pux.row.font": "Pixel font",
++  "settings.about.pux.row.licenses": "Licenses",
 +  "settings.about.pux.pokemon": "Pokémon and its characters are trademarks of Nintendo, Creatures and GAME FREAK. PuxCode is an unofficial fan project, not affiliated with them.",
    "settings.preferences.description": "Customize preferences and theme and default behavior",
    "settings.helpFeedback": "Help & feedback",
    "settings.appearance.description": "Customize theme and fonts",
-@@ -1202,6 +1226,7 @@ export const dict = {
+@@ -1202,6 +1227,7 @@ export const dict = {
    "sound.option.yup03": "Yup 03",
    "sound.option.yup04": "Yup 04",
    "sound.option.yup05": "Yup 05",
@@ -972,7 +973,7 @@ index 0921724..b9d3267 100644
    "sound.option.yup06": "Yup 06",
  
    "settings.general.notifications.agent.title": "Agent",
-@@ -1249,6 +1274,13 @@ export const dict = {
+@@ -1249,6 +1275,13 @@ export const dict = {
    "settings.providers.section.connected": "Connected providers",
    "settings.providers.connected.empty": "No connected providers",
    "settings.providers.connected.environmentDescription": "Connected from your environment variables",
@@ -986,7 +987,7 @@ index 0921724..b9d3267 100644
    "settings.providers.account.manage": "Manage {{provider}} accounts",
    "settings.providers.account.group": "Accounts",
    "settings.providers.account.add": "Add account",
-@@ -1276,6 +1308,7 @@ export const dict = {
+@@ -1276,6 +1309,7 @@ export const dict = {
    "settings.providers.tag.custom": "Custom",
    "settings.providers.tag.account": "Account",
    "settings.providers.tag.other": "Other",
@@ -6921,10 +6922,10 @@ index 0000000..3edf7e2
 +}
 diff --git a/packages/gui-plugins/src/usage/collect.ts b/packages/gui-plugins/src/usage/collect.ts
 new file mode 100644
-index 0000000..5eef796
+index 0000000..a79bbd1
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/collect.ts
-@@ -0,0 +1,961 @@
+@@ -0,0 +1,963 @@
 +import { execFile } from "node:child_process"
 +import fs from "node:fs"
 +import os from "node:os"
@@ -7527,7 +7528,8 @@ index 0000000..5eef796
 +  error?: string
 +}
 +
-+type CodexQuota = { installed: boolean; accounts: CodexAccount[] }
++/** pending: PuxCode's service did not answer yet, so its ChatGPT sign-ins are missing from accounts. */
++type CodexQuota = { installed: boolean; pending?: boolean; accounts: CodexAccount[] }
 +
 +// The script asks Codex's own app-server (the protocol the Codex app uses) and caches its answer for 3 minutes.
 +function readCodexQuota(scriptsDir: string): Promise<CodexQuota | undefined> {
@@ -7884,14 +7886,15 @@ index 0000000..5eef796
 +  return {
 +    updatedAt: Date.now(),
 +    providers: items,
++    pending: codex?.pending === true,
 +  }
 +}
 diff --git a/packages/gui-plugins/src/usage/contract.ts b/packages/gui-plugins/src/usage/contract.ts
 new file mode 100644
-index 0000000..ece07d9
+index 0000000..2f5136f
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/contract.ts
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,48 @@
 +import { Schema } from "effect"
 +import { Ipc } from "@opencode/plugin/gui"
 +
@@ -7923,6 +7926,8 @@ index 0000000..ece07d9
 +export const ProviderUsageState = Schema.Struct({
 +  updatedAt: Schema.Number,
 +  providers: Schema.Array(ProviderUsageItem),
++  /** True when a source could not be asked yet (PuxCode's service starts after the first collection), so some bars are missing. */
++  pending: Schema.optional(Schema.Boolean),
 +})
 +
 +export type ProviderUsageState = typeof ProviderUsageState.Type
@@ -7999,19 +8004,27 @@ index 0000000..71f2019
 +})
 diff --git a/packages/gui-plugins/src/usage/main.ts b/packages/gui-plugins/src/usage/main.ts
 new file mode 100644
-index 0000000..81304f5
+index 0000000..cd1ca7d
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/main.ts
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,59 @@
 +import type { Plugin } from "@opencode/plugin/gui/main"
 +import { collectAllProviders } from "./collect"
 +import { ProviderUsage, type ProviderUsageState } from "./contract"
 +
 +const POLL_INTERVAL_MS = 30_000
 +
++// At startup PuxCode's service is not up yet, so the first collections miss its sign-ins (Codex through ChatGPT). For
++// up to this long such a partial collection is not shown: the bar keeps its placeholders and collects again soon.
++const STARTUP_WAIT_MS = 90_000
++
++const STARTUP_RETRY_MS = 3_000
++
 +const setup: Plugin.MainSetup = (ctx) => {
 +  let current: ProviderUsageState = { updatedAt: 0, providers: [] }
 +  let inFlight: Promise<void> | undefined
++  let retry: ReturnType<typeof setTimeout> | undefined
++  const started = Date.now()
 +
 +  const provider = ctx.provide(ProviderUsage, {
 +    state: () => current,
@@ -8024,6 +8037,14 @@ index 0000000..81304f5
 +    if (inFlight) return inFlight
 +    inFlight = collectAllProviders()
 +      .then((next) => {
++        if (next.pending && current.updatedAt === 0 && Date.now() - started < STARTUP_WAIT_MS) {
++          clearTimeout(retry)
++
++          retry = setTimeout(() => void poll(), STARTUP_RETRY_MS)
++
++          return
++        }
++
 +        current = next
 +        provider.changed()
 +      })
@@ -8039,7 +8060,10 @@ index 0000000..81304f5
 +
 +  void poll()
 +  const timer = setInterval(() => void poll(), POLL_INTERVAL_MS)
-+  ctx.onCleanup(() => clearInterval(timer))
++  ctx.onCleanup(() => {
++    clearInterval(timer)
++    clearTimeout(retry)
++  })
 +}
 +
 +export default setup
@@ -8902,7 +8926,7 @@ index 0000000..de57c68
 +export default setup
 diff --git a/packages/gui-plugins/src/workflow/panel.tsx b/packages/gui-plugins/src/workflow/panel.tsx
 new file mode 100644
-index 0000000..c87e145
+index 0000000..5ee2f6d
 --- /dev/null
 +++ b/packages/gui-plugins/src/workflow/panel.tsx
 @@ -0,0 +1,386 @@
@@ -9107,14 +9131,14 @@ index 0000000..c87e145
 +        <div class="flex items-center gap-1.5">
 +          <Button
 +            size="small"
-+            variant={tab() === "tokens" ? "secondary" : "ghost"}
++            variant={tab() === "tokens" ? "neutral" : "ghost"}
 +            onClick={() => setTab("tokens")}
 +          >
 +            {ctx.t("tab.tokens")}
 +          </Button>
 +          <Button
 +            size="small"
-+            variant={tab() === "flow" ? "secondary" : "ghost"}
++            variant={tab() === "flow" ? "neutral" : "ghost"}
 +            onClick={() => setTab("flow")}
 +          >
 +            {ctx.t("tab.flow")} ({props.state.totalSteps})
@@ -9294,10 +9318,10 @@ index 0000000..c87e145
 +}
 diff --git a/packages/gui-plugins/src/workflow/renderer.tsx b/packages/gui-plugins/src/workflow/renderer.tsx
 new file mode 100644
-index 0000000..645395d
+index 0000000..8e5c063
 --- /dev/null
 +++ b/packages/gui-plugins/src/workflow/renderer.tsx
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,137 @@
 +import { createMemo } from "solid-js"
 +import {
 +  Command,
@@ -9336,7 +9360,8 @@ index 0000000..645395d
 +  const state = createMemo<WorkflowState>(() => {
 +    const live = ipc()
 +
-+    return live.status === "active" ? live.value.state() : EMPTY_STATE
++    // Main has no snapshot until its first collection, so the panel starts empty.
++    return live.status === "active" ? (live.value.state() ?? EMPTY_STATE) : EMPTY_STATE
 +  })
 +
 +  const refresh = () => {
@@ -9665,7 +9690,7 @@ index 0000000..cb2e2c1
 +  }
 +}
 diff --git a/packages/app/src/runtime/i18n/vi.ts b/packages/app/src/runtime/i18n/vi.ts
-index 6e6a686..7139a35 100644
+index 6e6a686..3d6e9c1 100644
 --- a/packages/app/src/runtime/i18n/vi.ts
 +++ b/packages/app/src/runtime/i18n/vi.ts
 @@ -532,11 +532,19 @@ export const dict = {
@@ -9688,7 +9713,7 @@ index 6e6a686..7139a35 100644
    "settings.models.title": "Mô hình",
    "settings.models.description": "Cài đặt mô hình sẽ được cấu hình ở đây.",
    "settings.permissions.tool.read.title": "Đọc",
-@@ -684,7 +692,21 @@ export const dict = {
+@@ -684,7 +692,22 @@ export const dict = {
    "settings.about.trademark": "OpenCode là nhãn hiệu đã đăng ký của Anomaly Innovations, Inc.",
    "settings.about.typeset": "Bộ sắp chữ trong Inter và IBM Plex Mono",
    "settings.about.tagline": "AI không thể xây dựng phần mềm tuyệt vời nếu không có bạn",
@@ -9707,11 +9732,12 @@ index 6e6a686..7139a35 100644
 +  "settings.about.pux.row.skills": "Skill",
 +  "settings.about.pux.row.sprites": "Sprite",
 +  "settings.about.pux.row.font": "Font pixel",
++  "settings.about.pux.row.licenses": "Giấy phép",
 +  "settings.about.pux.pokemon": "Pokémon và các nhân vật là nhãn hiệu của Nintendo, Creatures và GAME FREAK. PuxCode là dự án fan không chính thức, không liên kết với họ.",
    "project.settings.title": "Chỉnh sửa dự án",
    "settings.timeline.title": "Dòng thời gian",
    "settings.timeline.detail": "Chi tiết dòng thời gian",
-@@ -906,6 +928,15 @@ export const dict = {
+@@ -906,6 +929,15 @@ export const dict = {
    "dialog.model.chatgptManageUsage": "Quản lý mức sử dụng",
    "dialog.model.favorites": "Yêu thích",
    "dialog.model.recent": "Gần đây",
@@ -10655,10 +10681,10 @@ index 0000000..d45ca80
 +  expect(copilotTwinBase("copilot-acct-work")).toBeUndefined()
 +})
 diff --git a/packages/app/src/settings/settings.css b/packages/app/src/settings/settings.css
-index 385621c..1c3b985 100644
+index 385621c..415093b 100644
 --- a/packages/app/src/settings/settings.css
 +++ b/packages/app/src/settings/settings.css
-@@ -289,6 +289,121 @@
+@@ -289,6 +289,116 @@
    gap: 14px;
  }
  
@@ -10714,8 +10740,8 @@ index 385621c..1c3b985 100644
 +
 +.settings-about-rows {
 +  display: grid;
-+  grid-template-columns: 112px minmax(0, 1fr);
-+  gap: 14px 16px;
++  grid-template-columns: 120px minmax(0, 1fr);
++  gap: 14px 28px;
 +  margin: 0;
 +}
 +
@@ -10752,11 +10778,6 @@ index 385621c..1c3b985 100644
 +  text-decoration: none;
 +}
 +
-+.settings-about-notices {
-+  align-self: flex-start;
-+  color: var(--v2-text-text-muted);
-+}
-+
 +.settings-about-footer {
 +  display: flex;
 +  max-width: 460px;
@@ -10780,7 +10801,7 @@ index 385621c..1c3b985 100644
  .settings-about-version-line {
    display: flex;
    align-items: center;
-@@ -2426,3 +2541,57 @@
+@@ -2426,3 +2536,57 @@
    [data-slot="tabs-v2-trigger"] {
    padding-inline: 8px;
  }
@@ -11582,7 +11603,7 @@ index 1005653..beb3027 100644
        if (name !== "About")
          await expect(
 diff --git a/packages/app/src/settings/about/about.tsx b/packages/app/src/settings/about/about.tsx
-index ab9241d..4522b0e 100644
+index ab9241d..9b00e1a 100644
 --- a/packages/app/src/settings/about/about.tsx
 +++ b/packages/app/src/settings/about/about.tsx
 @@ -1,4 +1,4 @@
@@ -11665,7 +11686,7 @@ index ab9241d..4522b0e 100644
          <div class="settings-about-version-line">
            <Tooltip
              value={language.t(copy().copied ? "common.copied" : "ui.message.copy")}
-@@ -144,52 +178,60 @@ export function SettingsAbout(props: { active: boolean }) {
+@@ -144,52 +178,63 @@ export function SettingsAbout(props: { active: boolean }) {
              </button>
            </Tooltip>
          </div>
@@ -11695,9 +11716,6 @@ index ab9241d..4522b0e 100644
 -          <bdi dir="ltr">{language.t("settings.about.website")}</bdi>
 -        </ExternalLink>
 -      </p>
--
--      <div class="settings-about-details">
--        <p>{language.t("settings.about.description")}</p>
 +      <section class="settings-about-card">
 +        <h3 class="settings-about-heading">{language.t("settings.about.pux.creditsTitle")}</h3>
 +        <dl class="settings-about-rows">
@@ -11724,12 +11742,17 @@ index ab9241d..4522b0e 100644
 +          <dd>{chips(sources.sprites.map(link))}</dd>
 +          <dt>{language.t("settings.about.pux.row.font")}</dt>
 +          <dd>{language.rich("settings.about.pux.font", { font: link(sources.font) })}</dd>
++          <dt>{language.t("settings.about.pux.row.licenses")}</dt>
++          <dd>
++            <button type="button" class="settings-about-link" onClick={() => void showNotices()}>
++              {language.t("settings.about.notices.title")}
++            </button>
++          </dd>
 +        </dl>
-+        <button type="button" class="settings-about-link settings-about-notices" onClick={() => void showNotices()}>
-+          {language.t("settings.about.notices.title")}
-+        </button>
 +      </section>
-+
+ 
+-      <div class="settings-about-details">
+-        <p>{language.t("settings.about.description")}</p>
 +      <div class="settings-about-footer settings-about-faint">
          <p>{language.t("settings.about.trademark")}</p>
 -        <p>{language.t("settings.about.typeset")}</p>
