@@ -7930,10 +7930,10 @@ index 0000000..81304f5
 +export default setup
 diff --git a/packages/gui-plugins/src/usage/renderer.tsx b/packages/gui-plugins/src/usage/renderer.tsx
 new file mode 100644
-index 0000000..49b2298
+index 0000000..c8fc72d
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/renderer.tsx
-@@ -0,0 +1,415 @@
+@@ -0,0 +1,417 @@
 +import { createMemo, createSignal, onCleanup, Show } from "solid-js"
 +import {
 +  Command,
@@ -8099,7 +8099,9 @@ index 0000000..49b2298
 +  const shown = createMemo<ProviderUsageState>(() => {
 +    const current = listed.latest
 +
-+    if (!current) return state()
++    // Until Settings' accounts load, the collected bars carry folder names and accounts nobody connected; the
++    // placeholders stay up instead. Should the accounts not load at all, the collected bars show as they are.
++    if (!current) return listed.error === undefined ? { updatedAt: 0, providers: [] } : state()
 +
 +    return {
 +      ...state(),
