@@ -15,7 +15,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readCodexAccounts, syncCodexCredentials } from './connect-codex.mjs';
-import { claudeLoggedIn, syncClaudeHarness } from './connect-chat-harnesses.mjs';
+import {
+  claudeLoggedIn, connectedBefore, copilotCliLogin, markConnected, syncClaudeHarness, syncCopilotHarness,
+} from './connect-chat-harnesses.mjs';
 
 const args = process.argv.slice(2);
 const arg = (name) => {
@@ -48,8 +50,19 @@ function serviceFromFile() {
 async function syncProviderKey(service, list, integrationID, label, key) {
   if (!key) return;
   const credentials = (list.data ?? list).filter((c) => c.integrationID === integrationID);
+  // Removed in Settings or from the usage bar after an earlier launch connected it: leave it removed.
+  if (!credentials.length && connectedBefore(integrationID)) return;
+  markConnected(integrationID);
   const active = credentials.find((c) => c.active);
   if (active?.value?.key === key) {
+    // A label puxcode wrote follows the account it names; one the user renamed stays theirs.
+    if (active.label !== `${label} (puxcode)` && /\(puxcode\)$/.test(active.label ?? '')) {
+      await service.api('PATCH', `/api/credential/${encodeURIComponent(active.id)}`, { label: `${label} (puxcode)` });
+    }
+    // Two syncs running at once (a launch during a build) can both add the key; keep only the active copy.
+    const copies = credentials.filter((c) => c.id !== active.id && c.value?.key === key && /\(puxcode\)$/.test(c.label ?? ''));
+    for (const copy of copies) await service.api('DELETE', `/api/credential/${encodeURIComponent(copy.id)}`);
+    if (copies.length) console.log(`    Removed ${copies.length} duplicate ${label} key${copies.length > 1 ? 's' : ''}`);
     console.log(`    OpenCode already uses the current ${label} key`);
     return;
   }
@@ -66,6 +79,18 @@ async function syncProviderKey(service, list, integrationID, label, key) {
   console.log(`    OpenCode now uses the current ${label} key${credentials.length ? ` (replaced ${credentials.length} old)` : ''}`);
 }
 
+// The GitHub login behind Copilot Proxy's account, so Settings can say whose Copilot plan it is.
+async function copilotLogin() {
+  const dir = process.env.COPILOT_PROXY_DATA_DIR || path.join(process.env.LOCALAPPDATA ?? os.homedir(), 'copilot-proxy');
+  const file = path.join(dir, 'github_token');
+  if (!fs.existsSync(file)) return undefined;
+  const response = await fetch('https://api.github.com/user', {
+    headers: { Authorization: `token ${fs.readFileSync(file, 'utf8').trim()}`, 'User-Agent': 'puxcode' },
+    signal: AbortSignal.timeout(8000),
+  }).catch(() => undefined);
+  return response?.ok ? (await response.json()).login : undefined;
+}
+
 async function main() {
   const authFile = path.join(dataHome, 'opencode', 'auth.json');
   const authJson = fs.existsSync(authFile) ? JSON.parse(fs.readFileSync(authFile, 'utf8')) : {};
@@ -73,7 +98,8 @@ async function main() {
   const copilotKey = authJson['copilot-proxy']?.key;
   const codexAccounts = readCodexAccounts();
   const claudeReady = claudeLoggedIn();
-  if (!key && !copilotKey && !codexAccounts.length && !claudeReady) {
+  const copilotCli = copilotCliLogin();
+  if (!key && !copilotKey && !codexAccounts.length && !claudeReady && !copilotCli) {
     console.error('    ✗ auth.json has no FreeLLMAPI or Copilot Proxy key; run puxcode to connect OpenCode first.');
     return 1;
   }
@@ -107,9 +133,11 @@ async function main() {
   }
 
   await syncProviderKey(service, list, 'freellmapi', 'FreeLLMAPI', key);
-  await syncProviderKey(service, list, 'copilot-proxy', 'GitHub Copilot Proxy', copilotKey);
+  const login = copilotKey ? await copilotLogin() : undefined;
+  await syncProviderKey(service, list, 'copilot-proxy', login ? `GitHub Copilot · ${login}` : 'GitHub Copilot Proxy', copilotKey);
   await syncCodexCredentials(service, list, codexAccounts);
   await syncClaudeHarness(service, list, claudeReady);
+  await syncCopilotHarness(service, list, copilotCli);
   if (args.includes('--reload')) {
     await service.api('POST', '/api/location/reload', undefined, 60_000);
     console.log('    OpenCode configuration reloaded');

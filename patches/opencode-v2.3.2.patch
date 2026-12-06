@@ -325,10 +325,18 @@ index 0000000..a1eaf04
 +  return owner.id === "opencode" || !("providerID" in owner) || owner.providerID === providerID
 +}
 diff --git a/packages/app/src/providers/models/select-dialog.tsx b/packages/app/src/providers/models/select-dialog.tsx
-index 73feba5..7807b60 100644
+index 73feba5..3ce8ebc 100644
 --- a/packages/app/src/providers/models/select-dialog.tsx
 +++ b/packages/app/src/providers/models/select-dialog.tsx
-@@ -27,6 +27,7 @@ import { IconButton } from "@opencode/ui/icon-button"
+@@ -13,6 +13,7 @@ import {
+   on,
+   onCleanup,
+   untrack,
++  useContext,
+ } from "solid-js"
+ import { createStore } from "solid-js/store"
+ import { useLocal, type ModelSelection } from "@/providers/models/selection"
+@@ -27,6 +28,7 @@ import { IconButton } from "@opencode/ui/icon-button"
  import { Keybind } from "@opencode/ui/keybind"
  import { MenuScroll } from "@opencode/ui/menu-scroll"
  import { SearchHighlight, SearchList, type SearchListHandle, type SearchListRow } from "@opencode/ui/search-list"
@@ -336,25 +344,28 @@ index 73feba5..7807b60 100644
  import { Tooltip } from "@opencode/ui/tooltip"
  import { TextInput } from "@opencode/ui/text-input"
  import { ModelTooltip } from "./tooltip"
-@@ -57,6 +58,7 @@ import {
+@@ -56,7 +58,9 @@ import {
+ } from "./select-dialog-machine"
  import { formatKeybindParts, matchKeybind, parseKeybind } from "@/shell/commands/command"
  import { createEventListener } from "@solid-primitives/event-listener"
++import { CommandContext } from "@/shell/commands/command"
  import { matchesModelSearch } from "./search"
 +import { modelFamilies, modelFamily, type ModelFamily } from "./families"
  import { SettingsList } from "@/settings/list"
  import {
    CONSOLE_GROUP_KEY,
-@@ -477,16 +479,20 @@ function createModelSelectorController(input: {
+@@ -477,16 +481,21 @@ function createModelSelectorController(input: {
    onSelect: () => void
  }) {
    const model = input.model ?? useLocal().model
++  // Absent where the picker renders outside the app shell, as in its stories.
++  const command = useContext(CommandContext)
 +  const inProvider = (item: ModelItem) => {
-+    // Models from the Copilot proxy can have the same names as models in the native harness.
-+    const provider =
-+      input.provider() ?? (model.current()?.provider.id === "copilot-agent" ? "copilot-agent" : undefined)
++    const provider = input.provider()
 +    return !provider || item.provider.id === provider
 +  }
-+  const catalog = () => model.list().filter(inProvider)
++  // Every harness's models are offered; one this conversation cannot switch to starts a new chat.
++  const catalog = () => (model.all?.() ?? model.list()).filter(inProvider)
  
    const allModels = createMemo(() =>
 -    model
@@ -370,7 +381,25 @@ index 73feba5..7807b60 100644
      models: (search: string) => {
        const query = search.trim()
  
-@@ -517,11 +523,8 @@ function createModelSelectorController(input: {
+@@ -511,17 +520,25 @@ function createModelSelectorController(input: {
+       return value ? modelKey(value) : undefined
+     },
+     select: (item: ModelItem, variant?: string | null) => {
+-      model.set({ modelID: item.id, providerID: item.provider.id }, { recent: true })
++      const key = { modelID: item.id, providerID: item.provider.id }
++
++      // Each harness keeps its own conversation, so a model from another one starts a new chat with that model;
++      // this conversation stays on its harness.
++      if (command && model.fits && !model.fits(key)) {
++        command.trigger("tab.new", undefined, JSON.stringify(variant === undefined ? key : { ...key, variant }))
++        input.onSelect()
++
++        return
++      }
++
++      model.set(key, { recent: true })
+ 
+       if (variant !== undefined) model.variant.set(variant ?? undefined)
        input.onSelect()
      },
      variant: (item: ModelItem) => model.variant.current({ providerID: item.provider.id, modelID: item.id }),
@@ -384,7 +413,7 @@ index 73feba5..7807b60 100644
      toggleFavorite: (item: ModelItem) => model.favorite.toggle({ providerID: item.provider.id, modelID: item.id }),
    }
  }
-@@ -627,6 +630,9 @@ function ChatgptPlanFooter() {
+@@ -627,6 +644,9 @@ function ChatgptPlanFooter() {
    )
  }
  
@@ -394,7 +423,7 @@ index 73feba5..7807b60 100644
  export function DialogSelectModel(props: { provider?: string; model?: ModelState }) {
    const dialog = useDialog()
    const language = useLanguage()
-@@ -651,15 +657,26 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -651,15 +671,26 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
    let timer: ReturnType<typeof setTimeout> | undefined
    let pointer: { x: number; y: number } | undefined
  
@@ -424,7 +453,7 @@ index 73feba5..7807b60 100644
        titles: { favorite: language.t("dialog.model.favorites"), recent: language.t("dialog.model.recent") },
      })
    })
-@@ -690,6 +707,15 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -690,6 +721,15 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
      dispatch({ type: "keyboard", id: list?.active()?.id, repeat: false })
    }
  
@@ -440,7 +469,7 @@ index 73feba5..7807b60 100644
    // The row moves between Favorites and its group under the same key. From the keys, the highlight and its flyout
    // follow it; from a click, the flyout would be left beside nothing.
    const toggleFavorite = (item: ModelItem, input: "keyboard" | "pointer") => {
-@@ -1083,31 +1109,70 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -1083,31 +1123,70 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
              query={query.search}
              onQuery={setSearch}
              placeholder={language.t("dialog.model.search.placeholder")}
@@ -537,7 +566,7 @@ index 73feba5..7807b60 100644
              key={(row) => row.id}
              section={(row) => row.group.category}
 diff --git a/packages/app/src/providers/models/selection.tsx b/packages/app/src/providers/models/selection.tsx
-index 93591a5..ab0dc3b 100644
+index 93591a5..8678ca0 100644
 --- a/packages/app/src/providers/models/selection.tsx
 +++ b/packages/app/src/providers/models/selection.tsx
 @@ -42,6 +42,7 @@ import { normalizeAgentList } from "@/runtime/server/global-sync/utils"
@@ -548,16 +577,20 @@ index 93591a5..ab0dc3b 100644
  
  const ModelKeySchema = Schema.Struct({
    providerID: Schema.String,
-@@ -361,7 +362,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
+@@ -361,7 +362,11 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
      const validModel = (model: Pick<ModelKey, "providerID" | "modelID">) => {
        const provider = providers.all().get(model.providerID)
  
 -      return !!provider?.models[model.modelID] && connected().has(model.providerID)
-+      return !!provider?.models[model.modelID] && connected().has(model.providerID) && allowsHarnessModel(durable(), model.providerID, model.modelID)
++      return (
++        !!provider?.models[model.modelID] &&
++        connected().has(model.providerID) &&
++        allowsHarnessModel(durable(), model.providerID, model.modelID)
++      )
      }
  
      const firstModel = (...items: Array<() => ModelKey | undefined>) => {
-@@ -403,7 +404,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
+@@ -403,7 +408,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
  
      const fallback = createMemo(() => firstModel(configuredModel, recentModel, defaultModel))
  
@@ -566,17 +599,33 @@ index 93591a5..ab0dc3b 100644
        const session = id()
  
        return session ? data.session.get(session) : undefined
-@@ -564,7 +565,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
+@@ -564,7 +569,12 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
        current,
        recent,
        favorite: { list: favorite, toggle: models.favorite.toggle },
 -      list: models.list,
 +      list: () => models.list().filter((item) => allowsHarnessModel(durable(), item.provider.id, item.id)),
++      /** Every model, including those another harness runs; the picker starts a new chat for those. */
++      all: () => models.list(),
++      /** Whether this conversation can switch to the model without leaving its harness. */
++      fits: (key: Pick<ModelKey, "providerID" | "modelID">) =>
++        allowsHarnessModel(durable(), key.providerID, key.modelID),
        trackSessionCommit(sessionID: string, selection: { agent: string; model: ModelKey; variant?: string }) {
          const target = workspace()
  
+@@ -730,5 +740,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
+   },
+ })
+ 
+-export type ModelSelection = Omit<ReturnType<typeof useLocal>["model"], "trackSessionCommit" | "preview"> &
+-  Partial<Pick<ReturnType<typeof useLocal>["model"], "trackSessionCommit" | "preview">>
++export type ModelSelection = Omit<
++  ReturnType<typeof useLocal>["model"],
++  "trackSessionCommit" | "preview" | "all" | "fits"
++> &
++  Partial<Pick<ReturnType<typeof useLocal>["model"], "trackSessionCommit" | "preview" | "all" | "fits">>
 diff --git a/packages/app/src/runtime/i18n/en.ts b/packages/app/src/runtime/i18n/en.ts
-index 0921724..0250a57 100644
+index 0921724..4db4233 100644
 --- a/packages/app/src/runtime/i18n/en.ts
 +++ b/packages/app/src/runtime/i18n/en.ts
 @@ -166,6 +166,13 @@ export const dict = {
@@ -609,18 +658,31 @@ index 0921724..0250a57 100644
    "sound.option.yup06": "Yup 06",
  
    "settings.general.notifications.agent.title": "Agent",
-@@ -1249,6 +1258,11 @@ export const dict = {
+@@ -1249,6 +1258,16 @@ export const dict = {
    "settings.providers.section.connected": "Connected providers",
    "settings.providers.connected.empty": "No connected providers",
    "settings.providers.connected.environmentDescription": "Connected from your environment variables",
 +  "settings.providers.remove.action": "Remove",
-+  "settings.providers.remove.menu": "Remove provider",
++  "settings.providers.family.add": "Add account",
++  "settings.providers.family.empty": "Not connected",
++  "settings.providers.role.claudeAgent": "Claude Code on this computer",
++  "settings.providers.role.codexAgent": "Codex CLI on this computer",
++  "settings.providers.role.antigravity": "Google accounts signed in through Antigravity",
 +  "settings.providers.remove.title": "Remove {{provider}}",
-+  "settings.providers.remove.description": "Remove {{id}} from PuxCode on this server. Chats that use this provider will need another model. Sign-in details are kept.",
++  "settings.providers.remove.description":
++    "Remove {{id}} from PuxCode on this server. Chats that use this provider will need another model. Sign-in details are kept.",
 +  "settings.providers.remove.success": "Removed {{id}}",
    "settings.providers.account.manage": "Manage {{provider}} accounts",
    "settings.providers.account.group": "Accounts",
    "settings.providers.account.add": "Add account",
+@@ -1276,6 +1295,7 @@ export const dict = {
+   "settings.providers.tag.custom": "Custom",
+   "settings.providers.tag.account": "Account",
+   "settings.providers.tag.other": "Other",
++  "settings.providers.tag.cli": "CLI",
+   "settings.models.title": "Models",
+   "settings.models.description": "Choose which models appear in model picker",
+   "settings.models.enableAll": "Enable all models",
 diff --git a/packages/app/src/runtime/platform/web.ts b/packages/app/src/runtime/platform/web.ts
 index 28944b0..730acc0 100644
 --- a/packages/app/src/runtime/platform/web.ts
@@ -993,7 +1055,7 @@ index 4d89381..4ee5201 100644
 +  return () => void audio.close()
 +}
 diff --git a/packages/app/src/shell/titlebar/titlebar.tsx b/packages/app/src/shell/titlebar/titlebar.tsx
-index 86eab87..1479c42 100644
+index 86eab87..2e0502e 100644
 --- a/packages/app/src/shell/titlebar/titlebar.tsx
 +++ b/packages/app/src/shell/titlebar/titlebar.tsx
 @@ -7,6 +7,7 @@ import { IconButton } from "@opencode/ui/icon-button"
@@ -1004,7 +1066,26 @@ index 86eab87..1479c42 100644
  
  import { useLayout } from "@/shell/state/layout"
  import { usePlatform } from "@/runtime/platform/platform"
-@@ -175,6 +176,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+@@ -31,6 +32,8 @@ import { useGlobal } from "@/runtime/server/runtime"
+ import { ServerConnection } from "@/runtime/server/registry"
+ import { tabKey, useTabs } from "@/shell/tabs/tabs"
+ import type { ComposerState } from "@/composer/persistence"
++import { PromptModel } from "@/composer/schema"
++import { Option, Schema } from "effect"
+ import "./titlebar.css"
+ import { MobileDrawer, MobileDrawerContent, MobileDrawerLabel, MobileDrawerTrigger } from "@/shell/mobile-drawer"
+ import { sessionTabTitle } from "./tab-title"
+@@ -50,6 +53,9 @@ import {
+ 
+ export const newTabCommand = { id: "tab.new", keybind: "mod+t,mod+n" }
+ 
++const decodeChosenModel = Schema.decodeUnknownOption(Schema.fromJsonString(PromptModel))
++const decodePromptModel = (input: string) => Option.getOrUndefined(decodeChosenModel(input))
++
+ /** Search projects: a draft searches in place; everywhere else it opens a new draft with the project picker open. */
+ export const projectSearchCommand = { id: "project.select", keybind: "mod+shift+o" }
+ 
+@@ -175,6 +181,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
    const path = () => `${location.pathname}${location.search}${location.hash}`
  
    const titlebarItems = useTitlebarItems()
@@ -1012,7 +1093,62 @@ index 86eab87..1479c42 100644
    const hideVerticalTitlebar = createMemo(() => !!props.verticalTabs && !windows())
    const actionInSidebarHeader = () => !windows() && !macTrafficLights()
  
-@@ -456,6 +458,60 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+@@ -270,7 +277,8 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+             })
+ 
+             /** Opens draft `draftID` for the current context. Returns false when there is nothing to open it in. */
+-            const openDraft = (draftID: string) => {
++            // `chosen` replaces the model the new draft takes from the current composer.
++            const openDraft = (draftID: string, chosen?: PromptModel) => {
+               const route = layout.route()
+ 
+               if (projectNavigation() && (route.type === "home" || route.type === "settings"))
+@@ -282,7 +290,11 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+ 
+                   if (pending) {
+                     const model = tabs.stateValue<ComposerState>(pending.draft, "prompt")?.model.current()
+-                    void tabs.newDraft({ server: route.server, directory: pending.draft.directory, draftID }, "", model)
++                    void tabs.newDraft(
++                      { server: route.server, directory: pending.draft.directory, draftID },
++                      "",
++                      chosen ?? model,
++                    )
+ 
+                     return true
+                   }
+@@ -301,7 +313,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+                   void tabs.newDraft(
+                     { server: sessionTab.server, directory: activeSession.location.directory, draftID },
+                     "",
+-                    model,
++                    chosen ?? model,
+                   )
+ 
+                   return true
+@@ -313,7 +325,11 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+                   if (activeTab?.type !== "draft") return false
+ 
+                   const model = tabs.stateValue<ComposerState>(activeTab, "prompt")?.model.current()
+-                  void tabs.newDraft({ server: activeTab.server, directory: activeTab.directory, draftID }, "", model)
++                  void tabs.newDraft(
++                    { server: activeTab.server, directory: activeTab.directory, draftID },
++                    "",
++                    chosen ?? model,
++                  )
+ 
+                   return true
+                 }
+@@ -346,7 +362,8 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+               }
+             }
+ 
+-            const openNewTab = () => openDraft(uuid())
++            // The model picker passes the model it chose, as JSON, when that model needs a new chat.
++            const openNewTab = (input?: string) => openDraft(uuid(), input ? decodePromptModel(input) : undefined)
+ 
+             const toggleHome = () => tabs.toggleHome({ home: layout.route().type === "home", current: currentTab() })
+ 
+@@ -456,6 +473,71 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                </Show>
              )
  
@@ -1023,8 +1159,12 @@ index 86eab87..1479c42 100644
 +
 +              const label = () =>
 +                theme.mode() === "dark"
-+                  ? vi() ? "Chuyển sang chế độ sáng" : "Switch to light mode"
-+                  : vi() ? "Chuyển sang chế độ tối" : "Switch to dark mode"
++                  ? vi()
++                    ? "Chuyển sang chế độ sáng"
++                    : "Switch to light mode"
++                  : vi()
++                    ? "Chuyển sang chế độ tối"
++                    : "Switch to dark mode"
 +
 +              return (
 +                <Tooltip
@@ -1043,7 +1183,14 @@ index 86eab87..1479c42 100644
 +                    size="large"
 +                    class="!w-9 shrink-0"
 +                    icon={
-+                      <svg data-slot="icon-svg" viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true">
++                      <svg
++                        data-slot="icon-svg"
++                        viewBox="0 0 16 16"
++                        width="16"
++                        height="16"
++                        fill="none"
++                        aria-hidden="true"
++                      >
 +                        <Show
 +                          when={theme.mode() === "dark"}
 +                          fallback={
@@ -1073,7 +1220,16 @@ index 86eab87..1479c42 100644
              const newSessionButton = () => (
                <RecentlyClosedTabsMenu vertical onNewTab={openNewTab} keybind={command.keybindParts("tab.new")} />
              )
-@@ -653,6 +709,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+@@ -526,7 +608,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+                   category: "tab",
+                   title: language.t("command.session.new"),
+                   hidden: true,
+-                  onSelect: openNewTab,
++                  onSelect: (_source?: string, input?: string) => void openNewTab(input),
+                 },
+                 current && {
+                   id: "tab.close",
+@@ -653,6 +735,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                    <div class="-me-0.5 flex shrink-0 items-center gap-0.5">
                      {homeButton()}
                      {searchButton()}
@@ -1121,29 +1277,58 @@ index 38e5983..90c4bab 100644
  
  export * as WebUi from "./web-ui"
 diff --git a/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts b/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts
-index 23cacce..7dc8ca9 100644
+index 23cacce..d2c9249 100644
 --- a/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts
 +++ b/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts
-@@ -37,6 +37,7 @@ export function connectionEnv(connection: {
+@@ -37,8 +37,13 @@ export function connectionEnv(connection: {
  }): Record<string, string> {
    const env: Record<string, string> = {}
    const settings = connection.settings ?? {}
 +  if (typeof settings.claudeConfigDir === "string") env.CLAUDE_CONFIG_DIR = settings.claudeConfigDir
    if (typeof settings.baseURL === "string") env.ANTHROPIC_BASE_URL = settings.baseURL
-   if (typeof settings.apiKey === "string") env.ANTHROPIC_API_KEY = settings.apiKey
+-  if (typeof settings.apiKey === "string") env.ANTHROPIC_API_KEY = settings.apiKey
++  // A browser sign-in's credential names the account's config folder rather than holding a key; empty is
++  // Claude Code's own login. A model pinned to an account keeps that account's folder.
++  const account = typeof settings.apiKey === "string" ? settings.apiKey.match(/^claude-config:(.*)$/s) : null
++  if (account?.[1] && typeof settings.claudeConfigDir !== "string") env.CLAUDE_CONFIG_DIR = account[1]
++  if (typeof settings.apiKey === "string" && !account) env.ANTHROPIC_API_KEY = settings.apiKey
    if (typeof settings.authToken === "string") env.ANTHROPIC_AUTH_TOKEN = settings.authToken
+   if (typeof settings.headerTimeout === "number") env.API_TIMEOUT_MS = String(settings.headerTimeout)
+   if (typeof settings.chunkTimeout === "number") env.CLAUDE_STREAM_IDLE_TIMEOUT_MS = String(settings.chunkTimeout)
 diff --git a/packages/core/test/plugin/provider/claude-agent/claude/query-options-account.test.ts b/packages/core/test/plugin/provider/claude-agent/claude/query-options-account.test.ts
 new file mode 100644
-index 0000000..7969919
+index 0000000..c6f688a
 --- /dev/null
 +++ b/packages/core/test/plugin/provider/claude-agent/claude/query-options-account.test.ts
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,29 @@
 +import { expect, test } from "bun:test"
 +import { ClaudeQueryOptions } from "@opencode/core/plugin/provider/claude-agent/claude/query-options"
 +
 +test("a Claude model can select an existing account without copying its login", () => {
-+  expect(ClaudeQueryOptions.connectionEnv({ settings: { claudeConfigDir: "C:/accounts/claude2" } }))
-+    .toEqual({ CLAUDE_CONFIG_DIR: "C:/accounts/claude2" })
++  expect(ClaudeQueryOptions.connectionEnv({ settings: { claudeConfigDir: "C:/accounts/claude2" } })).toEqual({
++    CLAUDE_CONFIG_DIR: "C:/accounts/claude2",
++  })
++})
++
++test.each<{ name: string; settings: Record<string, string>; env: Record<string, string> }>([
++  {
++    name: "runs the account it signed in",
++    settings: { apiKey: "claude-config:C:/accounts/work" },
++    env: { CLAUDE_CONFIG_DIR: "C:/accounts/work" },
++  },
++  { name: "runs Claude Code's own login when it names no folder", settings: { apiKey: "claude-config:" }, env: {} },
++  {
++    name: "leaves a model pinned to an account on that account",
++    settings: { apiKey: "claude-config:C:/accounts/work", claudeConfigDir: "C:/accounts/claude2" },
++    env: { CLAUDE_CONFIG_DIR: "C:/accounts/claude2" },
++  },
++  {
++    name: "still passes a real API key",
++    settings: { apiKey: "sk-ant-test" },
++    env: { ANTHROPIC_API_KEY: "sk-ant-test" },
++  },
++])("a browser sign-in's credential $name", (row) => {
++  expect(ClaudeQueryOptions.connectionEnv({ settings: row.settings })).toEqual(row.env)
 +})
 diff --git a/packages/desktop/electron-builder.config.ts b/packages/desktop/electron-builder.config.ts
 index d147662..9d2a386 100644
@@ -5775,10 +5960,10 @@ index 8043466..9b851b8 100644
    const runPromise = Effect.runPromiseWith(context)
 diff --git a/packages/gui-plugins/src/usage/bar.tsx b/packages/gui-plugins/src/usage/bar.tsx
 new file mode 100644
-index 0000000..fa0a062
+index 0000000..d6fda6c
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/bar.tsx
-@@ -0,0 +1,449 @@
+@@ -0,0 +1,508 @@
 +import { createMemo, createSignal, For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
 +import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
@@ -6011,26 +6196,48 @@ index 0000000..fa0a062
 +  )
 +}
 +
-+function ProviderBarChip(props: { item: ProviderUsageItem; expanded: boolean; onClick: () => void; initials?: string }) {
++function ProviderBarChip(props: {
++  item: ProviderUsageItem
++  expanded: boolean
++  onClick: () => void
++  onRemove: () => void
++  initials?: string
++}) {
++  const ctx = usePlugin<typeof definition>()
++
 +  return (
-+    <Tooltip appearance="compact" value={`${props.item.name} · ${props.item.summary}`} placement="top">
-+      <button
-+        type="button"
-+        aria-label={`${props.item.name}: ${props.item.summary}`}
-+        aria-expanded={props.expanded}
-+        onClick={() => props.onClick()}
-+        classList={{
-+          "flex shrink-0 flex-col items-center gap-0.5 rounded-md border px-1.5 pt-1 pb-0.5 transition-colors": true,
-+          "border-transparent hover:bg-surface-raised-base/60": !props.expanded,
-+          "border-border-strong-base bg-surface-raised-base": props.expanded,
-+        }}
-+      >
-+        <ProviderLogo item={props.item} size={props.initials ? 24 : 28} initials={props.initials} />
-+        <span class="font-mono text-[9px] leading-none tabular-nums text-text-base">
-+          {props.item.percent === null ? (props.item.status === "offline" ? "off" : "·") : `${Math.round(props.item.percent)}%`}
-+        </span>
-+      </button>
-+    </Tooltip>
++    <div class="group/chip relative shrink-0">
++      <Tooltip appearance="compact" value={`${props.item.name} · ${props.item.summary}`} placement="top">
++        <button
++          type="button"
++          aria-label={`${props.item.name}: ${props.item.summary}`}
++          aria-expanded={props.expanded}
++          onClick={() => props.onClick()}
++          classList={{
++            "flex shrink-0 flex-col items-center gap-0.5 rounded-md border px-1.5 pt-1 pb-0.5 transition-colors": true,
++            "border-transparent hover:bg-surface-raised-base/60": !props.expanded,
++            "border-border-strong-base bg-surface-raised-base": props.expanded,
++          }}
++        >
++          <ProviderLogo item={props.item} size={props.initials ? 24 : 28} initials={props.initials} />
++          <span class="font-mono text-[9px] leading-none tabular-nums text-text-base">
++            {props.item.percent === null ? (props.item.status === "offline" ? "off" : "·") : `${Math.round(props.item.percent)}%`}
++          </span>
++        </button>
++      </Tooltip>
++      <Show when={removableIntegration(props.item.id)}>
++        <button
++          type="button"
++          data-slot="usage-chip-remove"
++          aria-label={ctx.t("account.remove", { account: props.item.name })}
++          title={ctx.t("account.remove", { account: props.item.name })}
++          onClick={() => props.onRemove()}
++          class="absolute end-0 top-0 grid size-3.5 place-items-center rounded-full border border-border-strong-base bg-background-base text-text-weak opacity-0 transition-opacity hover:text-text-strong focus-visible:opacity-100 group-hover/chip:opacity-100"
++        >
++          <Icon name="close" size="small" class="size-2.5" />
++        </button>
++      </Show>
++    </div>
 +  )
 +}
 +
@@ -6042,6 +6249,40 @@ index 0000000..fa0a062
 +  if (Number.isNaN(date.getTime())) return value
 +
 +  return date.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })
++}
++
++// The PuxCode providers each bar's account serves, by the bar's provider. The bar shows while one of them is listed.
++const ACCOUNT_PROVIDERS = new Map([
++  ["copilot-proxy", ["copilot-proxy"]],
++  ["copilot", ["copilot-agent"]],
++  ["claude", ["claude-agent"]],
++  ["codex", ["openai", "codex-agent"]],
++  ["freellmapi", ["freellmapi"]],
++  ["antigravity", ["google"]],
++])
++
++/** The PuxCode providers a bar's account serves, or undefined for a bar no PuxCode provider stands behind. */
++export function accountProviders(id: string) {
++  return ACCOUNT_PROVIDERS.get(id.split(":")[0] ?? id)
++}
++
++// Accounts PuxCode signs in itself, so removing one deletes its sign-in and Connect in Settings brings it back. Copilot
++// Proxy and FreeLLMAPI are local services set up in opencode.json, and a named extra Claude or Codex account shares
++// its sign-in with the main one, so their bars have no remove button. An Antigravity bar is one Google account.
++const REMOVABLE = new Map([
++  ["copilot", "copilot-agent"],
++  ["claude", "claude-agent"],
++  ["codex", "openai"],
++  ["antigravity", "google"],
++])
++
++/** The integration whose sign-in removing a bar's account deletes, or undefined when the bar cannot be removed. */
++export function removableIntegration(id: string) {
++  const [base, account] = id.split(":")
++
++  if (account !== undefined && base !== "antigravity") return undefined
++
++  return REMOVABLE.get(base ?? id)
 +}
 +
 +/** Native harness for the account's Open and Add account actions. */
@@ -6057,6 +6298,7 @@ index 0000000..fa0a062
 +  onClose: () => void
 +  onAddAccount: (provider?: string) => void
 +  onOpen: (item: ProviderUsageItem) => void
++  onRemove: (item: ProviderUsageItem) => void
 +}) {
 +  const ctx = usePlugin<typeof definition>()
 +  const [selectedId, setSelectedId] = createSignal<string | null>(null)
@@ -6157,6 +6399,7 @@ index 0000000..fa0a062
 +                          item={item}
 +                          expanded={selectedId() === item.id}
 +                          onClick={() => setSelectedId((prev) => (prev === item.id ? null : item.id))}
++                          onRemove={() => props.onRemove(item)}
 +                        />
 +                      )}
 +                    </For>
@@ -6183,6 +6426,7 @@ index 0000000..fa0a062
 +                          initials={initialsOf(item)}
 +                          expanded={selectedId() === item.id}
 +                          onClick={() => setSelectedId((prev) => (prev === item.id ? null : item.id))}
++                          onRemove={() => props.onRemove(item)}
 +                        />
 +                      )}
 +                    </For>
@@ -7249,10 +7493,10 @@ index 0000000..ece07d9
 +})
 diff --git a/packages/gui-plugins/src/usage/i18n/en.ts b/packages/gui-plugins/src/usage/i18n/en.ts
 new file mode 100644
-index 0000000..8c1b4c0
+index 0000000..196a795
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/i18n/en.ts
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,30 @@
 +export default {
 +  "aria.bar": "Provider usage bars",
 +  "pill.label": "Usage",
@@ -7275,6 +7519,13 @@ index 0000000..8c1b4c0
 +  "account.name.description": "A short name such as work or alt (a-z, 0-9, -). The sign-in opens in a terminal tab.",
 +  "account.name.submit": "Sign in",
 +  "account.name.invalid": "Use a-z, 0-9 and '-' only, up to 32 characters",
++  "account.remove": "Remove {{account}}",
++  "account.remove.title": "Remove {{account}} from PuxCode?",
++  "account.remove.description":
++    "Its models leave the model picker and its bar leaves this strip. The account stays signed in to its own app, and Connect in Settings › Providers brings it back.",
++  "account.remove.confirm": "Remove",
++  "account.removed": "Removed {{account}}",
++  "account.remove.failed": "Could not remove {{account}}",
 +}
 diff --git a/packages/gui-plugins/src/usage/index.ts b/packages/gui-plugins/src/usage/index.ts
 new file mode 100644
@@ -7346,14 +7597,22 @@ index 0000000..81304f5
 +export default setup
 diff --git a/packages/gui-plugins/src/usage/renderer.tsx b/packages/gui-plugins/src/usage/renderer.tsx
 new file mode 100644
-index 0000000..2b44fc5
+index 0000000..183791b
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/renderer.tsx
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,389 @@
 +import { createMemo, createSignal, onCleanup, Show } from "solid-js"
-+import { Command, ComposerPill, Slot, type ComposerPillView, type MountedSession, type Plugin } from "@opencode/plugin/gui"
++import {
++  Command,
++  ComposerPill,
++  createLatest,
++  Slot,
++  type ComposerPillView,
++  type MountedSession,
++  type Plugin,
++} from "@opencode/plugin/gui"
 +import { ProviderUsage, type ProviderUsageItem, type ProviderUsageState } from "./contract"
-+import UsageBar, { terminalAgent, UsageDialog } from "./bar"
++import UsageBar, { accountProviders, removableIntegration, terminalAgent, UsageDialog } from "./bar"
 +import type definition from "./index"
 +import { selectHarness } from "../harness/select"
 +
@@ -7460,7 +7719,81 @@ index 0000000..2b44fc5
 +    return webState()
 +  })
 +
++  // The PuxCode providers behind the bars. A bar shows while its provider is listed, as Settings › Providers lists
++  // it, so removing the account there or here hides it and connecting it again brings it back.
++  const server = () => {
++    const servers = ctx.servers.list().map((id) => ctx.servers.get(id))
++
++    return servers.find((candidate) => candidate?.builtin) ?? servers[0]
++  }
++  const [revision, setRevision] = createSignal(0)
++  const listed = createLatest(
++    () => {
++      const current = server()
++
++      return current ? { server: current, updatedAt: state().updatedAt, revision: revision() } : undefined
++    },
++    (key, signal) =>
++      key.server.client.provider
++        .list(undefined, { signal })
++        .then((response) => new Set(response.data.map((provider) => provider.id))),
++  )
++
++  const shown = createMemo<ProviderUsageState>(() => {
++    const ids = listed.latest
++
++    if (!ids) return state()
++
++    return {
++      ...state(),
++      providers: state().providers.filter((item) => {
++        const providers = accountProviders(item.id)
++
++        return !providers || providers.some((id) => ids.has(id))
++      }),
++    }
++  })
++
++  const removeAccount = async (item: ProviderUsageItem) => {
++    const current = server()
++    const integration = removableIntegration(item.id)
++
++    if (!current || !integration) return
++
++    const confirmed = await ctx.dialogs.confirm({
++      title: ctx.t("account.remove.title", { account: item.name }),
++      description: ctx.t("account.remove.description"),
++      confirm: ctx.t("account.remove.confirm"),
++      danger: true,
++    })
++
++    if (!confirmed || ctx.signal.aborted) return
++
++    // An Antigravity bar is one Google account, named by its email; every other bar is its integration's account.
++    const email = integration === "google" ? item.id.split(":")[1] : undefined
++
++    await current.client.credential
++      .list({ signal: ctx.signal })
++      .then((list) =>
++        Promise.all(
++          list
++            .filter((credential) => credential.integrationID === integration)
++            .filter((credential) => !email || credential.label.includes(email))
++            .map((credential) =>
++              current.client.credential.remove({ credentialID: credential.id }, { signal: ctx.signal }),
++            ),
++        ),
++      )
++      .then(
++        () => ctx.toast.show({ variant: "success", title: ctx.t("account.removed", { account: item.name }) }),
++        () => ctx.toast.show({ variant: "error", title: ctx.t("account.remove.failed", { account: item.name }) }),
++      )
++
++    if (!ctx.signal.aborted) setRevision((value) => value + 1)
++  }
++
 +  const refresh = () => {
++    setRevision((value) => value + 1)
 +    const live = ipc()
 +
 +    if (live.status === "active") {
@@ -7644,7 +7977,8 @@ index 0000000..2b44fc5
 +    render: () => (
 +      <Show when={bar.value.visible}>
 +        <UsageBar
-+          state={state()}
++          state={shown()}
++          onRemove={(item) => void removeAccount(item)}
 +          onRefresh={refresh}
 +          onClose={hide}
 +          onAddAccount={(provider) => void addAccount(provider)}
@@ -8851,22 +9185,33 @@ index 0000000..cb2e2c1
 +  }
 +}
 diff --git a/packages/app/src/runtime/i18n/vi.ts b/packages/app/src/runtime/i18n/vi.ts
-index 6e6a686..32b9887 100644
+index 6e6a686..259865e 100644
 --- a/packages/app/src/runtime/i18n/vi.ts
 +++ b/packages/app/src/runtime/i18n/vi.ts
-@@ -532,6 +532,11 @@ export const dict = {
+@@ -532,11 +532,22 @@ export const dict = {
    "settings.providers.section.connected": "Nhà cung cấp được kết nối",
    "settings.providers.connected.empty": "Không có nhà cung cấp được kết nối",
    "settings.providers.connected.environmentDescription": "Đã kết nối từ các biến môi trường của bạn",
 +  "settings.providers.remove.action": "Xóa",
-+  "settings.providers.remove.menu": "Xóa nhà cung cấp",
++  "settings.providers.family.add": "Thêm tài khoản",
++  "settings.providers.family.empty": "Chưa kết nối",
++  "settings.providers.role.claudeAgent": "Claude Code trên máy này",
++  "settings.providers.role.codexAgent": "Codex CLI trên máy này",
++  "settings.providers.role.antigravity": "Các tài khoản Google đăng nhập qua Antigravity",
 +  "settings.providers.remove.title": "Xóa {{provider}}",
-+  "settings.providers.remove.description": "Xóa {{id}} khỏi PuxCode trên máy chủ này. Các cuộc chat đang dùng nhà cung cấp này cần chọn model khác. Thông tin đăng nhập vẫn được giữ.",
++  "settings.providers.remove.description":
++    "Xóa {{id}} khỏi PuxCode trên máy chủ này. Các cuộc chat đang dùng nhà cung cấp này cần chọn model khác. Thông tin đăng nhập vẫn được giữ.",
 +  "settings.providers.remove.success": "Đã xóa {{id}}",
    "settings.providers.section.popular": "Nhà cung cấp phổ biến",
    "settings.providers.tag.environment": "Môi trường",
    "settings.providers.tag.config": "Cấu hình",
-@@ -906,6 +911,13 @@ export const dict = {
+   "settings.providers.tag.custom": "Tùy chỉnh",
+   "settings.providers.tag.other": "Khác",
++  "settings.providers.tag.cli": "CLI",
+   "settings.models.title": "Mô hình",
+   "settings.models.description": "Cài đặt mô hình sẽ được cấu hình ở đây.",
+   "settings.permissions.tool.read.title": "Đọc",
+@@ -906,6 +917,13 @@ export const dict = {
    "dialog.model.chatgptManageUsage": "Quản lý mức sử dụng",
    "dialog.model.favorites": "Yêu thích",
    "dialog.model.recent": "Gần đây",
@@ -8881,10 +9226,138 @@ index 6e6a686..32b9887 100644
    "dialog.model.hint.select": "Chọn",
    "dialog.model.favorite": "Thêm vào yêu thích",
 diff --git a/packages/app/src/settings/providers/providers.tsx b/packages/app/src/settings/providers/providers.tsx
-index 1a51d3d..f269986 100644
+index 1a51d3d..5c5bac3 100644
 --- a/packages/app/src/settings/providers/providers.tsx
 +++ b/packages/app/src/settings/providers/providers.tsx
-@@ -325,6 +325,40 @@ export const SettingsProviders: Component<{
+@@ -4,6 +4,7 @@ import { useDialog } from "@opencode/ui/context/dialog"
+ import { Dialog, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
+ import { Icon } from "@opencode/ui/icon"
+ import { IconButton } from "@opencode/ui/icon-button"
++import { Tooltip } from "@opencode/ui/tooltip"
+ import { Menu } from "@opencode/ui/menu"
+ import { OpenCodeLogo } from "@/providers/opencode-logo"
+ import { showToast } from "@/shell/notifications/toast"
+@@ -17,6 +18,16 @@ import { formatServerError } from "@/runtime/server/errors"
+ import { CONSOLE_INTEGRATION } from "@/providers/connect/dialog-machine"
+ import { DialogConnectProvider, useProviderConnectController } from "@/providers/connect/dialog"
+ import { ProviderModelIcon } from "@/providers/models/provider-group"
++import {
++  copilotTwinBase,
++  FAMILY_INTEGRATIONS,
++  FAMILY_SIGN_IN_METHODS,
++  LOCAL_INTEGRATIONS,
++  MODEL_FAMILIES,
++  modelFamily,
++  providerFamily,
++  SIGN_IN_INTEGRATIONS,
++} from "@/providers/models/families"
+ import { SettingsList } from "@/settings/list"
+ import { activeProviderAccount, providerAccounts, type ProviderAccount } from "./accounts"
+ import { AccountNameInput } from "./account-name"
+@@ -48,6 +59,19 @@ const PROVIDER_NOTES = [
+   { match: (id: string) => id === "vercel", key: "dialog.provider.vercel.note" },
+ ] as const
+ 
++// What a connected provider is, in place of its bare id, which says little about whose account it is.
++const PROVIDER_ROLES = [
++  { match: (id: string) => id === "claude-agent", key: "settings.providers.role.claudeAgent" },
++  {
++    match: (id: string) => id === "codex-agent" || id.startsWith("codex-agent-"),
++    key: "settings.providers.role.codexAgent",
++  },
++] as const
++
++// Codex CLI accounts on this computer. Signing out of `codex` removes them; removing the provider here would only
++// hide it, with no way to show it again. Its ChatGPT sign-in is managed on the OpenAI row.
++const localCli = (id: string) => id === "codex-agent" || id.startsWith("codex-agent-")
++
+ export const SettingsProviders: Component<{
+   directory: string | undefined
+   onSelectProvider?: (providerID: string) => void
+@@ -76,7 +100,7 @@ export const SettingsProviders: Component<{
+   // Results that arrive after Settings closes still report through a toast, as the user asked for the change.
+   const run = (effect: SettingsProvidersEffect) => {
+     if (effect.type === "dialog.open") {
+-      providerConnect.select(effect.provider)
++      providerConnect.select(effect.provider, effect.method)
+       void dialog.show(
+         () => (
+           <DialogConnectProvider
+@@ -180,7 +204,8 @@ export const SettingsProviders: Component<{
+ 
+   // The list stays as it was while the dialog connects, so a new sign-in that briefly drops the
+   // Console workspace providers from the catalog can't flash rows behind the dialog.
+-  const connect = (provider?: string) => dispatch({ type: "dialog.opened", provider, catalog: untrack(available) })
++  const connect = (provider?: string, method?: string) =>
++    dispatch({ type: "dialog.opened", provider, method, catalog: untrack(available) })
+ 
+   const liveAvailable = createMemo(() => {
+     const connected = providers.connected()
+@@ -226,6 +251,63 @@ export const SettingsProviders: Component<{
+     return connected().filter((item) => !grouped.has(item.id))
+   })
+ 
++  const familyOf = (item: ProviderItem) => providerFamily(item.id, Object.keys(item.models))
++
++  // Copilot Proxy's Claude twin is the same account, so it is listed and removed with its base provider.
++  const twinOf = (item: ProviderItem) => displayed().find((other) => copilotTwinBase(other.id) === item.id)
++
++  // Where a family's accounts are added. Antigravity signs in through the Google integration only with its plugin.
++  const familyTarget = (family: (typeof MODEL_FAMILIES)[number]) => {
++    if (family === "other") return
++
++    return FAMILY_INTEGRATIONS[family].find((id) =>
++      integrations
++        .list()
++        .some(
++          (entry) =>
++            entry.id === id &&
++            (family !== "antigravity" || entry.methods.some((method) => "id" in method && method.id === "antigravity")),
++        ),
++    )
++  }
++
++  // Connected providers grouped by the subscription they bill, as the model picker's tabs are. A family this server
++  // can connect stays listed while nothing in it is connected, so its Connect button is always at hand.
++  const sections = createMemo(() => {
++    const items = displayed()
++    const ids = new Set(items.map((item) => item.id))
++
++    return MODEL_FAMILIES.flatMap((family) => {
++      const rows = items.filter((item) => !ids.has(copilotTwinBase(item.id) ?? "") && familyOf(item) === family)
++      const target = familyTarget(family)
++      const idle = integrations
++        .list()
++        .filter(
++          (entry) =>
++            LOCAL_INTEGRATIONS.has(entry.id) &&
++            !ids.has(entry.id) &&
++            entry.connections.length === 0 &&
++            modelFamily(entry.id, "") === family,
++        )
++
++      return rows.length > 0 || idle.length > 0 || (target && SIGN_IN_INTEGRATIONS.has(target))
++        ? [{ family, rows, idle, target }]
++        : []
++    })
++  })
++
++  const describe = (item: ProviderItem) => {
++    if (item.id === "google" && familyOf(item) === "antigravity")
++      return language.t("settings.providers.role.antigravity")
++    const key = PROVIDER_ROLES.find((role) => role.match(item.id))?.key
++
++    if (key) return language.t(key)
++    // A Copilot row's account name already says whose plan it is.
++    if (familyOf(item) === "copilot") return
++
++    return item.id
++  }
++
+   const popular = createMemo(() => {
+     const connectedIDs = new Set(connected().map((p) => p.id))
+     // The Console account (integration `opencode`) shares its id with the Zen provider. A stored API
+@@ -325,6 +407,48 @@ export const SettingsProviders: Component<{
      ))
    }
  
@@ -8895,16 +9368,24 @@ index 1a51d3d..f269986 100644
 +        description={language.t("settings.providers.remove.description", { id: item.id })}
 +        action={language.t("settings.providers.remove.action")}
 +        onConfirm={() => {
-+          void serverSdk.api.experimental.config.update({ disableProvider: item.id }).then(
-+            () => showToast({
-+              variant: "success",
-+              title: language.t("settings.providers.remove.success", { id: item.id }),
-+            }),
-+            (error: unknown) => showToast({
-+              variant: "error",
-+              title: language.t("common.requestFailed"),
-+              description: formatServerError(error, language.t),
-+            }),
++          const twin = twinOf(item)
++
++          void Promise.all(
++            [item, ...(twin ? [twin] : [])].map((provider) =>
++              serverSdk.api.experimental.config.update({ disableProvider: provider.id }),
++            ),
++          ).then(
++            () =>
++              showToast({
++                variant: "success",
++                title: language.t("settings.providers.remove.success", { id: item.id }),
++              }),
++            (error: unknown) =>
++              showToast({
++                variant: "error",
++                title: language.t("common.requestFailed"),
++                description: formatServerError(error, language.t),
++              }),
 +          )
 +        }}
 +      />
@@ -8925,67 +9406,76 @@ index 1a51d3d..f269986 100644
    const activate = (provider: ProviderItem, providerName: string, account: ProviderAccount) =>
      dispatch({
        type: "account.activate.requested",
-@@ -360,7 +394,8 @@ export const SettingsProviders: Component<{
-       />
-     ))
- 
--  function AccountMenu(menuProps: { provider: ProviderItem; name?: string }) {
-+  // `removable`: the options menu also removes the provider, so its row needs no separate Remove button.
-+  function AccountMenu(menuProps: { provider: ProviderItem; name?: string; removable?: boolean }) {
-     const accounts = () => providerAccounts(integration(menuProps.provider))
-     const active = () => activeProviderAccount(integration(menuProps.provider))
-     const name = () => menuProps.name ?? menuProps.provider.name
-@@ -370,7 +405,13 @@ export const SettingsProviders: Component<{
-       <Show
-         when={renaming()}
-         fallback={
--          <AccountMenuTrigger provider={menuProps.provider} name={name()} accounts={accounts()} active={active()} />
-+          <AccountMenuTrigger
-+            provider={menuProps.provider}
-+            name={name()}
-+            accounts={accounts()}
-+            active={active()}
-+            removable={menuProps.removable}
-+          />
-         }
-       >
-         {(account) => (
-@@ -390,6 +431,7 @@ export const SettingsProviders: Component<{
-     name: string
-     accounts: ProviderAccount[]
-     active: ProviderAccount | undefined
-+    removable?: boolean
-   }) {
-     const accounts = () => menuProps.accounts
-     const active = () => menuProps.active
-@@ -467,6 +509,12 @@ export const SettingsProviders: Component<{
-               >
-                 {language.t("dialog.provider.accounts.remove")}
+@@ -431,7 +555,10 @@ export const SettingsProviders: Component<{
+                 </Menu.RadioGroup>
+               </Menu.Group>
+               <Menu.Separator />
+-              <Menu.Item disabled={accountView().busy} onSelect={() => connect(menuProps.provider.id)}>
++              <Menu.Item
++                disabled={accountView().busy}
++                onSelect={() => connect(menuProps.provider.id, FAMILY_SIGN_IN_METHODS[menuProps.provider.id])}
++              >
+                 <Icon name="plus" class="shrink-0" />
+                 {language.t("settings.providers.account.add")}
                </Menu.Item>
-+              <Show when={menuProps.removable}>
-+                <Menu.Separator />
-+                <Menu.Item onSelect={() => removeProvider(menuProps.provider)}>
-+                  {language.t("settings.providers.remove.menu")}
-+                </Menu.Item>
-+              </Show>
-             </Menu.Content>
-           </Menu.Portal>
-         </Menu>
-@@ -509,40 +557,52 @@ export const SettingsProviders: Component<{
-                             <div class="settings-provider-main">
-                               <span class="settings-provider-name truncate">{item.name}</span>
-                               <Badge>{type(item)}</Badge>
-+                              <span
-+                                class="min-w-0 shrink-[999] truncate text-11-regular text-v2-text-text-muted"
-+                                title={item.id}
-+                              >
-+                                {item.id}
-+                              </span>
-                             </div>
-                           </div>
--                          <Show
+@@ -491,138 +618,217 @@ export const SettingsProviders: Component<{
+           <h3 class="settings-section-title">{language.t("settings.providers.section.connected")}</h3>
+           <SettingsList variant="catalog">
+             <Show
+-              when={displayed().length > 0}
++              when={sections().some((section) => section.rows.length > 0)}
+               fallback={<div class="settings-provider-empty">{language.t("settings.providers.connected.empty")}</div>}
+             >
+-              <For each={displayed()}>
+-                {(item) => {
+-                  const managedGroup = () => (consoleGroup()?.root.id === item.id ? consoleGroup() : undefined)
+-
+-                  return (
+-                    <Show
+-                      when={managedGroup()}
+-                      fallback={
+-                        <div class="settings-provider-row group">
+-                          <div class="settings-provider-lead">
+-                            <ProviderModelIcon provider={item} class="settings-provider-icon shrink-0" />
++              <For each={sections()}>
++                {(section) => (
++                  <>
++                    <div class="settings-provider-family">
++                      <span class="settings-provider-family-title">
++                        {language.t(`dialog.model.tab.${section.family}`)}
++                      </span>
++                      <Show when={!section.idle.some((entry) => entry.id === section.target) && section.target}>
++                        {(target) => (
++                          <Button
++                            size="small"
++                            variant="ghost-muted"
++                            icon="plus"
++                            onClick={() => connect(target(), FAMILY_SIGN_IN_METHODS[target()])}
++                          >
++                            {section.rows.length > 0
++                              ? language.t("settings.providers.family.add")
++                              : language.t("common.connect")}
++                          </Button>
++                        )}
++                      </Show>
++                    </div>
++                    <Show when={section.rows.length === 0 && section.idle.length === 0}>
++                      <div class="settings-provider-family-empty">{language.t("settings.providers.family.empty")}</div>
++                    </Show>
++                    <For each={section.rows}>
++                      {(item) => {
++                        const managedGroup = () => (consoleGroup()?.root.id === item.id ? consoleGroup() : undefined)
+ 
+-                            <div class="settings-provider-main">
+-                              <span class="settings-provider-name truncate">{item.name}</span>
+-                              <Badge>{type(item)}</Badge>
+-                            </div>
+-                          </div>
++                        return (
+                           <Show
 -                            when={canManageAccounts(item)}
--                            fallback={
++                            when={managedGroup()}
+                             fallback={
 -                              <Show
 -                                when={canDisconnect(item)}
 -                                fallback={
@@ -8998,8 +9488,75 @@ index 1a51d3d..f269986 100644
 -                                  {language.t("common.disconnect")}
 -                                </Button>
 -                              </Show>
--                            }
--                          >
++                              <div class="settings-provider-row group">
++                                <div class="settings-provider-lead">
++                                  <ProviderModelIcon provider={item} class="settings-provider-icon shrink-0" />
++
++                                  <div class="settings-provider-main">
++                                    <span class="settings-provider-name truncate">{item.name}</span>
++                                    {/* Environment variables connect a provider nothing here can disconnect; the badge says so. */}
++                                    <Tooltip
++                                      value={language.t("settings.providers.connected.environmentDescription")}
++                                      placement="top"
++                                      inactive={source(item) !== "env"}
++                                      class="shrink-0"
++                                    >
++                                      <Badge class="whitespace-nowrap">
++                                        {localCli(item.id) ? language.t("settings.providers.tag.cli") : type(item)}
++                                      </Badge>
++                                    </Tooltip>
++                                    <Show when={describe(item)}>
++                                      {(text) => (
++                                        <span
++                                          class="min-w-0 shrink-[999] truncate text-11-regular text-v2-text-text-muted"
++                                          title={item.id}
++                                        >
++                                          {text()}
++                                        </span>
++                                      )}
++                                    </Show>
++                                  </div>
++                                </div>
++                                <Show when={!localCli(item.id)}>
++                                  <div class="settings-provider-actions">
++                                    <Show
++                                      when={canManageAccounts(item)}
++                                      fallback={
++                                        <Show when={canDisconnect(item)}>
++                                          <Button
++                                            size="normal"
++                                            variant="ghost-muted"
++                                            onClick={() => disconnect(item, item.name)}
++                                          >
++                                            {language.t("common.disconnect")}
++                                          </Button>
++                                        </Show>
++                                      }
++                                    >
++                                      <Show when={activeProviderAccount(integration(item))?.status}>
++                                        {(status) => (
++                                          <Button
++                                            size="normal"
++                                            variant="ghost-muted"
++                                            class="text-[var(--v2-state-fg-warning)]"
++                                            title={status().message}
++                                            onClick={() => connect(item.id)}
++                                          >
++                                            {language.t("dialog.provider.needsSignIn")}
++                                          </Button>
++                                        )}
++                                      </Show>
++                                      <AccountMenu provider={item} />
++                                    </Show>
++                                    {/* An account row removes its accounts from the options menu instead. */}
++                                    <Show when={!canManageAccounts(item) || !activeProviderAccount(integration(item))}>
++                                      <RemoveProviderButton item={item} />
++                                    </Show>
++                                  </div>
++                                </Show>
++                              </div>
+                             }
+                           >
 -                            <Show when={activeProviderAccount(integration(item))?.status}>
 -                              {(status) => (
 -                                <Button
@@ -9008,56 +9565,163 @@ index 1a51d3d..f269986 100644
 -                                  class="text-[var(--v2-state-fg-warning)]"
 -                                  title={status().message}
 -                                  onClick={() => connect(item.id)}
-+                          <div class="settings-provider-actions">
-+                            <Show
-+                              when={canManageAccounts(item)}
-+                              fallback={
-+                                <Show
-+                                  when={canDisconnect(item)}
-+                                  fallback={
-+                                    <span class="settings-provider-env-hint">
-+                                      {language.t("settings.providers.connected.environmentDescription")}
-+                                    </span>
-+                                  }
-                                 >
+-                                >
 -                                  {language.t("dialog.provider.needsSignIn")}
 -                                </Button>
 -                              )}
-+                                  <Button size="normal" variant="ghost-muted" onClick={() => disconnect(item, item.name)}>
-+                                    {language.t("common.disconnect")}
-+                                  </Button>
-+                                </Show>
-+                              }
-+                            >
-+                              <Show when={activeProviderAccount(integration(item))?.status}>
-+                                {(status) => (
-+                                  <Button
-+                                    size="normal"
-+                                    variant="ghost-muted"
-+                                    class="text-[var(--v2-state-fg-warning)]"
-+                                    title={status().message}
-+                                    onClick={() => connect(item.id)}
-+                                  >
-+                                    {language.t("dialog.provider.needsSignIn")}
-+                                  </Button>
-+                                )}
-+                              </Show>
-+                              <AccountMenu provider={item} removable={!!activeProviderAccount(integration(item))} />
-                             </Show>
+-                            </Show>
 -                            <AccountMenu provider={item} />
 -                          </Show>
-+                            {/* The options menu removes the provider while it has an account to show it. */}
-+                            <Show when={!canManageAccounts(item) || !activeProviderAccount(integration(item))}>
-+                              <RemoveProviderButton item={item} />
-+                            </Show>
-+                          </div>
-                         </div>
-                       }
-                     >
-@@ -603,17 +663,18 @@ export const SettingsProviders: Component<{
-                               <div class="settings-provider-console-separator" aria-hidden="true" />
-                               <For each={group().providers}>
-                                 {(provider) => (
+-                        </div>
+-                      }
+-                    >
+-                      {(group) => (
+-                        <div class="settings-provider-console group">
+-                          <div class="settings-provider-console-header">
+-                            <div class="settings-provider-lead">
+-                              <OpenCodeLogo class="settings-provider-icon size-4 shrink-0" />
+-                              <div class="settings-provider-console-summary">
+-                                <div class="settings-provider-main">
+-                                  <span class="settings-provider-name truncate">
+-                                    {language.t("provider.connect.opencode.name")}
+-                                  </span>
+-                                  <Badge>{group().workspace}</Badge>
+-                                </div>
+-                                <Show when={group().providers.length > 1}>
+-                                  <button
+-                                    type="button"
+-                                    class="settings-provider-console-toggle"
+-                                    aria-expanded={consoleExpanded()}
+-                                    onClick={() => setConsoleExpanded((value) => !value)}
++                            {(group) => (
++                              <div class="settings-provider-console group">
++                                <div class="settings-provider-console-header">
++                                  <div class="settings-provider-lead">
++                                    <OpenCodeLogo class="settings-provider-icon size-4 shrink-0" />
++                                    <div class="settings-provider-console-summary">
++                                      <div class="settings-provider-main">
++                                        <span class="settings-provider-name truncate">
++                                          {language.t("provider.connect.opencode.name")}
++                                        </span>
++                                        <Badge>{group().workspace}</Badge>
++                                      </div>
++                                      <Show when={group().providers.length > 1}>
++                                        <button
++                                          type="button"
++                                          class="settings-provider-console-toggle"
++                                          aria-expanded={consoleExpanded()}
++                                          onClick={() => setConsoleExpanded((value) => !value)}
++                                        >
++                                          <span>
++                                            {language.plural(
++                                              "settings.providers.console.available",
++                                              group().providers.length,
++                                              { count: group().providers.length },
++                                            )}
++                                          </span>
++                                          <Icon
++                                            name="chevron-right"
++                                            classList={{
++                                              "settings-provider-console-chevron": true,
++                                              open: consoleExpanded(),
++                                            }}
++                                          />
++                                        </button>
++                                      </Show>
++                                    </div>
++                                  </div>
++                                  <Show
++                                    when={canManageAccounts(item)}
++                                    fallback={
++                                      <Button
++                                        size="normal"
++                                        variant="ghost-muted"
++                                        onClick={() => disconnect(item, language.t("provider.connect.opencode.name"))}
++                                      >
++                                        {language.t("common.disconnect")}
++                                      </Button>
++                                    }
+                                   >
+-                                    <span>
+-                                      {language.plural(
+-                                        "settings.providers.console.available",
+-                                        group().providers.length,
+-                                        { count: group().providers.length },
++                                    <AccountMenu provider={item} name={language.t("provider.connect.opencode.name")} />
++                                  </Show>
++                                </div>
++                                <Show when={consoleExpanded()}>
++                                  <div class="settings-provider-console-list">
++                                    <div class="settings-provider-console-separator" aria-hidden="true" />
++                                    <For each={group().providers}>
++                                      {(provider) => (
++                                        <div class="flex items-center gap-2">
++                                          <button
++                                            type="button"
++                                            class="settings-provider-console-item"
++                                            onClick={() => props.onSelectProvider?.(provider.id)}
++                                          >
++                                            <span>{provider.name.slice(group().prefix.length)}</span>
++                                            <span class="truncate text-11-regular text-v2-text-text-muted">
++                                              {provider.id}
++                                            </span>
++                                            <Icon name="chevron-right" class="settings-provider-console-item-chevron" />
++                                          </button>
++                                          <RemoveProviderButton item={provider} />
++                                        </div>
+                                       )}
+-                                    </span>
+-                                    <Icon
+-                                      name="chevron-right"
+-                                      classList={{
+-                                        "settings-provider-console-chevron": true,
+-                                        open: consoleExpanded(),
+-                                      }}
+-                                    />
+-                                  </button>
++                                    </For>
++                                  </div>
+                                 </Show>
+                               </div>
++                            )}
++                          </Show>
++                        )
++                      }}
++                    </For>
++                    <For each={section.idle}>
++                      {(entry) => (
++                        <div class="settings-provider-row group">
++                          <div class="settings-provider-lead">
++                            <ProviderModelIcon
++                              provider={{ id: entry.id, name: entry.name }}
++                              class="settings-provider-icon shrink-0"
++                            />
++                            <div class="settings-provider-main">
++                              <span class="settings-provider-name truncate text-v2-text-text-muted">{entry.name}</span>
++                              <span class="min-w-0 truncate text-11-regular text-v2-text-text-faint">
++                                {language.t("settings.providers.family.empty")}
++                              </span>
+                             </div>
+-                            <Show
+-                              when={canManageAccounts(item)}
+-                              fallback={
+-                                <Button
+-                                  size="normal"
+-                                  variant="ghost-muted"
+-                                  onClick={() => disconnect(item, language.t("provider.connect.opencode.name"))}
+-                                >
+-                                  {language.t("common.disconnect")}
+-                                </Button>
+-                              }
+-                            >
+-                              <AccountMenu provider={item} name={language.t("provider.connect.opencode.name")} />
+-                            </Show>
+                           </div>
+-                          <Show when={consoleExpanded()}>
+-                            <div class="settings-provider-console-list">
+-                              <div class="settings-provider-console-separator" aria-hidden="true" />
+-                              <For each={group().providers}>
+-                                {(provider) => (
 -                                  <button
 -                                    type="button"
 -                                    class="settings-provider-console-item"
@@ -9069,21 +9733,26 @@ index 1a51d3d..f269986 100644
 -                                      class="settings-provider-console-item-chevron"
 -                                    />
 -                                  </button>
-+                                  <div class="flex items-center gap-2">
-+                                    <button
-+                                      type="button"
-+                                      class="settings-provider-console-item"
-+                                      onClick={() => props.onSelectProvider?.(provider.id)}
-+                                    >
-+                                      <span>{provider.name.slice(group().prefix.length)}</span>
-+                                      <span class="truncate text-11-regular text-v2-text-text-muted">{provider.id}</span>
-+                                      <Icon name="chevron-right" class="settings-provider-console-item-chevron" />
-+                                    </button>
-+                                    <RemoveProviderButton item={provider} />
-+                                  </div>
-                                 )}
-                               </For>
-                             </div>
+-                                )}
+-                              </For>
+-                            </div>
+-                          </Show>
++                          <div class="settings-provider-actions">
++                            <Button size="normal" variant="ghost-muted" icon="plus" onClick={() => connect(entry.id)}>
++                              {language.t("common.connect")}
++                            </Button>
++                          </div>
+                         </div>
+                       )}
+-                    </Show>
+-                  )
+-                }}
++                    </For>
++                  </>
++                )}
+               </For>
+             </Show>
+           </SettingsList>
 diff --git a/packages/client/src/effect/api/api.ts b/packages/client/src/effect/api/api.ts
 index 54d8d8c..cad43e4 100644
 --- a/packages/client/src/effect/api/api.ts
@@ -9384,10 +10053,10 @@ index 562cc45..ae2f0ba 100644
 +}
 diff --git a/packages/app/src/providers/models/families.ts b/packages/app/src/providers/models/families.ts
 new file mode 100644
-index 0000000..fd0705e
+index 0000000..3904197
 --- /dev/null
 +++ b/packages/app/src/providers/models/families.ts
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,60 @@
 +// The model dialog's tabs: one per subscription a user is likely to have, so a long list of connected providers can
 +// be narrowed to one of them without scrolling.
 +export const MODEL_FAMILIES = ["claude", "codex", "antigravity", "copilot", "other"] as const
@@ -9409,14 +10078,53 @@ index 0000000..fd0705e
 +
 +  return MODEL_FAMILIES.filter((family) => present.has(family))
 +}
++
++// A provider's family. The Google provider carries Antigravity's models only when that plugin signed in.
++export function providerFamily(providerID: string, modelIDs: string[]): ModelFamily {
++  if (providerID === "google")
++    return modelIDs.some((id) => modelFamily(providerID, id) === "antigravity") ? "antigravity" : "other"
++
++  return modelFamily(providerID, "")
++}
++
++// Copilot Proxy lists its Claude models a second time under a twin provider; the twin belongs to this base.
++export function copilotTwinBase(providerID: string) {
++  if (providerID === "copilot-claude") return "copilot-proxy"
++
++  return providerID.match(/^(copilot-acct-.+)-claude$/)?.[1]
++}
++
++// Where each family's accounts are added: the connect dialog of the first of these integrations the server offers.
++export const FAMILY_INTEGRATIONS: Record<Exclude<ModelFamily, "other">, string[]> = {
++  claude: ["claude-agent", "anthropic"],
++  codex: ["openai"],
++  antigravity: ["google"],
++  copilot: ["copilot-proxy", "github-copilot"],
++}
++
++// Sign-ins whose family stays listed while empty, as the usage bar lists them. Every install offers API-key
++// providers such as Anthropic, so those families appear only once something in them is connected.
++export const SIGN_IN_INTEGRATIONS = new Set(["claude-agent", "openai", "google", "copilot-proxy"])
++
++// Harnesses that run a CLI on this computer. While one is not connected its family still lists it by name, so it can
++// be connected again after it was removed.
++export const LOCAL_INTEGRATIONS = new Set(["claude-agent", "copilot-agent"])
++
++// The browser sign-in a family's Connect button starts, as each subscription's own app signs in.
++export const FAMILY_SIGN_IN_METHODS: Partial<Record<string, string>> = {
++  openai: "chatgpt-browser",
++  google: "antigravity",
++  "copilot-proxy": "add-account",
++  "claude-agent": "claude-account",
++}
 diff --git a/packages/app/src/providers/models/families.test.ts b/packages/app/src/providers/models/families.test.ts
 new file mode 100644
-index 0000000..71d9b77
+index 0000000..d45ca80
 --- /dev/null
 +++ b/packages/app/src/providers/models/families.test.ts
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,48 @@
 +import { expect, test } from "bun:test"
-+import { modelFamilies, modelFamily } from "./families"
++import { copilotTwinBase, modelFamilies, modelFamily, providerFamily } from "./families"
 +
 +test("providers fall into the subscription they bill", () => {
 +  expect(modelFamily("claude-agent", "claude-opus-5-5")).toBe("claude")
@@ -9448,44 +10156,46 @@ index 0000000..71d9b77
 +  ).toEqual(["claude", "copilot", "other"])
 +  expect(modelFamilies([])).toEqual([])
 +})
++
++test("providers group by the family of the models they serve", () => {
++  expect(providerFamily("google", ["gemini-4-pro", "antigravity-gemini-4-pro"])).toBe("antigravity")
++  expect(providerFamily("google", ["gemini-4-pro"])).toBe("other")
++  expect(providerFamily("copilot-agent", [])).toBe("copilot")
++  expect(providerFamily("claude-agent", [])).toBe("claude")
++  expect(providerFamily("freellmapi", ["claude-opus-4-5"])).toBe("other")
++})
++
++test("Copilot Proxy's Claude twins point at their account", () => {
++  expect(copilotTwinBase("copilot-claude")).toBe("copilot-proxy")
++  expect(copilotTwinBase("copilot-acct-work-claude")).toBe("copilot-acct-work")
++  expect(copilotTwinBase("copilot-proxy")).toBeUndefined()
++  expect(copilotTwinBase("copilot-acct-work")).toBeUndefined()
++})
 diff --git a/packages/app/src/settings/settings.css b/packages/app/src/settings/settings.css
-index 385621c..26e6eb2 100644
+index 385621c..cffd7b1 100644
 --- a/packages/app/src/settings/settings.css
 +++ b/packages/app/src/settings/settings.css
-@@ -2426,3 +2426,40 @@
+@@ -2426,3 +2426,57 @@
    [data-slot="tabs-v2-trigger"] {
    padding-inline: 8px;
  }
 +
-+/* A connected provider's actions end at the row's edge, whichever of them a row has. The name keeps its width first:
-+   only the hover hint gives way, so a row never truncates its name beside empty space. */
++/* A connected provider's actions keep their width and end at the row's edge, whichever of them a row has. */
 +.settings-provider-actions {
 +  display: flex;
-+  flex: 0 999 auto;
-+  min-width: 0;
++  flex: none;
 +  align-items: center;
 +  gap: 8px;
 +  margin-inline-start: auto;
 +}
 +
-+.settings-provider-actions > :not(.settings-provider-env-hint) {
-+  flex-shrink: 0;
-+}
-+
-+.settings-provider-actions .settings-provider-env-hint {
-+  min-width: 0;
-+  overflow: hidden;
-+  text-overflow: ellipsis;
-+  white-space: nowrap;
-+}
-+
-+/* Shrinks only once the actions cannot: with an equal share, a fraction of a pixel would already put an ellipsis on
-+   the id. */
-+[data-component="connected-providers-section"] .settings-provider-row .settings-provider-lead {
-+  flex: 1 0.001 auto;
-+}
-+
 +.settings-provider-actions .settings-provider-account-actions {
++  max-width: 272px;
++}
++
++/* The actions box sizes to its content, so a share of it would leave the name being renamed a few letters wide. */
++.settings-provider-actions .settings-provider-account-input {
++  min-width: 200px;
 +  max-width: 272px;
 +}
 +
@@ -9493,3 +10203,543 @@ index 385621c..26e6eb2 100644
 +[data-component="connected-providers-section"] .settings-provider-row .settings-provider-main {
 +  flex-wrap: nowrap;
 +}
++
++/* Connected providers are grouped by subscription: a small heading with the family's Add account or Connect. */
++.settings-provider-family {
++  display: flex;
++  min-height: 28px;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
++  padding-top: 12px;
++}
++
++.settings-provider-family:first-child {
++  padding-top: 4px;
++}
++
++.settings-provider-family-title {
++  font-size: 11px;
++  font-weight: var(--font-weight-medium);
++  line-height: var(--line-height-compact);
++  color: var(--v2-text-text-muted);
++}
++
++.settings-provider-family-empty {
++  padding-block: 10px;
++  border-bottom: 0.5px solid var(--v2-border-border-base);
++  font-size: 13px;
++  font-weight: 440;
++  line-height: var(--line-height-compact);
++  color: var(--v2-text-text-faint);
++}
+diff --git a/packages/core/src/plugin/provider/claude-agent/claude/io.ts b/packages/core/src/plugin/provider/claude-agent/claude/io.ts
+index d71878e..65f1823 100644
+--- a/packages/core/src/plugin/provider/claude-agent/claude/io.ts
++++ b/packages/core/src/plugin/provider/claude-agent/claude/io.ts
+@@ -1,6 +1,9 @@
+ export * as ClaudeIO from "./io.js"
+ 
+ import type { Options } from "@anthropic-ai/claude-agent-sdk"
++import { spawn } from "child_process"
++import { existsSync } from "fs"
++import path from "path"
+ import { which } from "../../../../util/which.js"
+ import { ClaudeFork } from "./fork.js"
+ import { ClaudeSDK } from "./sdk.js"
+@@ -15,10 +18,12 @@ export interface Interface {
+   readonly sessionExists: (sessionID: string) => Promise<boolean>
+   readonly fork: (sessionID: string, messageID: string) => Promise<ClaudeFork.Result | undefined>
+   readonly remove: (sessionID: string) => Promise<void>
++  // Runs `claude auth login`, which opens Claude's sign-in page in the browser, and resolves with its exit code
++  readonly login?: () => Promise<number>
+ }
+ 
+ export const real: Interface = {
+-  which: () => process.env.OPENCODE_CLAUDE_PATH || which("claude") || undefined,
++  which: () => process.env.OPENCODE_CLAUDE_PATH || native(which("claude")) || undefined,
+   env: () => process.env,
+   sessionExists: async (sessionID) => {
+     const { getSessionInfo } = await ClaudeSDK.load()
+@@ -29,4 +34,27 @@ export const real: Interface = {
+     const { deleteSession } = await ClaudeSDK.load()
+     await deleteSession(sessionID)
+   },
++  login: () =>
++    new Promise((resolve) => {
++      const executable = real.which()
++      if (!executable) return resolve(1)
++      const child = spawn(executable, ["auth", "login", "--claudeai"], { stdio: "ignore", windowsHide: true })
++      // A sign-in left open in the browser must not keep the process forever.
++      const timer = setTimeout(() => child.kill(), LOGIN_TIMEOUT_MS)
++      child.once("error", () => resolve(1))
++      child.once("exit", (code) => {
++        clearTimeout(timer)
++        resolve(code ?? 1)
++      })
++    }),
++}
++
++const LOGIN_TIMEOUT_MS = 10 * 60 * 1000
++
++// npm installs Claude Code on Windows as a claude.cmd shim beside the package's own claude.exe. The SDK starts the
++// executable without a shell, which cannot run a .cmd, so the shim resolves to that exe.
++function native(file: string | null) {
++  if (!file || !/\.cmd$/i.test(file)) return file
++  const exe = path.join(path.dirname(file), "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")
++  return existsSync(exe) ? exe : file
+ }
+diff --git a/packages/app/src/settings/providers/machine.ts b/packages/app/src/settings/providers/machine.ts
+index 04ece2a..917105a 100644
+--- a/packages/app/src/settings/providers/machine.ts
++++ b/packages/app/src/settings/providers/machine.ts
+@@ -64,7 +64,12 @@ export type SettingsProvidersState<T = unknown> =
+ 
+ export type SettingsProvidersEvent<T = unknown> =
+   /** `catalog` is the live Connected list, which the list holds if nothing holds it yet. */
+-  | { readonly type: "dialog.opened"; readonly provider?: string; readonly catalog: readonly T[] }
++  | {
++      readonly type: "dialog.opened"
++      readonly provider?: string
++      readonly method?: string
++      readonly catalog: readonly T[]
++    }
+   | { readonly type: "dialog.closed"; readonly attempt: number }
+   | { readonly type: "dialog.refresh.settled"; readonly attempt: number }
+   | { readonly type: "account.rename.started"; readonly credentialID: string }
+@@ -99,7 +104,7 @@ export type SettingsProvidersEvent<T = unknown> =
+   | { readonly type: "catalog.synced"; readonly providerIDs: readonly string[] }
+ 
+ export type SettingsProvidersEffect =
+-  | { readonly type: "dialog.open"; readonly attempt: number; readonly provider?: string }
++  | { readonly type: "dialog.open"; readonly attempt: number; readonly provider?: string; readonly method?: string }
+   | { readonly type: "catalog.refresh"; readonly attempt: number }
+   | {
+       readonly type: "account.activate.run"
+@@ -146,7 +151,7 @@ export function transitionSettingsProviders<T>(
+         state.account,
+         state.renaming,
+       ),
+-      effects: [{ type: "dialog.open", attempt, provider: event.provider }],
++      effects: [{ type: "dialog.open", attempt, provider: event.provider, method: event.method }],
+     }
+   }
+ 
+diff --git a/packages/app/src/providers/connect/controller.ts b/packages/app/src/providers/connect/controller.ts
+index a473d57..a9e435f 100644
+--- a/packages/app/src/providers/connect/controller.ts
++++ b/packages/app/src/providers/connect/controller.ts
+@@ -35,6 +35,7 @@ export function createProviderDialogController(options: {
+   standalone: boolean
+   /** The caller's selected provider; the dialog follows it and writes its own selection back. */
+   selected: () => string | undefined
++  method?: () => string | undefined
+   onSelect: (provider: string | undefined) => void
+   selection?: ModelSelection
+   onConnected?: (provider: string) => void
+@@ -285,22 +286,24 @@ export function createProviderDialogController(options: {
+         .get({ integrationID, location })
+         .then((response) => response.data)
+         .catch(() => undefined)
+-        .then((integration) =>
++        .then((integration) => {
++          // An integration the server could not describe can still take an API key; one it describes
++          // without interactive methods (environment only) has nothing to connect here.
++          const methods = integration
++            ? connectMethods(integration)
++            : [{ type: "key" as const, label: language.t("provider.connect.method.apiKey") }]
++          const wanted = integrationID === options.selected() ? options.method?.() : undefined
++          const preferred = methods.findIndex((method) => "id" in method && method.id === wanted)
++
+           result({
+             type: "integration.loaded",
+             attempt: effect.attempt,
+-            // An integration the server could not describe can still take an API key; one it describes
+-            // without interactive methods (environment only) has nothing to connect here.
+-            catalog: {
+-              integration,
+-              methods: integration
+-                ? connectMethods(integration)
+-                : [{ type: "key", label: language.t("provider.connect.method.apiKey") }],
+-            },
++            catalog: { integration, methods },
+             // The dialog machine decides from its step whether a lone method starts on its own.
+             manual: false,
+-          }),
+-        )
++            ...(wanted && preferred !== -1 ? { preferred } : {}),
++          })
++        })
+ 
+       return
+     }
+diff --git a/packages/app/src/providers/connect/machine.ts b/packages/app/src/providers/connect/machine.ts
+index e6dc5e5..14e7ebf 100644
+--- a/packages/app/src/providers/connect/machine.ts
++++ b/packages/app/src/providers/connect/machine.ts
+@@ -109,6 +109,8 @@ export type ProviderConnectEvent =
+       readonly attempt: number
+       readonly catalog: ProviderCatalog
+       readonly manual: boolean
++      /** The method the caller asked to start, which skips the method list. */
++      readonly preferred?: number
+     }
+   | { readonly type: "method.selected"; readonly index: number }
+   | { readonly type: "form"; readonly event: ProviderFormInput }
+@@ -219,6 +221,19 @@ export function transitionProviderConnect(
+   if (state.status === "loading") {
+     if (event.type !== "integration.loaded") return unchanged(state)
+ 
++    const preferred = event.preferred === undefined ? undefined : event.catalog.methods[event.preferred]
++
++    // A sign-in the caller asked for goes straight to the browser; a form with nothing required stays unasked.
++    if (!event.manual && event.preferred !== undefined && preferred)
++      return select(
++        event.catalog,
++        event.preferred,
++        state.attempt + 1,
++        "form" in preferred && preferred.form?.every((field) => !("required" in field && field.required))
++          ? {}
++          : undefined,
++      )
++
+     if (!event.manual && event.catalog.methods.length === 1) return select(event.catalog, 0, state.attempt + 1)
+ 
+     return unchanged({ status: "choosing", attempt: state.attempt, catalog: event.catalog })
+diff --git a/packages/app/src/providers/connect/machine.test.ts b/packages/app/src/providers/connect/machine.test.ts
+index d4feccc..42d2023 100644
+--- a/packages/app/src/providers/connect/machine.test.ts
++++ b/packages/app/src/providers/connect/machine.test.ts
+@@ -93,6 +93,40 @@ test.each([
+   })
+ })
+ 
++test.each([
++  { name: "starts the method the caller asked for", manual: false, start: oauth },
++  { name: "still lists the methods when the step asks to choose", manual: true, start: undefined },
++])("a preferred sign-in $name", (row) => {
++  const result = replay([
++    {
++      type: "integration.loaded",
++      attempt: 0,
++      catalog: { methods: [key, oauth, command] },
++      manual: row.manual,
++      preferred: 1,
++    },
++  ])
++  const start = result.effects.find((effect) => effect.type === "start")
++
++  expect(start?.type === "start" ? start.method : undefined).toEqual(row.start)
++  expect(result.state.status === "choosing").toBe(row.start === undefined)
++})
++
++test.each([
++  { name: "skips a form with only optional fields", required: false, status: "starting" },
++  { name: "still asks a form with a required field", required: true, status: "form" },
++])("a preferred sign-in $name", (row) => {
++  const asking: ProviderConnectMethod = {
++    ...oauth,
++    form: [{ type: "string", key: "projectId", title: "Project", required: row.required }],
++  }
++  const result = replay([
++    { type: "integration.loaded", attempt: 0, catalog: { methods: [key, asking] }, manual: false, preferred: 1 },
++  ])
++
++  expect(result.state.status).toBe(row.status)
++})
++
+ test("a request abandoned with Back does not settle the next request for the same method", () => {
+   const first = submittingKey()
+ 
+diff --git a/packages/app/src/providers/connect/dialog.tsx b/packages/app/src/providers/connect/dialog.tsx
+index 7ddc723..9d2eeab 100644
+--- a/packages/app/src/providers/connect/dialog.tsx
++++ b/packages/app/src/providers/connect/dialog.tsx
+@@ -44,12 +44,14 @@ import "@/shell/search-list.css"
+ import "./models.css"
+ 
+ export function useProviderConnectController() {
+-  const [store, setStore] = createStore<{ selected?: string }>({})
+-  const reset = () => setStore("selected", undefined)
++  const [store, setStore] = createStore<{ selected?: string; method?: string }>({})
++  const reset = () => setStore({ selected: undefined, method: undefined })
+ 
+   return {
+     selected: () => store.selected,
+-    select: (provider?: string) => setStore("selected", provider),
++    /** The sign-in method to start once the selected provider loads, instead of listing its methods. */
++    method: () => store.method,
++    select: (provider?: string, method?: string) => setStore({ selected: provider, method }),
+     reset,
+   }
+ }
+@@ -87,7 +89,10 @@ export const DialogConnectProvider: Component<{
+     directory: props.defaultLocation ? undefined : (props.directory ?? decode64(params.dir)),
+     standalone: !!props.standalone,
+     selected: external.selected,
+-    onSelect: external.select,
++    method: external.method,
++    // The dialog echoes the provider it opened with; that keeps the sign-in the caller asked for.
++    onSelect: (provider) =>
++      external.select(provider, provider === external.selected() ? external.method() : undefined),
+     selection: props.selection,
+     onConnected: (provider) => props.onConnected?.(provider),
+   })
+diff --git a/packages/core/src/plugin/provider/claude-agent/integration.ts b/packages/core/src/plugin/provider/claude-agent/integration.ts
+index 900f36a..3ba435d 100644
+--- a/packages/core/src/plugin/provider/claude-agent/integration.ts
++++ b/packages/core/src/plugin/provider/claude-agent/integration.ts
+@@ -4,6 +4,7 @@ import type { Context } from "@opencode/plugin/effect/plugin"
+ import { Effect, Stream, SubscriptionRef } from "effect"
+ import type { IntegrationConnection } from "../../../integration/connection.js"
+ import { ProviderRefresh } from "../refresh.js"
++import type { ClaudeIO } from "./claude/io.js"
+ import { ClaudeProbe } from "./claude/probe.js"
+ import type { ClaudeStatus } from "./claude/status.js"
+ import { ClaudeProvider } from "./provider.js"
+@@ -15,7 +16,9 @@ export const METHOD_ID = "claude-login"
+ export const register = Effect.fn("ClaudeIntegration.register")(function* (
+   ctx: Context,
+   status: ClaudeStatus.Interface,
++  io?: ClaudeIO.Interface,
+ ) {
++  const scope = yield* Effect.scope
+   yield* ctx.integration.transform((editor) => {
+     editor.update(ClaudeProvider.ID, (integration) => {
+       integration.name = "Claude Agent"
+@@ -43,8 +46,21 @@ export const register = Effect.fn("ClaudeIntegration.register")(function* (
+   )
+ 
+   // Check again when the user connects. opencode keeps a problem per connection, so a new connection starts with
+-  // none, and the user may have just run `claude auth login`.
+-  yield* ProviderRefresh.onSwitch(ClaudeProvider.ID, status.refresh())
++  // none, and the user may have just run `claude auth login`. Still logged out, the user gets Claude's sign-in page
++  // in the browser, as other providers' sign-ins open theirs, and Claude Code is checked again once it finishes.
++  let signingIn = false
++  const signIn = Effect.gen(function* () {
++    const login = io?.login
++    const state = yield* SubscriptionRef.get(status.state)
++    if (!login || signingIn || state.type !== "ready" || ClaudeProbe.isLoggedIn(state.probe.account)) return
++    signingIn = true
++    const code = yield* Effect.promise(login).pipe(Effect.ensuring(Effect.sync(() => (signingIn = false))))
++    if (code === 0) yield* status.refresh()
++  })
++  yield* ProviderRefresh.onSwitch(
++    ClaudeProvider.ID,
++    status.refresh().pipe(Effect.andThen(signIn.pipe(Effect.forkIn(scope)))),
++  )
+ })
+ 
+ function problem(state: ClaudeStatus.State): IntegrationConnection.Status | undefined {
+@@ -57,6 +73,10 @@ function problem(state: ClaudeStatus.State): IntegrationConnection.Status | unde
+   // The message already says what went wrong with Claude Code.
+   if (state.type === "failed") return { status: "needs_auth", message: state.message }
+   if (state.type === "ready" && !ClaudeProbe.isLoggedIn(state.probe.account))
+-    return { status: "needs_auth", message: "Claude Code is not logged in. Run `claude auth login` in a terminal." }
++    return {
++      status: "needs_auth",
++      message:
++        "Claude Code is not logged in. Sign in on the Claude page that opened in your browser, or run `claude auth login` in a terminal.",
++    }
+   return undefined
+ }
+diff --git a/packages/core/src/plugin/provider/claude-agent/index.ts b/packages/core/src/plugin/provider/claude-agent/index.ts
+index ea217f5..3ab80eb 100644
+--- a/packages/core/src/plugin/provider/claude-agent/index.ts
++++ b/packages/core/src/plugin/provider/claude-agent/index.ts
+@@ -38,7 +38,7 @@ export const make = (io: ClaudeIO.Interface, registry = ClaudeSessions.registry(
+           Effect.forkScoped({ startImmediately: true }),
+         )
+       yield* ClaudeProvider.register(ctx, status, io)
+-      yield* ClaudeIntegration.register(ctx, status)
++      yield* ClaudeIntegration.register(ctx, status, io)
+       yield* ClaudeAISDK.register(ctx, sessions)
+       yield* ClaudeSessionHooks.register(ctx)
+       yield* ClaudeInstructions.register(ctx)
+diff --git a/packages/core/test/plugin/provider/claude-agent/plugin.test.ts b/packages/core/test/plugin/provider/claude-agent/plugin.test.ts
+index 98c1084..738fc3f 100644
+--- a/packages/core/test/plugin/provider/claude-agent/plugin.test.ts
++++ b/packages/core/test/plugin/provider/claude-agent/plugin.test.ts
+@@ -292,6 +292,24 @@ describe("ClaudeAgentPlugin connection", () => {
+     }),
+   )
+ 
++  it.live("connecting while logged out opens Claude's sign-in page once", () =>
++    Effect.gen(function* () {
++      const onConnect = FakeClaude.expectStartup({ recording: "startup-logged-out" })
++      const claude = FakeClaude.make([onConnect])
++      const logins: number[] = []
++      // A cancelled sign-in leaves the status as it was, so nothing checks Claude Code again.
++      yield* addPlugin({ ...FakeIO.make({ claude }), login: async () => logins.push(1) && 1 })
++      yield* connect
++      yield* Effect.promise(() => claude.reached(onConnect))
++      yield* eventually(connectionStatus, (status) => status !== undefined)
++      yield* eventually(
++        Effect.sync(() => logins.length),
++        (count) => count === 1,
++      )
++      claude.check()
++    }),
++  )
++
+   it.live("connecting with an old claude still lists its models", () =>
+     Effect.gen(function* () {
+       const onConnect = FakeClaude.expectStartup()
+diff --git a/packages/app/src/providers/connect/dialog-machine.test.ts b/packages/app/src/providers/connect/dialog-machine.test.ts
+index 4e152d8..ee64f60 100644
+--- a/packages/app/src/providers/connect/dialog-machine.test.ts
++++ b/packages/app/src/providers/connect/dialog-machine.test.ts
+@@ -183,6 +183,33 @@ function claudeCheck(state: ProviderDialogState) {
+   return step.phase.check
+ }
+ 
++test("Add account's Claude browser sign-in leaves the Claude Agent setup and starts at once", () => {
++  const browser: ProviderConnectMethod = {
++    id: "claude-account",
++    type: "command",
++    label: "Sign in to Claude in your browser",
++    command: ["node", "claude-login.mjs"],
++  }
++  const opened = replay([selected("claude-agent", false, accounts(1))])
++  expect(provider(opened.state).step.kind).toBe("claude")
++
++  const started = replay(
++    [
++      result(opened.state, {
++        type: "integration.loaded",
++        attempt: 0,
++        catalog: { methods: [external, browser] },
++        manual: false,
++        preferred: 1,
++      }),
++    ],
++    opened.state,
++  )
++
++  expect(provider(started.state).step.kind).toBe("connect")
++  expect(connectEffect(started.effects, "start").method).toEqual(browser)
++})
++
+ test("Back from a pending OAuth sign-in to the provider list allows backdrop dismiss again and cancels the attempt", () => {
+   const waiting = waitingOAuth("github-copilot")
+   expect(selectProviderDialogView(waiting.state).preventBackdropDismiss).toBe(true)
+diff --git a/packages/app/src/providers/connect/dialog-machine.ts b/packages/app/src/providers/connect/dialog-machine.ts
+index 9c929cc..fabfa6d 100644
+--- a/packages/app/src/providers/connect/dialog-machine.ts
++++ b/packages/app/src/providers/connect/dialog-machine.ts
+@@ -801,6 +801,18 @@ function connected(
+       wrap(event.session, event.provider, transitionProviderConnect({ status: "disposed" }, event.event)),
+     )
+ 
++  // A sign-in the caller asked for, as Add account's browser sign-in, leaves the Claude Agent setup to run it.
++  if (event.event.type === "integration.loaded" && step.kind === "claude" && event.event.preferred !== undefined) {
++    const next: ProviderDialogStep = { kind: "connect", returnTo: step.returnTo, connect: step.connect }
++
++    return connectTransition(
++      { ...state, step: next },
++      next,
++      transitionProviderConnect(step.connect, { ...event.event, manual: false }),
++      event.catalog,
++    )
++  }
++
+   // Whether a lone method starts on its own depends on the step: the accounts list and the Claude Agent setup
+   // wait for the user.
+   const input =
+diff --git a/packages/app/src/shell/commands/command.tsx b/packages/app/src/shell/commands/command.tsx
+index 7c916ee..a1d34ce 100644
+--- a/packages/app/src/shell/commands/command.tsx
++++ b/packages/app/src/shell/commands/command.tsx
+@@ -380,7 +380,11 @@ function isEditableTarget(target: EventTarget | null) {
+   return false
+ }
+ 
+-export const { use: useCommand, provider: CommandProvider } = createSimpleContext({
++export const {
++  use: useCommand,
++  provider: CommandProvider,
++  context: CommandContext,
++} = createSimpleContext({
+   name: "Command",
+   init: () => {
+     const dialog = useDialog()
+diff --git a/packages/core/src/integration.ts b/packages/core/src/integration.ts
+index 842f59e..32e7a56 100644
+--- a/packages/core/src/integration.ts
++++ b/packages/core/src/integration.ts
+@@ -11,6 +11,7 @@ import {
+   Exit,
+   Fiber,
+   Layer,
++  Option,
+   Schedule,
+   Schema,
+   Scope,
+@@ -496,10 +497,11 @@ const layer = Layer.effect(
+     const settleCommand = Effect.fnUntraced(function* (attemptID: AttemptID, exit: Exit.Exit<string, unknown>) {
+       const attempt = yield* claim(commandAttempts, attemptID, exit)
+       if (!attempt || Exit.isFailure(exit)) return
++      const output = commandOutput(exit.value)
+       const persistence = yield* createCredential({
+         integrationID: attempt.integrationID,
+-        label: attempt.label,
+-        value: Credential.Key.make({ type: "key", key: exit.value }),
++        label: attempt.label ?? output.label,
++        value: Credential.Key.make({ type: "key", key: output.key }),
+       }).pipe(Effect.asVoid, Effect.exit)
+       yield* record(commandAttempts, attemptID, attempt, persistence)
+       yield* close(attempt.scope)
+@@ -835,6 +837,13 @@ const layer = Layer.effect(
+   }),
+ )
+ 
++// A command prints its credential, or `{"key": ..., "label": ...}` to also name the account it signed in.
++const decodeCommandOutput = Schema.decodeUnknownOption(
++  Schema.fromJsonString(Schema.Struct({ key: Schema.String, label: Schema.optional(Schema.String) })),
++)
++const commandOutput = (output: string): { key: string; label?: string } =>
++  Option.getOrElse(decodeCommandOutput(output), () => ({ key: output }))
++
+ const sameMethod = (a: Method, b: Method) => a.type === b.type && (!("id" in a) || !("id" in b) || a.id === b.id)
+ 
+ // Methods without a form reject answers when named; OAuth ignores answers it has no form for.
+diff --git a/packages/core/test/integration.test.ts b/packages/core/test/integration.test.ts
+index ebd303a..5b0438e 100644
+--- a/packages/core/test/integration.test.ts
++++ b/packages/core/test/integration.test.ts
+@@ -257,6 +257,35 @@ describe("Integration", () => {
+     }),
+   )
+ 
++  it.live("names the account a command signed in when it prints a label beside its credential", () =>
++    Effect.gen(function* () {
++      const integrations = yield* Integration.Service
++      const credentials = yield* Credential.Service
++      const integrationID = Integration.ID.make("company")
++      const methodID = Integration.MethodID.make("login")
++      yield* integrations.transform((editor) =>
++        editor.method.update({
++          integrationID,
++          method: {
++            id: methodID,
++            type: "command",
++            label: "Log in",
++            command: [process.execPath, "-e", `console.log(JSON.stringify({ key: "secret", label: "Work account" }))`],
++          },
++        }),
++      )
++
++      const attempt = yield* integrations.command.connect({ integrationID, methodID })
++      yield* eventually(
++        integrations.command.status({ integrationID, attemptID: attempt.attemptID }),
++        (status) => status.status === "complete",
++      )
++      expect(yield* credentials.list(integrationID)).toEqual([
++        expect.objectContaining({ label: "Work account", value: Credential.Key.make({ type: "key", key: "secret" }) }),
++      ])
++    }),
++  )
++
+   it.effect("completes code OAuth once and stores the credential", () =>
+     Effect.gen(function* () {
+       const integrations = yield* Integration.Service

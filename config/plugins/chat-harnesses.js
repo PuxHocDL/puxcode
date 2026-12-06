@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 const PACKAGE = '@puxcode/codex-agent';
 const COPILOT_PACKAGE = '@puxcode/copilot-agent';
+export const COPILOT_METHOD = 'gh-login';
+export const CLAUDE_METHOD = 'claude-account';
 export const harnessFor = (providerID) => providerID === 'claude-agent' ? 'claude'
   : providerID === 'codex-agent' || providerID.startsWith('codex-agent-') ? 'codex'
   : providerID === 'copilot-agent' ? 'copilot' : 'opencode';
@@ -19,6 +21,16 @@ function claudeHomes() {
 }
 
 export async function registerChatHarnesses(ctx, { executable = findCodex(), accounts = codexHomes(), claudeAccounts = claudeHomes(), openServer, copilotSdk } = {}) {
+  // Add account signs in to Claude in the browser; the credential names the account's config folder.
+  await ctx.integration.transform((editor) => {
+    editor.method.update({
+      integrationID: 'claude-agent',
+      method: {
+        id: CLAUDE_METHOD, type: 'command', label: 'Sign in to Claude in your browser',
+        command: ['node', fileURLToPath(new URL('../scripts/claude-login.mjs', import.meta.url))],
+      },
+    });
+  });
   if (claudeAccounts.length) {
     await ctx.provider.transform((editor) => {
       const base = editor.get('claude-agent');
@@ -59,17 +71,27 @@ export async function registerChatHarnesses(ctx, { executable = findCodex(), acc
   }
   if (copilotSdk) {
     const packageName = `aisdk:${COPILOT_PACKAGE}`;
-    const catalog = await listCopilotModels(copilotSdk).catch((error) => {
+    const { login, models: catalog } = await listCopilotModels(copilotSdk).catch((error) => {
       console.warn('GitHub Copilot models could not load:', error.message);
-      return [];
+      return { models: [] };
     });
     const models = new Map([['auto', { id: 'auto', name: 'Auto' }]]);
     for (const model of catalog) {
       if (model.id && model.policy?.state !== 'disabled' && !models.has(model.id)) models.set(model.id, model);
     }
+    // The Copilot CLI signs in through `gh`, which other tools share, so removing it from PuxCode only deletes this
+    // marker; the provider is listed while the marker is there.
+    await ctx.integration.transform((editor) => {
+      editor.update('copilot-agent', (integration) => { integration.name = 'GitHub Copilot CLI'; });
+      editor.method.update({
+        integrationID: 'copilot-agent',
+        method: { id: COPILOT_METHOD, type: 'external', label: 'Use the GitHub CLI (gh) login on this computer' },
+      });
+    });
     await ctx.provider.transform((editor) => {
       editor.add({
-        info: { id: 'copilot-agent', name: 'GitHub Copilot', package: packageName, activation: 'enabled' },
+        // The GitHub login names the account, as Copilot Proxy's accounts are named in Settings.
+        info: { id: 'copilot-agent', name: login ? `GitHub Copilot CLI · ${login}` : 'GitHub Copilot CLI', package: packageName, activation: 'auto' },
         models: [...models.values()].map(({ id, name, capabilities }) => ({
           id, modelID: id, providerID: 'copilot-agent', name: name || id, family: 'copilot',
           package: packageName, type: 'chat', capabilities: { tools: true, input: ['text'], output: ['text'] },

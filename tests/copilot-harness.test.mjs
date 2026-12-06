@@ -29,13 +29,25 @@ test('Copilot registers the signed-in account models and keeps Auto as the defau
   };
   const hook = async () => {};
   const providers = [];
+  const methods = [];
   const ctx = {
     provider: { transform: async (fn) => fn({ add: (provider) => providers.push(provider) }) },
+    integration: { transform: async (fn) => fn({ update: () => {}, method: { update: (method) => methods.push(method) } }) },
     aisdk: { hook }, session: { hook }, permission: { hook },
   };
   const options = { executable: null, accounts: [], claudeAccounts: [], copilotSdk };
   await plugin.registerChatHarnesses(ctx, options);
   assert.deepEqual(providers[0].models.map(({ id }) => id), ['auto', 'example-model']);
+  // Listed only while its Settings marker is connected, so removing it there hides it without signing gh out.
+  assert.equal(providers[0].info.activation, 'auto');
+  // Add account signs in to Claude in the browser through the installed script.
+  const claude = methods.find((method) => method.integrationID === 'claude-agent').method;
+  assert.equal(claude.type, 'command');
+  assert.match(claude.command[1], /claude-login.mjs$/);
+  assert.deepEqual(methods.find((method) => method.integrationID === 'copilot-agent'), {
+    integrationID: 'copilot-agent',
+    method: { id: 'gh-login', type: 'external', label: 'Use the GitHub CLI (gh) login on this computer' },
+  });
   const { modelID, providerID, name, limit } = providers[0].models[1];
   assert.deepEqual({ modelID, providerID, name, limit }, {
     modelID: 'example-model', providerID: 'copilot-agent', name: 'Example Model', limit: { context: 200000, output: 16000 },

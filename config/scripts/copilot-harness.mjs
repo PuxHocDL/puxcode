@@ -19,14 +19,15 @@ export function createCopilotClient(sdk) {
   });
 }
 
+// The Copilot CLI's models and the GitHub login they belong to; without a login it lists none.
 export async function listCopilotModels(sdk) {
   const client = createCopilotClient(sdk);
   let timer;
   try {
     const load = async () => {
       await client.start();
-      const { isAuthenticated } = await client.getAuthStatus();
-      return isAuthenticated ? client.listModels() : [];
+      const { isAuthenticated, login } = await client.getAuthStatus();
+      return isAuthenticated ? { login, models: await client.listModels() } : { models: [] };
     };
     const timeout = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error('Copilot model discovery timed out')), 8000);

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { PassThrough } from 'node:stream';
 
 const runtime = await import('../config/scripts/codex-app-server.mjs').catch(() => ({}));
@@ -240,6 +243,7 @@ test('Harness ownership is saved once, permits model changes, and rejects anothe
   const ctx = {
     location: { directory: 'project' }, storage: {}, permission: { hook: async (name, fn) => hooks.set(`permission.${name}`, fn) },
     provider: { transform: async (fn) => fn({ add: (p) => providers.push(p), get: () => undefined }) },
+    integration: { transform: async () => {} },
     aisdk: { hook: async () => {} },
     session: {
       hook: async (name, fn) => hooks.set(name, fn),
@@ -276,14 +280,35 @@ test('Claude connects through an external login without copying credentials or r
   assert.equal(typeof connections.syncClaudeHarness, 'function');
   const calls = [];
   const service = { api: async (...args) => calls.push(args) };
-  await connections.syncClaudeHarness(service, { data: [] }, true);
+  const first = stateFile();
+  await connections.syncClaudeHarness(service, { data: [] }, true, first);
   assert.deepEqual(calls[0][2].value, { type: 'external', methodID: 'claude-login' });
   assert.equal(calls[0][2].integrationID, 'claude-agent');
   calls.length = 0;
-  await connections.syncClaudeHarness(service, { data: [{ integrationID: 'claude-agent' }] }, true);
-  await connections.syncClaudeHarness(service, { data: [] }, false);
+  await connections.syncClaudeHarness(service, { data: [{ integrationID: 'claude-agent' }] }, true, stateFile());
+  await connections.syncClaudeHarness(service, { data: [] }, false, stateFile());
+  assert.equal(calls.length, 0);
+  // Removed in Settings after the first launch: the next launch leaves it removed.
+  await connections.syncClaudeHarness(service, { data: [] }, true, first);
   assert.equal(calls.length, 0);
 });
+
+test('The Copilot CLI connects once with a marker named after its GitHub login', async () => {
+  const file = stateFile();
+  const calls = [];
+  const service = { api: async (...args) => calls.push(args) };
+  await connections.syncCopilotHarness(service, { data: [] }, null, file);
+  assert.equal(calls.length, 0);
+  await connections.syncCopilotHarness(service, { data: [] }, 'octocat', file);
+  assert.deepEqual(calls[0][2].value, { type: 'external', methodID: 'gh-login' });
+  assert.equal(calls[0][2].label, 'GitHub Copilot CLI · octocat');
+  await connections.syncCopilotHarness(service, { data: [] }, 'octocat', file);
+  assert.equal(calls.length, 1);
+});
+
+function stateFile() {
+  return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'puxcode-harness-')), 'connected.json');
+}
 
 test('Claude account models retain native model ids and select isolated config directories', async () => {
   const hooks = new Map();
@@ -292,6 +317,7 @@ test('Claude account models retain native model ids and select isolated config d
   const session = { id: 'session-one', time: {}, metadata: {} };
   await plugin.registerChatHarnesses({
     provider: { transform: async (fn) => fn({ get: () => ({ models: new Map([['sonnet', base]]) }), models: { set: (_, value) => { models = value; } } }) },
+    integration: { transform: async () => {} },
     session: { get: async () => session, update: async ({ metadata }) => { session.metadata = metadata; }, hook: async (name, fn) => hooks.set(name, fn) },
     permission: { hook: async () => {} },
   }, { executable: null, accounts: [], claudeAccounts: [{ name: 'claude2', home: 'C:/accounts/claude2' }] });
