@@ -153,6 +153,7 @@ Everyone uses their own keys. FreeLLMAPI encrypts them, and they never leave you
 | `/memory [query \| fact]` | View, search or save project memories and preferences |
 | `/commit [args]` | Group changes into clean Conventional Commits |
 | `/rmslop` | Strip AI slop, dead code and boilerplate from recent changes |
+| `/prompt [task \| prompt \| file]` | Turn a task description into a structured XML prompt, or improve an existing one |
 
 Skills and MCP tools load on their own when a task needs them.
 
@@ -246,7 +247,7 @@ launcher.vbs / launcher.ps1 desktop shortcut: pull updates, rebuild if needed (l
 assets/                     PuxCode icon, Pixelify Sans font (OFL), pokimg Pokémon sprites, sprite-manifest.json
 patches/                    OpenCode 2.3.2 patch (plugins, PuxCode branding and desktop identity, Windows fixes)
 config/scripts/             model filter, quota as text, codex-quota.mjs, harness.ps1 (starts Claude Code, Codex or agy)
-config/commands/            /free-models, /free-quota, /memory, /commit, /rmslop, /ponytail…
+config/commands/            /free-models, /free-quota, /memory, /commit, /rmslop, /prompt, /ponytail…
 config/plugins/             OpenCode plugins: ponytail, slim-context, tool-guardrails, project-memory, git-memory, skill-management
 config/skills/              bundled skills (Ponytail, Superpowers, Anthropic Office/PDF/MCP/Web…)
 config/AGENTS.md            working agreement for OpenCode
