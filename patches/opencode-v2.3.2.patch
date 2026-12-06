@@ -1574,10 +1574,10 @@ index 707c323..24dc545 100644
      })
  
 diff --git a/packages/desktop/src/renderer/startup/splash.css b/packages/desktop/src/renderer/startup/splash.css
-index a0f75f1..b05f84e 100644
+index a0f75f1..1d569aa 100644
 --- a/packages/desktop/src/renderer/startup/splash.css
 +++ b/packages/desktop/src/renderer/startup/splash.css
-@@ -23,3 +23,151 @@
+@@ -23,3 +23,156 @@
      stroke-dasharray: none;
    }
  }
@@ -1592,7 +1592,12 @@ index a0f75f1..b05f84e 100644
 +  display: flex;
 +  flex-direction: column;
 +  align-items: center;
-+  min-width: 420px;
++  justify-content: center;
++  /* A fixed card: sized by its content, it grew as the pixel font and the partner's sprite loaded in. */
++  box-sizing: border-box;
++  width: 480px;
++  height: 400px;
++  flex: none;
 +  padding: 36px 56px 32px;
 +  border: 3px solid var(--pux-splash-ink);
 +  background: var(--v2-background-bg-base);
@@ -4390,10 +4395,10 @@ index 0000000..1b9892a
 +export const randomName = () => NAMES[Math.floor(Math.random() * NAMES.length)]
 diff --git a/packages/gui-plugins/src/pokemon/style.ts b/packages/gui-plugins/src/pokemon/style.ts
 new file mode 100644
-index 0000000..b5b2ff1
+index 0000000..0fa28af
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/style.ts
-@@ -0,0 +1,785 @@
+@@ -0,0 +1,786 @@
 +import fontUrl from "./font/PixelifySans.ttf?url"
 +
 +/**
@@ -4531,7 +4536,8 @@ index 0000000..b5b2ff1
 +/* The partner answers: its sprite sits beside every assistant turn, bobbing gently. */
 +[data-slot="session-turn-assistant-content"] {
 +  position: relative;
-+  padding-left: 60px;
++  /* Room for the 44px sprite and a clear gap before the answer, even while Dynamax grows it. */
++  padding-left: 72px;
 +}
 +/*
 + * Only written answers get the sprite; tool rows and thinking keep the indent so everything lines up. A one-line
@@ -4927,7 +4933,7 @@ index 0000000..b5b2ff1
 +   */
 +  [data-slot="session-turn-assistant-content"]:has(> [data-component="text-part"])::before {
 +    transform-origin: 0 0;
-+    /* 44px at 1.2 plus its 2px outline ends at 59px, inside the answer's 60px gutter. */
++    /* 44px at 1.2 plus its 2px outline ends at 59px, well inside the answer's 72px gutter. */
 +    scale: 1.2;
 +  }
 +  [data-slot="session-turn-assistant-content"]:has(> [data-component="text-part"]) {
