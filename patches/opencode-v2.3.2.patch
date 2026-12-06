@@ -466,37 +466,127 @@ index 64dfc14..396e4e9 100644
 +  width: 32px;
 +}
 diff --git a/packages/app/src/session/composer/plugin-pills.tsx b/packages/app/src/session/composer/plugin-pills.tsx
-index 86f71ce..ae85fcf 100644
+index 86f71ce..7a31b4d 100644
 --- a/packages/app/src/session/composer/plugin-pills.tsx
 +++ b/packages/app/src/session/composer/plugin-pills.tsx
-@@ -83,6 +83,8 @@ function PluginPill(props: { pill: ComposerPill; input: ComposerPillProps; align
-               data-slot="session-plugin-pill"
-               aria-label={current().title}
-               data-composer-pill
-+              data-icon-only={current().iconOnly && current().icon ? "" : undefined}
-+              title={current().iconOnly ? (current().title ?? current().label) : undefined}
-               onClick={() => current().run?.()}
-             >
-               <Content view={current()} />
-@@ -103,6 +105,8 @@ function PluginPill(props: { pill: ComposerPill; input: ComposerPillProps; align
-                   data-slot="session-plugin-pill"
-                   aria-label={current().title}
-                   data-composer-pill
-+                  data-icon-only={current().iconOnly && current().icon ? "" : undefined}
-+                  title={current().iconOnly ? (current().title ?? current().label) : undefined}
-                 >
-                   <Content view={current()} />
-                 </Popover.Trigger>
-@@ -144,6 +148,8 @@ function PluginPill(props: { pill: ComposerPill; input: ComposerPillProps; align
-                   data-slot="session-plugin-pill"
-                   aria-label={current().title}
-                   data-composer-pill
-+                  data-icon-only={current().iconOnly && current().icon ? "" : undefined}
-+                  title={current().iconOnly ? (current().title ?? current().label) : undefined}
-                 >
-                   <Content view={current()} />
-                 </Menu.Trigger>
-@@ -186,9 +192,11 @@ function Content(props: { view: ComposerPillView }): JSX.Element {
+@@ -1,5 +1,6 @@
+ import { Icon } from "@opencode/ui/icon"
+ import { Menu } from "@opencode/ui/menu"
++import { Tooltip } from "@opencode/ui/tooltip"
+ import { Popover } from "@kobalte/core/popover"
+ import { createMemo, For, Match, Show, Switch, untrack, type Accessor, type JSX } from "solid-js"
+ import { createStore } from "solid-js/store"
+@@ -16,7 +17,6 @@ import { usePluginHost } from "@/runtime/plugin/host"
+ import { Contribution } from "@/runtime/plugin/render"
+ import { composerLanePlacement, type useComposerLaneAlignment } from "./composer-lane"
+ 
+-
+ type Alignment = ReturnType<ReturnType<typeof useComposerLaneAlignment>>
+ 
+ const tones: Record<ComposerPillTone, string> = {
+@@ -68,6 +68,17 @@ export function SessionPluginPills(props: {
+   )
+ }
+ 
++// A pill's name on hover, in the app's own tooltip like every other button: always for an icon-only pill, and for a
++// labelled one when its title says more than its label.
++function PillTip(props: { view: ComposerPillView; children: JSX.Element }) {
++  const silent = () => !props.view.iconOnly && (!props.view.title || props.view.title === props.view.label)
++  return (
++    <Tooltip value={props.view.title ?? props.view.label} placement="top" inactive={silent()}>
++      {props.children}
++    </Tooltip>
++  )
++}
++
+ function PluginPill(props: { pill: ComposerPill; input: ComposerPillProps; alignment: Accessor<Alignment> }) {
+   const alignment = props.alignment
+   const view = createMemo(() => props.pill.show(props.input))
+@@ -78,15 +89,18 @@ function PluginPill(props: { pill: ComposerPill; input: ComposerPillProps; align
+       {(current) => (
+         <Switch
+           fallback={
+-            <button
+-              type="button"
+-              data-slot="session-plugin-pill"
+-              aria-label={current().title}
+-              data-composer-pill
+-              onClick={() => current().run?.()}
+-            >
+-              <Content view={current()} />
+-            </button>
++            <PillTip view={current()}>
++              <button
++                type="button"
++                data-slot="session-plugin-pill"
++                aria-label={current().title}
++                data-composer-pill
++                data-icon-only={current().iconOnly && current().icon ? "" : undefined}
++                onClick={() => current().run?.()}
++              >
++                <Content view={current()} />
++              </button>
++            </PillTip>
+           }
+         >
+           <Match when={props.pill.menu}>
+@@ -97,15 +111,18 @@ function PluginPill(props: { pill: ComposerPill; input: ComposerPillProps; align
+                 placement={composerLanePlacement(alignment())}
+                 gutter={8}
+               >
+-                <Popover.Trigger
+-                  as="button"
+-                  type="button"
+-                  data-slot="session-plugin-pill"
+-                  aria-label={current().title}
+-                  data-composer-pill
+-                >
+-                  <Content view={current()} />
+-                </Popover.Trigger>
++                <PillTip view={current()}>
++                  <Popover.Trigger
++                    as="button"
++                    type="button"
++                    data-slot="session-plugin-pill"
++                    aria-label={current().title}
++                    data-composer-pill
++                    data-icon-only={current().iconOnly && current().icon ? "" : undefined}
++                  >
++                    <Content view={current()} />
++                  </Popover.Trigger>
++                </PillTip>
+                 <Popover.Portal>
+                   <Popover.Content
+                     data-slot="session-plugin-pill-popover"
+@@ -138,15 +155,18 @@ function PluginPill(props: { pill: ComposerPill; input: ComposerPillProps; align
+           <Match when={current().rows}>
+             {(rows) => (
+               <Menu gutter={8} placement={composerLanePlacement(alignment())}>
+-                <Menu.Trigger
+-                  as="button"
+-                  type="button"
+-                  data-slot="session-plugin-pill"
+-                  aria-label={current().title}
+-                  data-composer-pill
+-                >
+-                  <Content view={current()} />
+-                </Menu.Trigger>
++                <PillTip view={current()}>
++                  <Menu.Trigger
++                    as="button"
++                    type="button"
++                    data-slot="session-plugin-pill"
++                    aria-label={current().title}
++                    data-composer-pill
++                    data-icon-only={current().iconOnly && current().icon ? "" : undefined}
++                  >
++                    <Content view={current()} />
++                  </Menu.Trigger>
++                </PillTip>
+                 <Menu.Portal>
+                   <Menu.Content data-slot="session-plugin-pill-menu" aria-label={current().title ?? current().label}>
+                     <Menu.Group>
+@@ -186,9 +206,11 @@ function Content(props: { view: ComposerPillView }): JSX.Element {
    return (
      <>
        <PillIcon name={props.view.icon} tone={props.view.tone} />
@@ -2601,12 +2691,13 @@ index 0000000..5480189
 +font/
 diff --git a/packages/gui-plugins/src/pokemon/dialog.tsx b/packages/gui-plugins/src/pokemon/dialog.tsx
 new file mode 100644
-index 0000000..7ff8ab9
+index 0000000..852b0e6
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/dialog.tsx
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,219 @@
 +import { createMemo, createSignal, For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
++import { Tooltip } from "@opencode/ui/tooltip"
 +import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 +import { usePlugin } from "@opencode/plugin/gui"
 +import type definition from "./index"
@@ -2746,39 +2837,44 @@ index 0000000..7ff8ab9
 +            const shownGen = spriteInfo(name).gen
 +
 +            return (
-+              <button
-+                type="button"
-+                title={
++              <Tooltip
++                value={
 +                  shownGen
 +                    ? `${displayName(name)} · ${ctx.t("filter.genNumber", { gen: shownGen })}`
 +                    : displayName(name)
 +                }
-+                disabled={props.disabled}
-+                onClick={() => props.onPick(name)}
-+                class="relative flex flex-col items-center gap-1 border-2 p-1.5 hover:bg-surface-raised-base disabled:cursor-not-allowed disabled:opacity-40"
-+                classList={{
-+                  "border-border-focus bg-surface-raised-base": name === props.current,
-+                  "border-transparent": name !== props.current,
-+                }}
++                placement="top"
++                class="pux-sprite-card"
 +              >
-+                <Show when={spriteInfo(name).dex < Number.MAX_SAFE_INTEGER}>
-+                  <span data-slot="pux-sprite-dex">#{String(spriteInfo(name).dex).padStart(3, "0")}</span>
-+                </Show>
-+                <Show when={spriteInfo(name).kind}>
-+                  {(badge) => (
-+                    <span data-slot="pux-form-badge" data-kind={badge()}>
-+                      {BADGES[badge()]}
-+                    </span>
-+                  )}
-+                </Show>
-+                <img
-+                  src={src() ?? SPRITES.get(name)}
-+                  alt=""
-+                  class="size-14 object-contain"
-+                  style={{ "image-rendering": "pixelated" }}
-+                />
-+                <span data-slot="pux-sprite-name">{displayName(name)}</span>
-+              </button>
++                <button
++                  type="button"
++                  disabled={props.disabled}
++                  onClick={() => props.onPick(name)}
++                  class="relative flex flex-col items-center gap-1 border-2 p-1.5 hover:bg-surface-raised-base disabled:cursor-not-allowed disabled:opacity-40"
++                  classList={{
++                    "border-border-focus bg-surface-raised-base": name === props.current,
++                    "border-transparent": name !== props.current,
++                  }}
++                >
++                  <Show when={spriteInfo(name).dex < Number.MAX_SAFE_INTEGER}>
++                    <span data-slot="pux-sprite-dex">#{String(spriteInfo(name).dex).padStart(3, "0")}</span>
++                  </Show>
++                  <Show when={spriteInfo(name).kind}>
++                    {(badge) => (
++                      <span data-slot="pux-form-badge" data-kind={badge()}>
++                        {BADGES[badge()]}
++                      </span>
++                    )}
++                  </Show>
++                  <img
++                    src={src() ?? SPRITES.get(name)}
++                    alt=""
++                    class="size-14 object-contain"
++                    style={{ "image-rendering": "pixelated" }}
++                  />
++                  <span data-slot="pux-sprite-name">{displayName(name)}</span>
++                </button>
++              </Tooltip>
 +            )
 +          }}
 +        </For>
@@ -3307,12 +3403,13 @@ index 0000000..304605e
 +}
 diff --git a/packages/gui-plugins/src/pokemon/pets-dialog.tsx b/packages/gui-plugins/src/pokemon/pets-dialog.tsx
 new file mode 100644
-index 0000000..804a777
+index 0000000..4c9d3bb
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/pets-dialog.tsx
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,95 @@
 +import { For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
++import { Tooltip } from "@opencode/ui/tooltip"
 +import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 +import { usePlugin } from "@opencode/plugin/gui"
 +import type definition from "./index"
@@ -3363,16 +3460,21 @@ index 0000000..804a777
 +                  const src = trim.signal(SPRITES.get(name))
 +
 +                  return (
-+                    <div data-slot="pux-pets-item" title={displayName(name)}>
++                    <div data-slot="pux-pets-item">
 +                      <img src={src() ?? SPRITES.get(name)} alt="" style={{ "image-rendering": "pixelated" }} />
 +                      <span>{displayName(name)}</span>
-+                      <button
-+                        type="button"
-+                        data-slot="pux-pets-remove"
-+                        aria-label={ctx.t("pets.remove", { name: displayName(name) })}
-+                        title={ctx.t("pets.remove", { name: displayName(name) })}
-+                        onClick={() => removePetAt(index())}
-+                      />
++                      <Tooltip
++                        value={ctx.t("pets.remove", { name: displayName(name) })}
++                        placement="top"
++                        class="pux-pets-remove-tip"
++                      >
++                        <button
++                          type="button"
++                          data-slot="pux-pets-remove"
++                          aria-label={ctx.t("pets.remove", { name: displayName(name) })}
++                          onClick={() => removePetAt(index())}
++                        />
++                      </Tooltip>
 +                    </div>
 +                  )
 +                }}
@@ -3813,10 +3915,10 @@ index 0000000..1b9892a
 +export const randomName = () => NAMES[Math.floor(Math.random() * NAMES.length)]
 diff --git a/packages/gui-plugins/src/pokemon/style.ts b/packages/gui-plugins/src/pokemon/style.ts
 new file mode 100644
-index 0000000..bb9f494
+index 0000000..2a19306
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/style.ts
-@@ -0,0 +1,698 @@
+@@ -0,0 +1,763 @@
 +import fontUrl from "./font/PixelifySans.ttf?url"
 +
 +/**
@@ -3866,6 +3968,65 @@ index 0000000..bb9f494
 +[data-pux-panel] :is([class*="text-12-"], [class*="text-13-"], [class*="text-14-"]):not(pre, pre *) {
 +  font-family: var(--pux-pixel);
 +  letter-spacing: 0.02em;
++}
++
++/*
++ * One type for the whole chrome. Every UI text takes its font from these variables (Settings › Appearance writes
++ * --font-family-sans on <html>), so pointing them at the pixel font below <html> reaches menus, tooltips, hover cards,
++ * popovers, lists, dialogs and placeholders alike, with no list of components to keep up to date. --pux-readable keeps
++ * the font chosen in Settings for the content below; code and the terminal use their own fonts and are not touched.
++ */
++:root {
++  --pux-readable: var(--font-family-sans);
++}
++body {
++  --font-family-sans: var(--pux-pixel);
++  --font-family-text: var(--pux-pixel);
++  --v2-font-family-sans: var(--pux-pixel);
++  --font-sans: var(--pux-pixel);
++  /* Pixelify Sans's "fi" ligature reads as an "A" ("Anish"); spell every letter out. */
++  font-variant-ligatures: none;
++}
++
++/*
++ * What people read and write keeps the readable font: answers and your messages, what you type, and error output.
++ * Pixelify Sans also lacks most Vietnamese letters (ạ, ế, ơ, ư...), so long text in it would mix two fonts.
++ */
++:is(
++  [data-component="markdown"],
++  [data-slot="user-message-text"],
++  [data-slot="tool-error-card-content"],
++  input,
++  textarea,
++  [contenteditable]:not([contenteditable="false"])
++) {
++  --font-family-sans: var(--pux-readable);
++  --font-family-text: var(--pux-readable);
++  --v2-font-family-sans: var(--pux-readable);
++  --font-sans: var(--pux-readable);
++  font-variant-ligatures: normal;
++}
++
++/*
++ * An element without a font of its own (the composer's editor, form fields) inherits the font its parent already
++ * resolved, pixel, so these get it set too. In the base layer, so a code-font utility (font-mono) on a field still wins.
++ */
++@layer base {
++  :is(
++    [data-component="markdown"],
++    [data-slot="user-message-text"],
++    [data-slot="tool-error-card-content"],
++    input,
++    textarea,
++    [contenteditable]:not([contenteditable="false"])
++  ) {
++    font-family: var(--pux-readable);
++  }
++}
++
++/* Placeholders are prompts from the app, not your text: pixel type like the rest of the chrome. */
++:is(input, textarea)::placeholder {
++  font-family: var(--pux-pixel);
 +}
 +
 +/* Your messages: a white RPG text box with a hard border and a stepped shadow. */
@@ -4134,7 +4295,7 @@ index 0000000..bb9f494
 +  }
 +}
 +/* In the pets dialog's picker, a hovered sprite shows a pixel + in its corner: clicking adds it. */
-+[data-slot="pux-sprite-grid"][data-adding] > button:not(:disabled):hover::after {
++[data-slot="pux-sprite-grid"][data-adding] > .pux-sprite-card > button:not(:disabled):hover::after {
 +  content: "+";
 +  position: absolute;
 +  bottom: 30px;
@@ -4152,10 +4313,14 @@ index 0000000..bb9f494
 +  color: #fff;
 +}
 +/* The × is two crossed 2px bars, centred whatever the font. */
-+[data-slot="pux-pets-remove"] {
++/* The tooltip's trigger holds the corner position, so the tip points at the button. */
++.pux-pets-remove-tip {
 +  position: absolute;
 +  top: -7px;
 +  right: -7px;
++}
++[data-slot="pux-pets-remove"] {
++  position: relative;
 +  width: 16px;
 +  height: 16px;
 +  padding: 0;
@@ -4218,7 +4383,9 @@ index 0000000..bb9f494
 +}
 +
 +/* Picker cards leave a row at the top for the dex number and the form tag, so neither covers the sprite. */
-+[data-slot="pux-sprite-grid"] > button {
++/* Each card sits in its tooltip's trigger, which fills the grid cell. */
++.pux-sprite-card > button {
++  flex: 1;
 +  padding-top: 18px;
 +}
 +/* A card's name: pixel type, up to two lines, so long names ("Mega Charizard X", "Gigantamax Venusaur") read in full. */
@@ -8867,3 +9034,16 @@ index 44d7a29..9d608dd 100644
  function isRecord(value: unknown): value is Record<string, unknown> {
    return typeof value === "object" && value !== null && !Array.isArray(value)
  }
+diff --git a/packages/app/src/shell/titlebar/windows-menu.tsx b/packages/app/src/shell/titlebar/windows-menu.tsx
+index c5325b2..50138a0 100644
+--- a/packages/app/src/shell/titlebar/windows-menu.tsx
++++ b/packages/app/src/shell/titlebar/windows-menu.tsx
+@@ -124,7 +124,7 @@ export function WindowsAppMenu(props: {
+       <Menu.Portal>
+         <Menu.Content class="desktop-app-menu">
+           <Menu.Group>
+-            <Menu.GroupLabel class="desktop-app-menu-heading">OpenCode</Menu.GroupLabel>
++            <Menu.GroupLabel class="desktop-app-menu-heading">PuxCode</Menu.GroupLabel>
+             <For each={DESKTOP_MENU.filter((menu) => desktopMenuVisible(menu, "windows"))}>
+               {(menu) => (
+                 <DesktopMenuSubmenu label={language.t(menu.labelKey)}>
