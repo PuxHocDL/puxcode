@@ -325,20 +325,37 @@ index 0000000..a1eaf04
 +  return owner.id === "opencode" || !("providerID" in owner) || owner.providerID === providerID
 +}
 diff --git a/packages/app/src/providers/models/select-dialog.tsx b/packages/app/src/providers/models/select-dialog.tsx
-index 73feba5..30793b0 100644
+index 73feba5..7807b60 100644
 --- a/packages/app/src/providers/models/select-dialog.tsx
 +++ b/packages/app/src/providers/models/select-dialog.tsx
-@@ -477,16 +477,19 @@ function createModelSelectorController(input: {
+@@ -27,6 +27,7 @@ import { IconButton } from "@opencode/ui/icon-button"
+ import { Keybind } from "@opencode/ui/keybind"
+ import { MenuScroll } from "@opencode/ui/menu-scroll"
+ import { SearchHighlight, SearchList, type SearchListHandle, type SearchListRow } from "@opencode/ui/search-list"
++import { SegmentedControl, SegmentedControlItem } from "@opencode/ui/segmented-control"
+ import { Tooltip } from "@opencode/ui/tooltip"
+ import { TextInput } from "@opencode/ui/text-input"
+ import { ModelTooltip } from "./tooltip"
+@@ -57,6 +58,7 @@ import {
+ import { formatKeybindParts, matchKeybind, parseKeybind } from "@/shell/commands/command"
+ import { createEventListener } from "@solid-primitives/event-listener"
+ import { matchesModelSearch } from "./search"
++import { modelFamilies, modelFamily, type ModelFamily } from "./families"
+ import { SettingsList } from "@/settings/list"
+ import {
+   CONSOLE_GROUP_KEY,
+@@ -477,16 +479,20 @@ function createModelSelectorController(input: {
    onSelect: () => void
  }) {
    const model = input.model ?? useLocal().model
 +  const inProvider = (item: ModelItem) => {
 +    // Models from the Copilot proxy can have the same names as models in the native harness.
-+    const provider = input.provider() ?? (model.current()?.provider.id === "copilot-agent" ? "copilot-agent" : undefined)
++    const provider =
++      input.provider() ?? (model.current()?.provider.id === "copilot-agent" ? "copilot-agent" : undefined)
 +    return !provider || item.provider.id === provider
 +  }
 +  const catalog = () => model.list().filter(inProvider)
-
+ 
    const allModels = createMemo(() =>
 -    model
 -      .list()
@@ -346,14 +363,14 @@ index 73feba5..30793b0 100644
 -      .filter((item) => (input.provider() ? item.provider.id === input.provider() : true)),
 +    catalog().filter((item) => model.visible({ modelID: item.id, providerID: item.provider.id })),
    )
-
+ 
    return {
 -    all: () => model.list().filter((item) => (input.provider() ? item.provider.id === input.provider() : true)),
 +    all: catalog,
      models: (search: string) => {
        const query = search.trim()
-
-@@ -517,11 +520,8 @@ function createModelSelectorController(input: {
+ 
+@@ -517,11 +523,8 @@ function createModelSelectorController(input: {
        input.onSelect()
      },
      variant: (item: ModelItem) => model.variant.current({ providerID: item.provider.id, modelID: item.id }),
@@ -367,6 +384,158 @@ index 73feba5..30793b0 100644
      toggleFavorite: (item: ModelItem) => model.favorite.toggle({ providerID: item.provider.id, modelID: item.id }),
    }
  }
+@@ -627,6 +630,9 @@ function ChatgptPlanFooter() {
+   )
+ }
+ 
++// The tab the dialog last showed, so it opens on the subscription the user was choosing from.
++let lastFamily: ModelFamily | "all" = "all"
++
+ export function DialogSelectModel(props: { provider?: string; model?: ModelState }) {
+   const dialog = useDialog()
+   const language = useLanguage()
+@@ -651,15 +657,26 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+   let timer: ReturnType<typeof setTimeout> | undefined
+   let pointer: { x: number; y: number } | undefined
+ 
++  // Tabs appear once models come from more than one subscription; a tab whose models are gone shows them all.
++  const families = createMemo(() => modelFamilies(controller.models("")))
++  const [chosenFamily, setChosenFamily] = createSignal(lastFamily)
++  const family = () =>
++    families().length > 1 && families().includes(chosenFamily() as ModelFamily) ? chosenFamily() : "all"
++  const inFamily = (items: ModelItem[]) => {
++    const value = family()
++
++    return value === "all" ? items : items.filter((item) => modelFamily(item.provider.id, item.id) === value)
++  }
++
+   const groups = createMemo((): ModelGroup[] => {
+-    const providers = controller.groups(controller.models(query.search))
++    const providers = controller.groups(inFamily(controller.models(query.search)))
+ 
+     if (query.search.trim()) return providers
+ 
+     return withSections({
+       groups: providers,
+-      favorites: controller.favorites(),
+-      recent: controller.recent(),
++      favorites: inFamily(controller.favorites()),
++      recent: inFamily(controller.recent()),
+       titles: { favorite: language.t("dialog.model.favorites"), recent: language.t("dialog.model.recent") },
+     })
+   })
+@@ -690,6 +707,15 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+     dispatch({ type: "keyboard", id: list?.active()?.id, repeat: false })
+   }
+ 
++  const setFamily = (value: string | null) => {
++    if (!value) return
++    lastFamily = value as ModelFamily | "all"
++    setChosenFamily(lastFamily)
++    setQuery("navigated", false)
++    list?.setActive(rows()[0]?.id)
++    dispatch({ type: "keyboard", id: list?.active()?.id, repeat: false })
++  }
++
+   // The row moves between Favorites and its group under the same key. From the keys, the highlight and its flyout
+   // follow it; from a click, the flyout would be left beside nothing.
+   const toggleFavorite = (item: ModelItem, input: "keyboard" | "pointer") => {
+@@ -1083,31 +1109,70 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+             query={query.search}
+             onQuery={setSearch}
+             placeholder={language.t("dialog.model.search.placeholder")}
+-            trailing={
+-              <>
+-                <Tooltip
+-                  placement="top"
+-                  gutter={4}
+-                  value={language.t("command.provider.connect")}
+-                  ignoreSafeArea={false}
+-                >
+-                  <IconButton
+-                    variant="ghost-muted"
+-                    icon={<Icon name="plus" />}
+-                    aria-label={language.t("command.provider.connect")}
+-                    onClick={connect}
+-                  />
+-                </Tooltip>
+-                <Tooltip placement="top" gutter={4} value={language.t("dialog.model.manage")} ignoreSafeArea={false}>
+-                  <IconButton
+-                    variant="ghost-muted"
+-                    icon={<Icon name="sliders" />}
+-                    aria-label={language.t("dialog.model.manage")}
+-                    onClick={manage}
+-                  />
+-                </Tooltip>
+-              </>
+-            }
++            field={(field) => (
++              <div data-slot="search-list-search">
++                <TextInput
++                  {...field}
++                  value={query.search}
++                  autofocus
++                  autocomplete="off"
++                  autocorrect="off"
++                  autocapitalize="off"
++                  spellcheck={false}
++                  appearance="large"
++                  placeholder={language.t("dialog.model.search.placeholder")}
++                  aria-label={language.t("dialog.model.search.placeholder")}
++                  leadingIcon={<Icon name="magnifying-glass" />}
++                  trailing={
++                    <>
++                      <Tooltip
++                        placement="top"
++                        gutter={4}
++                        value={language.t("command.provider.connect")}
++                        ignoreSafeArea={false}
++                      >
++                        <IconButton
++                          variant="ghost-muted"
++                          icon={<Icon name="plus" />}
++                          aria-label={language.t("command.provider.connect")}
++                          onClick={connect}
++                        />
++                      </Tooltip>
++                      <Tooltip
++                        placement="top"
++                        gutter={4}
++                        value={language.t("dialog.model.manage")}
++                        ignoreSafeArea={false}
++                      >
++                        <IconButton
++                          variant="ghost-muted"
++                          icon={<Icon name="sliders" />}
++                          aria-label={language.t("dialog.model.manage")}
++                          onClick={manage}
++                        />
++                      </Tooltip>
++                    </>
++                  }
++                />
++                <Show when={families().length > 1}>
++                  {/* Choosing a tab keeps focus in the field, so the arrows still move through the models. */}
++                  <SegmentedControl
++                    class="segmented-control-v2--full-width model-dialog-tabs"
++                    aria-label={language.t("dialog.model.tabs")}
++                    value={family()}
++                    onChange={setFamily}
++                  >
++                    <For each={["all" as const, ...families()]}>
++                      {(value) => (
++                        <SegmentedControlItem value={value} onMouseDown={(event) => event.preventDefault()}>
++                          {language.t(`dialog.model.tab.${value}`)}
++                        </SegmentedControlItem>
++                      )}
++                    </For>
++                  </SegmentedControl>
++                </Show>
++              </div>
++            )}
+             items={rows()}
+             key={(row) => row.id}
+             section={(row) => row.group.category}
 diff --git a/packages/app/src/providers/models/selection.tsx b/packages/app/src/providers/models/selection.tsx
 index 93591a5..ab0dc3b 100644
 --- a/packages/app/src/providers/models/selection.tsx
@@ -407,10 +576,24 @@ index 93591a5..ab0dc3b 100644
          const target = workspace()
  
 diff --git a/packages/app/src/runtime/i18n/en.ts b/packages/app/src/runtime/i18n/en.ts
-index 0921724..40cee0f 100644
+index 0921724..7e5f581 100644
 --- a/packages/app/src/runtime/i18n/en.ts
 +++ b/packages/app/src/runtime/i18n/en.ts
-@@ -723,6 +723,7 @@ export const dict = {
+@@ -166,6 +166,13 @@ export const dict = {
+   "dialog.model.chatgptManageUsage": "Manage usage",
+   "dialog.model.favorites": "Favorites",
+   "dialog.model.recent": "Recent",
++  "dialog.model.tabs": "Model sources",
++  "dialog.model.tab.all": "All",
++  "dialog.model.tab.claude": "Claude",
++  "dialog.model.tab.codex": "Codex",
++  "dialog.model.tab.antigravity": "Antigravity",
++  "dialog.model.tab.copilot": "GitHub Copilot",
++  "dialog.model.tab.other": "Other",
+   "dialog.model.hint.navigate": "Navigate",
+   "dialog.model.hint.select": "Select",
+   "dialog.model.favorite": "Favorite",
+@@ -723,6 +730,7 @@ export const dict = {
    "session.new.project.new": "New project",
    "session.new.project.search": "Search projects",
    "session.new.project.other.search": "Search other projects",
@@ -418,15 +601,15 @@ index 0921724..40cee0f 100644
    "session.new.project.add": "Add project",
    "project.start.reconnect": "Reconnect",
    "session.new.project.trigger.tooltip": "Choose project",
-@@ -1202,6 +1203,7 @@ export const dict = {
+@@ -1202,6 +1210,7 @@ export const dict = {
    "sound.option.yup03": "Yup 03",
    "sound.option.yup04": "Yup 04",
    "sound.option.yup05": "Yup 05",
 +  "sound.option.pokemon": "Pokémon jingle",
    "sound.option.yup06": "Yup 06",
-
+ 
    "settings.general.notifications.agent.title": "Agent",
-@@ -1249,6 +1251,10 @@ export const dict = {
+@@ -1249,6 +1258,10 @@ export const dict = {
    "settings.providers.section.connected": "Connected providers",
    "settings.providers.connected.empty": "No connected providers",
    "settings.providers.connected.environmentDescription": "Connected from your environment variables",
@@ -8667,7 +8850,7 @@ index 0000000..cb2e2c1
 +  }
 +}
 diff --git a/packages/app/src/runtime/i18n/vi.ts b/packages/app/src/runtime/i18n/vi.ts
-index 6e6a686..fa798fb 100644
+index 6e6a686..9f66046 100644
 --- a/packages/app/src/runtime/i18n/vi.ts
 +++ b/packages/app/src/runtime/i18n/vi.ts
 @@ -532,6 +532,10 @@ export const dict = {
@@ -8681,6 +8864,20 @@ index 6e6a686..fa798fb 100644
    "settings.providers.section.popular": "Nhà cung cấp phổ biến",
    "settings.providers.tag.environment": "Môi trường",
    "settings.providers.tag.config": "Cấu hình",
+@@ -906,6 +910,13 @@ export const dict = {
+   "dialog.model.chatgptManageUsage": "Quản lý mức sử dụng",
+   "dialog.model.favorites": "Yêu thích",
+   "dialog.model.recent": "Gần đây",
++  "dialog.model.tabs": "Nguồn model",
++  "dialog.model.tab.all": "Tất cả",
++  "dialog.model.tab.claude": "Claude",
++  "dialog.model.tab.codex": "Codex",
++  "dialog.model.tab.antigravity": "Antigravity",
++  "dialog.model.tab.copilot": "GitHub Copilot",
++  "dialog.model.tab.other": "Khác",
+   "dialog.model.hint.navigate": "Di chuyển",
+   "dialog.model.hint.select": "Chọn",
+   "dialog.model.favorite": "Thêm vào yêu thích",
 diff --git a/packages/app/src/settings/providers/providers.tsx b/packages/app/src/settings/providers/providers.tsx
 index 1a51d3d..16d77ca 100644
 --- a/packages/app/src/settings/providers/providers.tsx
@@ -9110,3 +9307,88 @@ index 4e819b7..21d7b21 100644
  })
  
  test("pastes into the composer from the session view but not into other inputs", async ({ page }) => {
+diff --git a/packages/app/src/providers/models/select-dialog.css b/packages/app/src/providers/models/select-dialog.css
+index 562cc45..ae2f0ba 100644
+--- a/packages/app/src/providers/models/select-dialog.css
++++ b/packages/app/src/providers/models/select-dialog.css
+@@ -236,3 +236,14 @@
+     user-select: none;
+   }
+ }
++
++/* One tab per subscription under the search field; labels keep their width, so "GitHub Copilot" never truncates. */
++.model-dialog [data-slot="segmented-control-v2"].model-dialog-tabs {
++  margin-bottom: 6px;
++
++  [data-slot="segmented-control-v2-item"] {
++    flex: 1 1 auto;
++    padding-inline: 8px;
++    white-space: nowrap;
++  }
++}
+diff --git a/packages/app/src/providers/models/families.ts b/packages/app/src/providers/models/families.ts
+new file mode 100644
+index 0000000..fd0705e
+--- /dev/null
++++ b/packages/app/src/providers/models/families.ts
+@@ -0,0 +1,21 @@
++// The model dialog's tabs: one per subscription a user is likely to have, so a long list of connected providers can
++// be narrowed to one of them without scrolling.
++export const MODEL_FAMILIES = ["claude", "codex", "antigravity", "copilot", "other"] as const
++
++export type ModelFamily = (typeof MODEL_FAMILIES)[number]
++
++export function modelFamily(providerID: string, modelID: string): ModelFamily {
++  if (providerID === "claude-agent" || providerID === "anthropic") return "claude"
++  if (providerID === "codex-agent" || providerID.startsWith("codex-agent-") || providerID === "openai") return "codex"
++  // opencode-antigravity-auth serves its models from the Google provider, under ids it prefixes.
++  if (providerID === "google" && modelID.startsWith("antigravity-")) return "antigravity"
++  if (providerID.startsWith("copilot-") || providerID.startsWith("github-copilot")) return "copilot"
++  return "other"
++}
++
++// The families present among the models, in tab order.
++export function modelFamilies(models: { id: string; provider: { id: string } }[]) {
++  const present = new Set(models.map((item) => modelFamily(item.provider.id, item.id)))
++
++  return MODEL_FAMILIES.filter((family) => present.has(family))
++}
+diff --git a/packages/app/src/providers/models/families.test.ts b/packages/app/src/providers/models/families.test.ts
+new file mode 100644
+index 0000000..71d9b77
+--- /dev/null
++++ b/packages/app/src/providers/models/families.test.ts
+@@ -0,0 +1,33 @@
++import { expect, test } from "bun:test"
++import { modelFamilies, modelFamily } from "./families"
++
++test("providers fall into the subscription they bill", () => {
++  expect(modelFamily("claude-agent", "claude-opus-5-5")).toBe("claude")
++  expect(modelFamily("anthropic", "claude-sonnet-5-5")).toBe("claude")
++  expect(modelFamily("codex-agent", "gpt-6.2")).toBe("codex")
++  expect(modelFamily("codex-agent-work", "gpt-6.2")).toBe("codex")
++  expect(modelFamily("openai", "gpt-6.2")).toBe("codex")
++  expect(modelFamily("google", "antigravity-gemini-4-pro")).toBe("antigravity")
++  expect(modelFamily("google", "gemini-4-flash")).toBe("other")
++  expect(modelFamily("copilot-proxy", "claude-sonnet-5.5")).toBe("copilot")
++  expect(modelFamily("copilot-claude", "claude-sonnet-5.5")).toBe("copilot")
++  expect(modelFamily("copilot-acct-2-claude", "claude-opus-5.5")).toBe("copilot")
++  expect(modelFamily("copilot-agent", "gpt-6.2")).toBe("copilot")
++  expect(modelFamily("github-copilot", "gpt-6.2")).toBe("copilot")
++  expect(modelFamily("freellmapi", "claude-opus-4-5")).toBe("other")
++  expect(modelFamily("opencode", "big-pickle")).toBe("other")
++})
++
++test("tabs list only the families present, in a fixed order", () => {
++  const model = (provider: string, id: string) => ({ id, provider: { id: provider } })
++
++  expect(
++    modelFamilies([
++      model("opencode", "a"),
++      model("copilot-proxy", "b"),
++      model("claude-agent", "c"),
++      model("copilot-claude", "d"),
++    ]),
++  ).toEqual(["claude", "copilot", "other"])
++  expect(modelFamilies([])).toEqual([])
++})
