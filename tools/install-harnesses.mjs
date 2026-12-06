@@ -228,9 +228,11 @@ function readText(file) {
 
 function run(cmd, cmdArgs, options = {}) {
   // A .cmd shim (npm, codex.cmd) needs a shell. Its path may hold spaces ("C:\Users\Jane Doe\..."), so it is quoted;
-  // none of the arguments here contain spaces or quotes.
+  // none of the arguments here contain spaces or quotes. A bare name stays unquoted: cmd.exe resolves %~dp0 of a
+  // quoted shim found on PATH against the current folder, so `"npm"` looks for npm-cli.js in the wrong place.
   const shell = /\.cmd$/i.test(cmd) || cmd === 'npm';
-  const result = spawnSync(shell ? `"${cmd}" ${cmdArgs.join(' ')}` : cmd, shell ? [] : cmdArgs, {
+  const name = /[\\/\s]/.test(cmd) ? `"${cmd}"` : cmd;
+  const result = spawnSync(shell ? `${name} ${cmdArgs.join(' ')}` : cmd, shell ? [] : cmdArgs, {
     encoding: 'utf8',
     shell,
     stdio: options.inherit ? 'inherit' : 'pipe',
