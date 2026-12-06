@@ -56,6 +56,14 @@ function accountName(email) {
   return name;
 }
 
+// Emails of the accounts already added under ~/.claude-accounts.
+function knownEmails(claude) {
+  if (!fs.existsSync(ACCOUNTS)) return [];
+  return fs.readdirSync(ACCOUNTS, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+    .map((entry) => status(claude, path.join(ACCOUNTS, entry.name))?.email);
+}
+
 async function main() {
   const claude = findClaude();
   if (!claude) {
@@ -63,7 +71,15 @@ async function main() {
     return 1;
   }
 
-  const main = status(claude)?.loggedIn === true;
+  // A sign-in the dialog cancelled was killed before it could tidy up its folder.
+  if (fs.existsSync(ACCOUNTS)) {
+    for (const entry of fs.readdirSync(ACCOUNTS)) {
+      if (entry.startsWith('.signing-in-')) fs.rmSync(path.join(ACCOUNTS, entry), { recursive: true, force: true });
+    }
+  }
+
+  const mainStatus = status(claude);
+  const main = mainStatus?.loggedIn === true;
   const pending = main ? path.join(ACCOUNTS, `.signing-in-${process.pid}`) : undefined;
   if (pending) fs.mkdirSync(pending, { recursive: true });
   say(main ? 'Sign in to another Claude account in the browser window that opened.' : 'Sign in to Claude in the browser window that opened.');
@@ -73,6 +89,14 @@ async function main() {
   if (account?.loggedIn !== true) {
     if (pending) fs.rmSync(pending, { recursive: true, force: true });
     say('The Claude sign-in did not finish. Press the button to try again.');
+    return 1;
+  }
+
+  // The same Claude account twice would show twice in the usage bar and the model picker.
+  const existing = [mainStatus?.email, ...knownEmails(claude)].filter(Boolean);
+  if (pending && account.email && existing.includes(account.email)) {
+    fs.rmSync(pending, { recursive: true, force: true });
+    say(`${account.email} is already signed in. Sign in to a different Claude account to add it.`);
     return 1;
   }
 

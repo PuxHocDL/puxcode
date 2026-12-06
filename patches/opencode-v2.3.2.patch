@@ -1274,7 +1274,7 @@ index 38e5983..90c4bab 100644
  
  export * as WebUi from "./web-ui"
 diff --git a/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts b/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts
-index 23cacce..d2c9249 100644
+index 23cacce..965f54c 100644
 --- a/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts
 +++ b/packages/core/src/plugin/provider/claude-agent/claude/query-options.ts
 @@ -37,8 +37,13 @@ export function connectionEnv(connection: {
@@ -1284,20 +1284,20 @@ index 23cacce..d2c9249 100644
 +  if (typeof settings.claudeConfigDir === "string") env.CLAUDE_CONFIG_DIR = settings.claudeConfigDir
    if (typeof settings.baseURL === "string") env.ANTHROPIC_BASE_URL = settings.baseURL
 -  if (typeof settings.apiKey === "string") env.ANTHROPIC_API_KEY = settings.apiKey
-+  // A browser sign-in's credential names the account's config folder rather than holding a key; empty is
-+  // Claude Code's own login. A model pinned to an account keeps that account's folder.
-+  const account = typeof settings.apiKey === "string" ? settings.apiKey.match(/^claude-config:(.*)$/s) : null
-+  if (account?.[1] && typeof settings.claudeConfigDir !== "string") env.CLAUDE_CONFIG_DIR = account[1]
-+  if (typeof settings.apiKey === "string" && !account) env.ANTHROPIC_API_KEY = settings.apiKey
++  // A browser sign-in's credential names an added account's config folder rather than holding a key. That account
++  // runs through its own models (claudeConfigDir); whichever account is active, the unnamed models stay on Claude
++  // Code's own login.
++  if (typeof settings.apiKey === "string" && !settings.apiKey.startsWith("claude-config:"))
++    env.ANTHROPIC_API_KEY = settings.apiKey
    if (typeof settings.authToken === "string") env.ANTHROPIC_AUTH_TOKEN = settings.authToken
    if (typeof settings.headerTimeout === "number") env.API_TIMEOUT_MS = String(settings.headerTimeout)
    if (typeof settings.chunkTimeout === "number") env.CLAUDE_STREAM_IDLE_TIMEOUT_MS = String(settings.chunkTimeout)
 diff --git a/packages/core/test/plugin/provider/claude-agent/claude/query-options-account.test.ts b/packages/core/test/plugin/provider/claude-agent/claude/query-options-account.test.ts
 new file mode 100644
-index 0000000..c6f688a
+index 0000000..f5caa05
 --- /dev/null
 +++ b/packages/core/test/plugin/provider/claude-agent/claude/query-options-account.test.ts
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,21 @@
 +import { expect, test } from "bun:test"
 +import { ClaudeQueryOptions } from "@opencode/core/plugin/provider/claude-agent/claude/query-options"
 +
@@ -1308,22 +1308,14 @@ index 0000000..c6f688a
 +})
 +
 +test.each<{ name: string; settings: Record<string, string>; env: Record<string, string> }>([
-+  {
-+    name: "runs the account it signed in",
-+    settings: { apiKey: "claude-config:C:/accounts/work" },
-+    env: { CLAUDE_CONFIG_DIR: "C:/accounts/work" },
-+  },
-+  { name: "runs Claude Code's own login when it names no folder", settings: { apiKey: "claude-config:" }, env: {} },
++  // The added account runs through its own models; the unnamed ones stay on Claude Code's own login.
++  { name: "never switches the unnamed models", settings: { apiKey: "claude-config:C:/accounts/work" }, env: {} },
 +  {
 +    name: "leaves a model pinned to an account on that account",
 +    settings: { apiKey: "claude-config:C:/accounts/work", claudeConfigDir: "C:/accounts/claude2" },
 +    env: { CLAUDE_CONFIG_DIR: "C:/accounts/claude2" },
 +  },
-+  {
-+    name: "still passes a real API key",
-+    settings: { apiKey: "sk-ant-test" },
-+    env: { ANTHROPIC_API_KEY: "sk-ant-test" },
-+  },
++  { name: "still passes a real API key", settings: { apiKey: "sk-ant-test" }, env: { ANTHROPIC_API_KEY: "sk-ant-test" } },
 +])("a browser sign-in's credential $name", (row) => {
 +  expect(ClaudeQueryOptions.connectionEnv({ settings: row.settings })).toEqual(row.env)
 +})

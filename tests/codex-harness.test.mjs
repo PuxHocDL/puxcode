@@ -318,6 +318,27 @@ function stateFile() {
   return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'puxcode-harness-')), 'connected.json');
 }
 
+test("Claude accounts added in Settings get models named as Settings names them", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'puxcode-claude-'));
+  const connections = [
+    { type: 'credential', id: 'main', label: 'Mine', method: 'external' },
+    { type: 'credential', id: 'work', label: 'Work Claude', method: 'key' },
+    { type: 'credential', id: 'gone', label: 'Deleted folder', method: 'key' },
+  ];
+  const values = {
+    main: { type: 'external', methodID: 'claude-login' },
+    work: { type: 'key', key: `claude-config:${home}` },
+    gone: { type: 'key', key: `claude-config:${path.join(home, 'missing')}` },
+  };
+  const ctx = {
+    integration: {
+      get: async () => ({ data: { id: 'claude-agent', connections } }),
+      connection: { resolve: async (connection) => values[connection.id] },
+    },
+  };
+  assert.deepEqual(await plugin.settingsClaudeAccounts(ctx), [{ name: path.basename(home), label: 'Work Claude', home }]);
+});
+
 test('Claude account models retain native model ids and select isolated config directories', async () => {
   const hooks = new Map();
   const base = { id: 'sonnet', modelID: 'sonnet', providerID: 'claude-agent', name: 'Sonnet', settings: { effort: 'high' } };

@@ -1,7 +1,6 @@
 import { CodexHarnessModel, codexHomes, findCodex } from '../scripts/codex-app-server.mjs';
 import { CopilotHarnessModel, createCopilotClient, listCopilotModels, loadCopilotSdk } from '../scripts/copilot-harness.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -13,14 +12,22 @@ export const harnessFor = (providerID) => providerID === 'claude-agent' ? 'claud
   : providerID === 'codex-agent' || providerID.startsWith('codex-agent-') ? 'codex'
   : providerID === 'copilot-agent' ? 'copilot' : 'opencode';
 
-function claudeHomes() {
-  const root = path.join(os.homedir(), '.claude-accounts');
-  if (!fs.existsSync(root)) return [];
-  return fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && /^[a-z0-9][a-z0-9-]*$/i.test(e.name)
-    && fs.existsSync(path.join(root, e.name, '.credentials.json'))).map((e) => ({ name: e.name, home: path.join(root, e.name) }));
+// The Claude accounts added in Settings, each named as Settings names it; Claude Code's own login is the unnamed one.
+// Each signed in to its own config folder, which its credential names (`claude-config:<folder>`).
+export async function settingsClaudeAccounts(ctx) {
+  const response = await ctx.integration?.get?.({ integrationID: 'claude-agent' })?.catch(() => undefined);
+  const info = response?.data ?? response;
+  const found = [];
+  for (const connection of info?.connections ?? []) {
+    if (connection.type !== 'credential') continue;
+    const value = await ctx.integration.connection.resolve(connection).catch(() => undefined);
+    const home = value?.type === 'key' ? value.key.match(/^claude-config:(.+)$/s)?.[1] : undefined;
+    if (home && fs.existsSync(home)) found.push({ name: path.basename(home), label: connection.label, home });
+  }
+  return found;
 }
 
-export async function registerChatHarnesses(ctx, { executable = findCodex(), accounts = codexHomes(), claudeAccounts = claudeHomes(), openServer, copilotSdk } = {}) {
+export async function registerChatHarnesses(ctx, { executable = findCodex(), accounts = codexHomes(), claudeAccounts, openServer, copilotSdk } = {}) {
   // Add account signs in to Claude in the browser; the credential names the account's config folder.
   await ctx.integration.transform((editor) => {
     editor.method.update({
@@ -31,16 +38,28 @@ export async function registerChatHarnesses(ctx, { executable = findCodex(), acc
       },
     });
   });
-  if (claudeAccounts.length) {
-    await ctx.provider.transform((editor) => {
-      const base = editor.get('claude-agent');
-      if (!base) return;
-      const models = [...base.models.values()].filter((m) => !m.id.includes('/'));
-      editor.models.set('claude-agent', [...models, ...claudeAccounts.flatMap((account) => models.map((m) => ({
-        ...m, id: `${account.name}/${m.id}`, modelID: m.modelID ?? m.id, name: `${m.name} · ${account.name}`,
-        settings: { ...m.settings, claudeConfigDir: account.home },
-      })))]);
-    });
+  // Each added Claude account gets its own copy of every Claude model, named after the account, so the model picker
+  // and the composer say whose plan a chat uses. The unnamed models run Claude Code's own login.
+  let claude = claudeAccounts ?? await settingsClaudeAccounts(ctx);
+  await ctx.provider.transform((editor) => {
+    if (!claude.length) return;
+    const base = editor.get('claude-agent');
+    if (!base) return;
+    const models = [...base.models.values()].filter((m) => !m.id.includes('/'));
+    editor.models.set('claude-agent', [...models, ...claude.flatMap((account) => models.map((m) => ({
+      ...m, id: `${account.name}/${m.id}`, modelID: m.modelID ?? m.id, name: `${m.name} · ${account.label || account.name}`,
+      settings: { ...m.settings, claudeConfigDir: account.home },
+    })))]);
+  });
+  // An account added, renamed or removed in Settings updates the models without restarting.
+  if (!claudeAccounts && ctx.event?.subscribe) {
+    void (async () => {
+      for await (const event of ctx.event.subscribe({ types: ['credential.updated'] })) {
+        if (event.data?.integrationID !== 'claude-agent') continue;
+        claude = await settingsClaudeAccounts(ctx);
+        await ctx.provider.reload();
+      }
+    })().catch((error) => console.warn('Claude accounts stopped following Settings:', error?.message ?? error));
   }
   if (executable) {
     await ctx.provider.transform((editor) => {
