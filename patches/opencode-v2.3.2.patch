@@ -3389,10 +3389,10 @@ index 0000000..852b0e6
 +}
 diff --git a/packages/gui-plugins/src/pokemon/i18n/en.ts b/packages/gui-plugins/src/pokemon/i18n/en.ts
 new file mode 100644
-index 0000000..383287e
+index 0000000..7fba22b
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/i18n/en.ts
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,56 @@
 +export default {
 +  "pill.title": "Your partner",
 +  "command.title": "Choose your partner",
@@ -3430,7 +3430,8 @@ index 0000000..383287e
 +  "menu.gmax": "Gigantamax",
 +  "menu.dynamax": "Dynamax",
 +  "menu.revert": "Revert",
-+  "menu.endDynamax": "End Dynamax · {{turns}} left",
++  "menu.endDynamax.one": "End Dynamax · {{count}} turn left",
++  "menu.endDynamax.other": "End Dynamax · {{count}} turns left",
 +  "pill.dynamaxed": "{{name}} · {{turns}}",
 +  "command.mega.title": "Mega Evolve your partner",
 +  "command.mega.description": "Mega Evolve the partner, or revert it when it already is",
@@ -3450,10 +3451,10 @@ index 0000000..383287e
 +}
 diff --git a/packages/gui-plugins/src/pokemon/i18n/vi.ts b/packages/gui-plugins/src/pokemon/i18n/vi.ts
 new file mode 100644
-index 0000000..1dcc0b8
+index 0000000..b7804d1
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/i18n/vi.ts
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,56 @@
 +export default {
 +  "pill.title": "Bạn đồng hành",
 +  "command.title": "Chọn bạn đồng hành",
@@ -3491,7 +3492,8 @@ index 0000000..1dcc0b8
 +  "menu.gmax": "Gigantamax",
 +  "menu.dynamax": "Dynamax",
 +  "menu.revert": "Trở lại",
-+  "menu.endDynamax": "Kết thúc Dynamax · còn {{turns}}",
++  "menu.endDynamax.one": "Kết thúc Dynamax · còn {{count}} lượt",
++  "menu.endDynamax.other": "Kết thúc Dynamax · còn {{count}} lượt",
 +  "pill.dynamaxed": "{{name}} · {{turns}}",
 +  "command.mega.title": "Tiến hoá Mega cho partner",
 +  "command.mega.description": "Tiến hoá Mega cho partner, hoặc trở lại nếu đang ở dạng Mega",
@@ -3977,7 +3979,7 @@ index 0000000..4c9d3bb
 +}
 diff --git a/packages/gui-plugins/src/pokemon/renderer.tsx b/packages/gui-plugins/src/pokemon/renderer.tsx
 new file mode 100644
-index 0000000..4ffcf81
+index 0000000..e2ec758
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/renderer.tsx
 @@ -0,0 +1,237 @@
@@ -4106,7 +4108,7 @@ index 0000000..4ffcf81
 +              when={!forms.mega() && forms.turns() === 0}
 +              fallback={
 +                <Button size="small" variant="outline" class="flex-1" onClick={() => forms.revert()}>
-+                  {forms.turns() > 0 ? ctx.t("menu.endDynamax", { turns: forms.turns() }) : ctx.t("menu.revert")}
++                  {forms.turns() > 0 ? ctx.plural("menu.endDynamax", forms.turns()) : ctx.t("menu.revert")}
 +                </Button>
 +              }
 +            >
@@ -4388,10 +4390,10 @@ index 0000000..1b9892a
 +export const randomName = () => NAMES[Math.floor(Math.random() * NAMES.length)]
 diff --git a/packages/gui-plugins/src/pokemon/style.ts b/packages/gui-plugins/src/pokemon/style.ts
 new file mode 100644
-index 0000000..2a19306
+index 0000000..b5b2ff1
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/style.ts
-@@ -0,0 +1,763 @@
+@@ -0,0 +1,785 @@
 +import fontUrl from "./font/PixelifySans.ttf?url"
 +
 +/**
@@ -4915,24 +4917,46 @@ index 0000000..2a19306
 +  [data-slot="session-turn-assistant-content"]:has(> [data-component="text-part"])::before,
 +  [data-component="session-working"]::before,
 +  [data-slot="wordmark-box"]::after {
-+    transform-origin: 50% 100%;
-+    scale: 1.45;
-+    filter: drop-shadow(0 0 0 var(--pux-dmax-glow)) drop-shadow(0 0 4px var(--pux-dmax-glow));
 +    animation:
 +      pux-bob 1.6s steps(4) infinite,
-+      pux-dmax-pulse 1.2s steps(3) infinite;
++      pux-dmax-pulse 1.2s steps(2) infinite;
++  }
++  /*
++   * Beside answers it grows from its top-left corner into the gutter it already has: centred growth pushed it past
++   * the chat's edge, where it was cut off, and its blurred glow spilled over the answer.
++   */
++  [data-slot="session-turn-assistant-content"]:has(> [data-component="text-part"])::before {
++    transform-origin: 0 0;
++    /* 44px at 1.2 plus its 2px outline ends at 59px, inside the answer's 60px gutter. */
++    scale: 1.2;
 +  }
 +  [data-slot="session-turn-assistant-content"]:has(> [data-component="text-part"]) {
-+    min-height: 68px;
++    min-height: 64px;
++  }
++  /* Beside "Thinking" it takes more of its row rather than scaling over the label. */
++  [data-component="session-working"]::before {
++    width: 36px;
++    height: 36px;
++  }
++  [data-slot="wordmark-box"]::after {
++    transform-origin: 50% 100%;
++    scale: 1.45;
 +  }
 +}
 +:root[data-pux-dynamax="gmax"] {
 +  --pux-dmax-glow: #e0247a;
 +}
 +
++/* A crisp pixel outline that thickens and thins, instead of a blur that smears over neighbouring text. */
 +@keyframes pux-dmax-pulse {
-+  0%, 100% { filter: drop-shadow(0 0 0 var(--pux-dmax-glow)) drop-shadow(0 0 3px var(--pux-dmax-glow)); }
-+  50% { filter: drop-shadow(0 0 0 var(--pux-dmax-glow)) drop-shadow(0 0 8px var(--pux-dmax-glow)); }
++  0%, 100% {
++    filter: drop-shadow(1px 0 0 var(--pux-dmax-glow)) drop-shadow(-1px 0 0 var(--pux-dmax-glow))
++      drop-shadow(0 1px 0 var(--pux-dmax-glow)) drop-shadow(0 -1px 0 var(--pux-dmax-glow));
++  }
++  50% {
++    filter: drop-shadow(2px 0 0 var(--pux-dmax-glow)) drop-shadow(-2px 0 0 var(--pux-dmax-glow))
++      drop-shadow(0 2px 0 var(--pux-dmax-glow)) drop-shadow(0 -2px 0 var(--pux-dmax-glow));
++  }
 +}
 +
 +/*
