@@ -293,6 +293,14 @@ test('Claude connects through an external login without copying credentials or r
   assert.equal(calls.length, 0);
 });
 
+test("A local login's marker is named after its account unless the user named it", async () => {
+  const calls = [];
+  const service = { api: async (...args) => calls.push(args) };
+  const credential = (id, label) => ({ id, integrationID: 'claude-agent', label, value: { type: 'external', methodID: 'claude-login' } });
+  await connections.syncClaudeHarness(service, { data: [credential('generic', 'Claude Agent'), credential('mine', 'Work')] }, 'dev@example.com', stateFile());
+  assert.deepEqual(calls, [['PATCH', '/api/credential/generic', { label: 'Claude · dev@example.com' }]]);
+});
+
 test('The Copilot CLI connects once with a marker named after its GitHub login', async () => {
   const file = stateFile();
   const calls = [];

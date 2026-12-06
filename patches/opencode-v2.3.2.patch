@@ -625,7 +625,7 @@ index 93591a5..8678ca0 100644
 +> &
 +  Partial<Pick<ReturnType<typeof useLocal>["model"], "trackSessionCommit" | "preview" | "all" | "fits">>
 diff --git a/packages/app/src/runtime/i18n/en.ts b/packages/app/src/runtime/i18n/en.ts
-index 0921724..4db4233 100644
+index 0921724..91453d9 100644
 --- a/packages/app/src/runtime/i18n/en.ts
 +++ b/packages/app/src/runtime/i18n/en.ts
 @@ -166,6 +166,13 @@ export const dict = {
@@ -658,16 +658,13 @@ index 0921724..4db4233 100644
    "sound.option.yup06": "Yup 06",
  
    "settings.general.notifications.agent.title": "Agent",
-@@ -1249,6 +1258,16 @@ export const dict = {
+@@ -1249,6 +1258,13 @@ export const dict = {
    "settings.providers.section.connected": "Connected providers",
    "settings.providers.connected.empty": "No connected providers",
    "settings.providers.connected.environmentDescription": "Connected from your environment variables",
 +  "settings.providers.remove.action": "Remove",
 +  "settings.providers.family.add": "Add account",
 +  "settings.providers.family.empty": "Not connected",
-+  "settings.providers.role.claudeAgent": "Claude Code on this computer",
-+  "settings.providers.role.codexAgent": "Codex CLI on this computer",
-+  "settings.providers.role.antigravity": "Google accounts signed in through Antigravity",
 +  "settings.providers.remove.title": "Remove {{provider}}",
 +  "settings.providers.remove.description":
 +    "Remove {{id}} from PuxCode on this server. Chats that use this provider will need another model. Sign-in details are kept.",
@@ -675,7 +672,7 @@ index 0921724..4db4233 100644
    "settings.providers.account.manage": "Manage {{provider}} accounts",
    "settings.providers.account.group": "Accounts",
    "settings.providers.account.add": "Add account",
-@@ -1276,6 +1295,7 @@ export const dict = {
+@@ -1276,6 +1292,7 @@ export const dict = {
    "settings.providers.tag.custom": "Custom",
    "settings.providers.tag.account": "Account",
    "settings.providers.tag.other": "Other",
@@ -9250,19 +9247,16 @@ index 0000000..cb2e2c1
 +  }
 +}
 diff --git a/packages/app/src/runtime/i18n/vi.ts b/packages/app/src/runtime/i18n/vi.ts
-index 6e6a686..259865e 100644
+index 6e6a686..d3dc0c4 100644
 --- a/packages/app/src/runtime/i18n/vi.ts
 +++ b/packages/app/src/runtime/i18n/vi.ts
-@@ -532,11 +532,22 @@ export const dict = {
+@@ -532,11 +532,19 @@ export const dict = {
    "settings.providers.section.connected": "Nhà cung cấp được kết nối",
    "settings.providers.connected.empty": "Không có nhà cung cấp được kết nối",
    "settings.providers.connected.environmentDescription": "Đã kết nối từ các biến môi trường của bạn",
 +  "settings.providers.remove.action": "Xóa",
 +  "settings.providers.family.add": "Thêm tài khoản",
 +  "settings.providers.family.empty": "Chưa kết nối",
-+  "settings.providers.role.claudeAgent": "Claude Code trên máy này",
-+  "settings.providers.role.codexAgent": "Codex CLI trên máy này",
-+  "settings.providers.role.antigravity": "Các tài khoản Google đăng nhập qua Antigravity",
 +  "settings.providers.remove.title": "Xóa {{provider}}",
 +  "settings.providers.remove.description":
 +    "Xóa {{id}} khỏi PuxCode trên máy chủ này. Các cuộc chat đang dùng nhà cung cấp này cần chọn model khác. Thông tin đăng nhập vẫn được giữ.",
@@ -9276,7 +9270,7 @@ index 6e6a686..259865e 100644
    "settings.models.title": "Mô hình",
    "settings.models.description": "Cài đặt mô hình sẽ được cấu hình ở đây.",
    "settings.permissions.tool.read.title": "Đọc",
-@@ -906,6 +917,13 @@ export const dict = {
+@@ -906,6 +914,13 @@ export const dict = {
    "dialog.model.chatgptManageUsage": "Quản lý mức sử dụng",
    "dialog.model.favorites": "Yêu thích",
    "dialog.model.recent": "Gần đây",
@@ -9291,7 +9285,7 @@ index 6e6a686..259865e 100644
    "dialog.model.hint.select": "Chọn",
    "dialog.model.favorite": "Thêm vào yêu thích",
 diff --git a/packages/app/src/settings/providers/providers.tsx b/packages/app/src/settings/providers/providers.tsx
-index 1a51d3d..5c5bac3 100644
+index 1a51d3d..ae67a21 100644
 --- a/packages/app/src/settings/providers/providers.tsx
 +++ b/packages/app/src/settings/providers/providers.tsx
 @@ -4,6 +4,7 @@ import { useDialog } from "@opencode/ui/context/dialog"
@@ -9319,19 +9313,10 @@ index 1a51d3d..5c5bac3 100644
  import { SettingsList } from "@/settings/list"
  import { activeProviderAccount, providerAccounts, type ProviderAccount } from "./accounts"
  import { AccountNameInput } from "./account-name"
-@@ -48,6 +59,19 @@ const PROVIDER_NOTES = [
+@@ -48,6 +59,10 @@ const PROVIDER_NOTES = [
    { match: (id: string) => id === "vercel", key: "dialog.provider.vercel.note" },
  ] as const
  
-+// What a connected provider is, in place of its bare id, which says little about whose account it is.
-+const PROVIDER_ROLES = [
-+  { match: (id: string) => id === "claude-agent", key: "settings.providers.role.claudeAgent" },
-+  {
-+    match: (id: string) => id === "codex-agent" || id.startsWith("codex-agent-"),
-+    key: "settings.providers.role.codexAgent",
-+  },
-+] as const
-+
 +// Codex CLI accounts on this computer. Signing out of `codex` removes them; removing the provider here would only
 +// hide it, with no way to show it again. Its ChatGPT sign-in is managed on the OpenAI row.
 +const localCli = (id: string) => id === "codex-agent" || id.startsWith("codex-agent-")
@@ -9339,7 +9324,7 @@ index 1a51d3d..5c5bac3 100644
  export const SettingsProviders: Component<{
    directory: string | undefined
    onSelectProvider?: (providerID: string) => void
-@@ -76,7 +100,7 @@ export const SettingsProviders: Component<{
+@@ -76,13 +91,14 @@ export const SettingsProviders: Component<{
    // Results that arrive after Settings closes still report through a toast, as the user asked for the change.
    const run = (effect: SettingsProvidersEffect) => {
      if (effect.type === "dialog.open") {
@@ -9348,7 +9333,14 @@ index 1a51d3d..5c5bac3 100644
        void dialog.show(
          () => (
            <DialogConnectProvider
-@@ -180,7 +204,8 @@ export const SettingsProviders: Component<{
+             directory={props.directory}
+             defaultLocation={props.directory === undefined}
+             controller={providerConnect}
++            startsChat={false}
+             onConnected={(providerID) => dispatch({ type: "provider.reconnected", providerID })}
+           />
+         ),
+@@ -180,7 +196,8 @@ export const SettingsProviders: Component<{
  
    // The list stays as it was while the dialog connects, so a new sign-in that briefly drops the
    // Console workspace providers from the catalog can't flash rows behind the dialog.
@@ -9358,7 +9350,7 @@ index 1a51d3d..5c5bac3 100644
  
    const liveAvailable = createMemo(() => {
      const connected = providers.connected()
-@@ -226,6 +251,63 @@ export const SettingsProviders: Component<{
+@@ -226,6 +243,51 @@ export const SettingsProviders: Component<{
      return connected().filter((item) => !grouped.has(item.id))
    })
  
@@ -9407,22 +9399,10 @@ index 1a51d3d..5c5bac3 100644
 +    })
 +  })
 +
-+  const describe = (item: ProviderItem) => {
-+    if (item.id === "google" && familyOf(item) === "antigravity")
-+      return language.t("settings.providers.role.antigravity")
-+    const key = PROVIDER_ROLES.find((role) => role.match(item.id))?.key
-+
-+    if (key) return language.t(key)
-+    // A Copilot row's account name already says whose plan it is.
-+    if (familyOf(item) === "copilot") return
-+
-+    return item.id
-+  }
-+
    const popular = createMemo(() => {
      const connectedIDs = new Set(connected().map((p) => p.id))
      // The Console account (integration `opencode`) shares its id with the Zen provider. A stored API
-@@ -325,6 +407,48 @@ export const SettingsProviders: Component<{
+@@ -325,6 +387,48 @@ export const SettingsProviders: Component<{
      ))
    }
  
@@ -9471,7 +9451,7 @@ index 1a51d3d..5c5bac3 100644
    const activate = (provider: ProviderItem, providerName: string, account: ProviderAccount) =>
      dispatch({
        type: "account.activate.requested",
-@@ -431,7 +555,10 @@ export const SettingsProviders: Component<{
+@@ -431,7 +535,10 @@ export const SettingsProviders: Component<{
                  </Menu.RadioGroup>
                </Menu.Group>
                <Menu.Separator />
@@ -9483,7 +9463,7 @@ index 1a51d3d..5c5bac3 100644
                  <Icon name="plus" class="shrink-0" />
                  {language.t("settings.providers.account.add")}
                </Menu.Item>
-@@ -491,138 +618,217 @@ export const SettingsProviders: Component<{
+@@ -491,138 +598,212 @@ export const SettingsProviders: Component<{
            <h3 class="settings-section-title">{language.t("settings.providers.section.connected")}</h3>
            <SettingsList variant="catalog">
              <Show
@@ -9558,27 +9538,22 @@ index 1a51d3d..5c5bac3 100644
 +                                  <ProviderModelIcon provider={item} class="settings-provider-icon shrink-0" />
 +
 +                                  <div class="settings-provider-main">
-+                                    <span class="settings-provider-name truncate">{item.name}</span>
-+                                    {/* Environment variables connect a provider nothing here can disconnect; the badge says so. */}
-+                                    <Tooltip
-+                                      value={language.t("settings.providers.connected.environmentDescription")}
-+                                      placement="top"
-+                                      inactive={source(item) !== "env"}
-+                                      class="shrink-0"
-+                                    >
-+                                      <Badge class="whitespace-nowrap">
-+                                        {localCli(item.id) ? language.t("settings.providers.tag.cli") : type(item)}
-+                                      </Badge>
-+                                    </Tooltip>
-+                                    <Show when={describe(item)}>
-+                                      {(text) => (
-+                                        <span
-+                                          class="min-w-0 shrink-[999] truncate text-11-regular text-v2-text-text-muted"
-+                                          title={item.id}
-+                                        >
-+                                          {text()}
-+                                        </span>
-+                                      )}
++                                    <span class="settings-provider-name truncate" title={item.id}>
++                                      {item.name}
++                                    </span>
++                                    {/* A signed-in account names itself in the account menu, so only other sources get a badge.
++                                        Environment variables connect a provider nothing here can disconnect; the badge says so. */}
++                                    <Show when={localCli(item.id) || source(item) !== "account"}>
++                                      <Tooltip
++                                        value={language.t("settings.providers.connected.environmentDescription")}
++                                        placement="top"
++                                        inactive={source(item) !== "env"}
++                                        class="shrink-0"
++                                      >
++                                        <Badge class="whitespace-nowrap">
++                                          {localCli(item.id) ? language.t("settings.providers.tag.cli") : type(item)}
++                                        </Badge>
++                                      </Tooltip>
 +                                    </Show>
 +                                  </div>
 +                                </div>
@@ -10391,18 +10366,33 @@ index 04ece2a..917105a 100644
    }
  
 diff --git a/packages/app/src/providers/connect/controller.ts b/packages/app/src/providers/connect/controller.ts
-index a473d57..a9e435f 100644
+index a473d57..7edc64d 100644
 --- a/packages/app/src/providers/connect/controller.ts
 +++ b/packages/app/src/providers/connect/controller.ts
-@@ -35,6 +35,7 @@ export function createProviderDialogController(options: {
+@@ -33,8 +33,11 @@ export function createProviderDialogController(options: {
+   /** The Location a sign-in belongs to, fixed when the dialog opens. */
+   directory: string | undefined
    standalone: boolean
++  /** False when the caller (Settings) only connects: the dialog closes instead of offering a model to start a chat. */
++  startsChat?: boolean
    /** The caller's selected provider; the dialog follows it and writes its own selection back. */
    selected: () => string | undefined
 +  method?: () => string | undefined
    onSelect: (provider: string | undefined) => void
    selection?: ModelSelection
    onConnected?: (provider: string) => void
-@@ -285,22 +286,24 @@ export function createProviderDialogController(options: {
+@@ -53,7 +56,9 @@ export function createProviderDialogController(options: {
+   const accountActions = useProviderAccountActions(directory)
+   // Not createResource: the dialog is owned by whichever page opened it, so reading a pending
+   // resource here would suspend that page's <Suspense> and blank the screen behind the dialog.
+-  const [machine, setMachine] = createSignal(createProviderDialogState({ standalone: options.standalone }))
++  const [machine, setMachine] = createSignal(
++    createProviderDialogState({ standalone: options.standalone, startsChat: options.startsChat }),
++  )
+   const view = createMemo(() => selectProviderDialogView(machine()))
+   const queue: ProviderDialogEvent[] = []
+   let draining = false
+@@ -285,22 +290,24 @@ export function createProviderDialogController(options: {
          .get({ integrationID, location })
          .then((response) => response.data)
          .catch(() => undefined)
@@ -10517,7 +10507,7 @@ index d4feccc..42d2023 100644
    const first = submittingKey()
  
 diff --git a/packages/app/src/providers/connect/dialog.tsx b/packages/app/src/providers/connect/dialog.tsx
-index 7ddc723..9d2eeab 100644
+index 7ddc723..d5b7665 100644
 --- a/packages/app/src/providers/connect/dialog.tsx
 +++ b/packages/app/src/providers/connect/dialog.tsx
 @@ -44,12 +44,14 @@ import "@/shell/search-list.css"
@@ -10538,9 +10528,20 @@ index 7ddc723..9d2eeab 100644
      reset,
    }
  }
-@@ -87,7 +89,10 @@ export const DialogConnectProvider: Component<{
+@@ -66,6 +68,8 @@ export const DialogConnectProvider: Component<{
+   controller?: ReturnType<typeof useProviderConnectController>
+   /** Opened for one provider from another flow, with no way back to the provider list. */
+   standalone?: boolean
++  /** False to close once connected rather than offer a model to start a chat with, as Settings does. */
++  startsChat?: boolean
+   selection?: ModelSelection
+   onDone?: () => void
+   onConnected?: (provider: string) => void
+@@ -86,8 +90,12 @@ export const DialogConnectProvider: Component<{
+     // A sign-in belongs to the Location where it began, even if the route changes underneath it.
      directory: props.defaultLocation ? undefined : (props.directory ?? decode64(params.dir)),
      standalone: !!props.standalone,
++    startsChat: props.startsChat,
      selected: external.selected,
 -    onSelect: external.select,
 +    method: external.method,
@@ -10651,7 +10652,7 @@ index 98c1084..738fc3f 100644
      Effect.gen(function* () {
        const onConnect = FakeClaude.expectStartup()
 diff --git a/packages/app/src/providers/connect/dialog-machine.test.ts b/packages/app/src/providers/connect/dialog-machine.test.ts
-index 4e152d8..ee64f60 100644
+index 4e152d8..714c317 100644
 --- a/packages/app/src/providers/connect/dialog-machine.test.ts
 +++ b/packages/app/src/providers/connect/dialog-machine.test.ts
 @@ -183,6 +183,33 @@ function claudeCheck(state: ProviderDialogState) {
@@ -10688,11 +10689,71 @@ index 4e152d8..ee64f60 100644
  test("Back from a pending OAuth sign-in to the provider list allows backdrop dismiss again and cancels the attempt", () => {
    const waiting = waitingOAuth("github-copilot")
    expect(selectProviderDialogView(waiting.state).preventBackdropDismiss).toBe(true)
+@@ -276,6 +303,26 @@ test("a Claude Agent check replaces the accounts it was started with", () => {
+   )
+ })
+ 
++test("Settings closes a finished connection instead of offering a model to start a chat with", () => {
++  const from = createProviderDialogState({ standalone: false, startsChat: false })
++  const picked = replay([selected("claude-agent", true, none)], from)
++  const checking = claudeChecking(replay([loaded(picked.state, [external]), { type: "account.add" }], picked.state))
++  const check = claudeCheck(checking.state)
++  const session = provider(checking.state).session
++
++  const done = replay(
++    [
++      { type: "claude.status.changed", hasProblem: false, hasModels: true },
++      { type: "claude.confirmed", session, check, hasProblem: false, firstModel: "claude-agent:sonnet" },
++    ],
++    checking.state,
++  )
++
++  expect(types(done.effects)).toContain("dialog.close")
++  expect(types(done.effects)).toContain("toast.connected")
++  expect(selectProviderDialogView(done.state).body).not.toMatchObject({ kind: "models" })
++})
++
+ test("leaving a Claude Agent check ignores its late confirmation", () => {
+   const checking = claudeChecking(claudeSetup(none))
+   const confirming = replay([{ type: "claude.status.changed", hasProblem: false, hasModels: true }], checking.state)
 diff --git a/packages/app/src/providers/connect/dialog-machine.ts b/packages/app/src/providers/connect/dialog-machine.ts
-index 9c929cc..fabfa6d 100644
+index 9c929cc..b58236e 100644
 --- a/packages/app/src/providers/connect/dialog-machine.ts
 +++ b/packages/app/src/providers/connect/dialog-machine.ts
-@@ -801,6 +801,18 @@ function connected(
+@@ -79,6 +79,8 @@ type DialogMeta = {
+   /** Last attempt ID handed to an account action or a Claude check. */
+   readonly attempt: number
+   readonly standalone: boolean
++  /** A connection continues to its models to start a chat with; Settings only connects and stays where it is. */
++  readonly startsChat: boolean
+   /** The user picked a model to start with. */
+   readonly completed: boolean
+   readonly chatgptWelcome: boolean
+@@ -199,12 +201,13 @@ type ProviderState = Extract<ProviderDialogState, { status: "provider" }>
+ 
+ type ConnectStep = Extract<ProviderDialogStep, { connect: ProviderConnectState }>
+ 
+-export function createProviderDialogState(input: { standalone: boolean }): ProviderDialogState {
++export function createProviderDialogState(input: { standalone: boolean; startsChat?: boolean }): ProviderDialogState {
+   return {
+     status: "picker",
+     session: 0,
+     attempt: 0,
+     standalone: input.standalone,
++    startsChat: input.startsChat ?? true,
+     completed: false,
+     chatgptWelcome: false,
+   }
+@@ -774,7 +777,7 @@ function finish(
+ ): ProviderDialogTransition {
+   const announce: ProviderDialogEffect[] = [{ type: "toast.connected", provider: state.provider }]
+ 
+-  if (firstModel)
++  if (firstModel && state.startsChat)
+     return {
+       state: { ...state, step: { kind: "models", selectedModel: firstModel, collapsed: {} } },
+       effects: announce,
+@@ -801,6 +804,18 @@ function connected(
        wrap(event.session, event.provider, transitionProviderConnect({ status: "disposed" }, event.event)),
      )
  
@@ -10711,6 +10772,14 @@ index 9c929cc..fabfa6d 100644
    // Whether a lone method starts on its own depends on the step: the accounts list and the Claude Agent setup
    // wait for the user.
    const input =
+@@ -862,6 +877,7 @@ function meta(state: ProviderDialogState): DialogMeta {
+     session: state.session,
+     attempt: state.attempt,
+     standalone: state.standalone,
++    startsChat: state.startsChat,
+     completed: state.completed,
+     chatgptWelcome: state.chatgptWelcome,
+   }
 diff --git a/packages/app/src/shell/commands/command.tsx b/packages/app/src/shell/commands/command.tsx
 index 7c916ee..a1d34ce 100644
 --- a/packages/app/src/shell/commands/command.tsx
@@ -10876,3 +10945,47 @@ index a652575..f803155 100644
  .toast-v2-region {
    z-index: 1000;
    max-width: min(320px, calc(100vw - 64px));
+diff --git a/packages/core/src/plugin/provider/openai.ts b/packages/core/src/plugin/provider/openai.ts
+index 5a663ac..f0ef59a 100644
+--- a/packages/core/src/plugin/provider/openai.ts
++++ b/packages/core/src/plugin/provider/openai.ts
+@@ -49,6 +49,7 @@ const Claims = Schema.fromJsonString(
+     "https://api.openai.com/auth": Schema.optional(
+       Schema.Struct({ chatgpt_account_id: Schema.optional(Schema.String) }),
+     ),
++    "https://api.openai.com/profile": Schema.optional(Schema.Struct({ email: Schema.optional(Schema.String) })),
+   }),
+ )
+ const decodeClaims = Schema.decodeUnknownOption(Claims)
+@@ -111,6 +112,7 @@ const browser = (app: App.Info) =>
+         }
+       }),
+     refresh: (value) => refresh(browserMethodID, value, app),
++    label: (value) => accountEmail(value.access),
+   }) satisfies IntegrationOAuthMethodRegistration
+ 
+ function listen(server: Server) {
+@@ -232,6 +234,7 @@ const headless = (app: App.Info) =>
+         }
+       }),
+     refresh: (value) => refresh(headlessMethodID, value, app),
++    label: (value) => accountEmail(value.access),
+   }) satisfies IntegrationOAuthMethodRegistration
+ 
+ export const OpenAIPlugin = define({
+@@ -425,6 +428,15 @@ function extractAccountID(tokens: TokenResponse) {
+   return claim(tokens.id_token) ?? claim(tokens.access_token)
+ }
+ 
++// The ChatGPT account a sign-in belongs to, so Settings names it without the user renaming it.
++function accountEmail(token: string) {
++  const part = token.split(".")[1]
++  if (!part) return
++  return Option.getOrUndefined(decodeClaims(Buffer.from(part, "base64url").toString()))?.[
++    "https://api.openai.com/profile"
++  ]?.email
++}
++
+ function claim(token: string) {
+   const part = token.split(".")[1]
+   if (!part) return
