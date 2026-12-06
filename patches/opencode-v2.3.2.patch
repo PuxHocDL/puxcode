@@ -325,7 +325,7 @@ index 0000000..a1eaf04
 +  return owner.id === "opencode" || !("providerID" in owner) || owner.providerID === providerID
 +}
 diff --git a/packages/app/src/providers/models/select-dialog.tsx b/packages/app/src/providers/models/select-dialog.tsx
-index 73feba5..4a8b7d2 100644
+index 73feba5..172e230 100644
 --- a/packages/app/src/providers/models/select-dialog.tsx
 +++ b/packages/app/src/providers/models/select-dialog.tsx
 @@ -13,6 +13,7 @@ import {
@@ -351,11 +351,12 @@ index 73feba5..4a8b7d2 100644
  import { useWorkspaceLocation } from "@/workspaces/location"
  import { createModelUsage, ModelUsageTag } from "@/usage/model"
  import {
-@@ -56,14 +56,11 @@ import {
+@@ -56,14 +56,12 @@ import {
  } from "./select-dialog-machine"
  import { formatKeybindParts, matchKeybind, parseKeybind } from "@/shell/commands/command"
  import { createEventListener } from "@solid-primitives/event-listener"
 +import { CommandContext } from "@/shell/commands/command"
++import { useIntegrations } from "@/providers/catalog/integrations"
  import { matchesModelSearch } from "./search"
 +import { modelFamilies, modelFamily, type ModelFamily } from "./families"
  import { SettingsList } from "@/settings/list"
@@ -369,7 +370,7 @@ index 73feba5..4a8b7d2 100644
  import { consoleProviderName } from "@/providers/catalog/console"
  import "@/settings/settings.css"
  import "@/shell/commands/dialog.css"
-@@ -316,14 +313,6 @@ export function ModelSelectorDrawer(props: {
+@@ -316,14 +314,6 @@ export function ModelSelectorDrawer(props: {
    const dialog = useDialog()
    const location = useWorkspaceLocation()
  
@@ -384,7 +385,7 @@ index 73feba5..4a8b7d2 100644
    const manage = async () => {
      const { DialogManageModels } = await import("./manage")
      void dialog.show(() => <DialogManageModels />)
-@@ -341,7 +330,6 @@ export function ModelSelectorDrawer(props: {
+@@ -341,7 +331,6 @@ export function ModelSelectorDrawer(props: {
        model={props.model}
        provider={props.provider}
        onConnect={connect}
@@ -392,7 +393,7 @@ index 73feba5..4a8b7d2 100644
        onClose={() => props.onClose?.()}
      />
    )
-@@ -351,7 +339,6 @@ function ModelDrawer(props: {
+@@ -351,7 +340,6 @@ function ModelDrawer(props: {
    trigger: ModelSelectorTrigger
    model?: ModelState
    provider?: string
@@ -400,7 +401,7 @@ index 73feba5..4a8b7d2 100644
    onClose: () => void
    onManage: () => void
    onConnect?: () => void
-@@ -449,19 +436,6 @@ function ModelDrawer(props: {
+@@ -449,19 +437,6 @@ function ModelDrawer(props: {
                      {language.t("command.provider.connect")}
                    </Button>
                  </Show>
@@ -420,7 +421,7 @@ index 73feba5..4a8b7d2 100644
                </div>
              </div>
            </MobilePanelDrawer>
-@@ -471,22 +445,43 @@ function ModelDrawer(props: {
+@@ -471,22 +446,43 @@ function ModelDrawer(props: {
    )
  }
  
@@ -469,7 +470,7 @@ index 73feba5..4a8b7d2 100644
      models: (search: string) => {
        const query = search.trim()
  
-@@ -511,17 +506,25 @@ function createModelSelectorController(input: {
+@@ -511,17 +507,25 @@ function createModelSelectorController(input: {
        return value ? modelKey(value) : undefined
      },
      select: (item: ModelItem, variant?: string | null) => {
@@ -501,7 +502,7 @@ index 73feba5..4a8b7d2 100644
      toggleFavorite: (item: ModelItem) => model.favorite.toggle({ providerID: item.provider.id, modelID: item.id }),
    }
  }
-@@ -591,41 +594,8 @@ const round = (value: number) => Math.round(value * 1000) / 1000
+@@ -591,41 +595,8 @@ const round = (value: number) => Math.round(value * 1000) / 1000
  
  type ModelRow = { id: string; item: ModelItem; group: ModelGroup }
  
@@ -545,7 +546,7 @@ index 73feba5..4a8b7d2 100644
  
  export function DialogSelectModel(props: { provider?: string; model?: ModelState }) {
    const dialog = useDialog()
-@@ -638,7 +608,6 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -638,7 +609,6 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
    })
  
    const labels = createProviderLabels(controller.all)
@@ -553,7 +554,7 @@ index 73feba5..4a8b7d2 100644
    const usage = createModelUsage({ refresh: true })
  
    // `navigated`: the arrows have moved through the results since the query last changed.
-@@ -651,15 +620,26 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -651,15 +621,26 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
    let timer: ReturnType<typeof setTimeout> | undefined
    let pointer: { x: number; y: number } | undefined
  
@@ -583,29 +584,50 @@ index 73feba5..4a8b7d2 100644
        titles: { favorite: language.t("dialog.model.favorites"), recent: language.t("dialog.model.recent") },
      })
    })
-@@ -682,14 +662,38 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -682,14 +663,59 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
    const menu = createMemo(() => selectFlyoutMenu(flyout()))
    const menuKeys = createMemo(() => selectFlyoutMenuKeys(flyout()))
  
 -  // The flyout's items: Default, then each variant, then Favorite.
 -  const menuOptions = (item: ModelItem) => [undefined, ...variantsOf(item)]
-+  // The Claude account a row's model runs on: the one chosen in this composer, else Claude Code's own login.
-+  const chosen = (item: ModelItem) =>
-+    controller.accounts(item).find((account) => modelKey(account) === controller.current()) ?? item
++  // Settings' Claude accounts. Claude Code's own login is one of them only while Settings lists it (its external
++  // sign-in), under the name Settings gives it; the first connection is the account Settings uses.
++  const location = useWorkspaceLocation()
++  const integrations = useIntegrations(() => location().directory)
++  const claudeConnections = () =>
++    (integrations.list().find((entry) => entry.id === "claude-agent")?.connections ?? []).flatMap((connection) =>
++      connection.type === "credential" ? [connection] : [],
++    )
++  const mainAccount = () => claudeConnections().find((connection) => connection.method === "external")
++  const accountName = (account: ModelItem) =>
++    claudeAccountCopy(account)
++      ? account.name.split(" · ").slice(1).join(" · ")
++      : (mainAccount()?.label ?? language.t("dialog.model.account.main"))
++  const accountsOf = (item: ModelItem) =>
++    controller.accounts(item).filter((account) => claudeAccountCopy(account) || mainAccount())
++
++  // The Claude account a row's model runs on: the one chosen in this composer, else the one Settings uses.
++  const chosen = (item: ModelItem) => {
++    const accounts = accountsOf(item)
++    const active = claudeConnections()[0]
++
++    return (
++      accounts.find((account) => modelKey(account) === controller.current()) ??
++      accounts.find((account) => active !== undefined && accountName(account) === active.label) ??
++      accounts[0] ??
++      item
++    )
++  }
 +
 +  // The flyout's items: a Claude model's accounts, then Default and each variant, then Favorite.
 +  const menuOptions = (item: ModelItem): MenuOption[] => [
-+    ...controller.accounts(item).map((account): MenuOption => ({ kind: "account", item: account })),
++    ...accountsOf(item).map((account): MenuOption => ({ kind: "account", item: account })),
 +    ...[undefined, ...variantsOf(item)].map((value): MenuOption => ({ kind: "variant", value })),
 +  ]
 +  const checked = (item: ModelItem, option: MenuOption) =>
 +    option.kind === "account"
 +      ? modelKey(chosen(item)) === modelKey(option.item)
 +      : controller.variant(chosen(item)) === option.value
-+  const accountName = (account: ModelItem) =>
-+    claudeAccountCopy(account)
-+      ? account.name.split(" · ").slice(1).join(" · ")
-+      : language.t("dialog.model.account.main")
  
    const setSearch = (value: string) => {
      setQuery({ search: value, navigated: false })
@@ -624,7 +646,7 @@ index 73feba5..4a8b7d2 100644
    // The row moves between Favorites and its group under the same key. From the keys, the highlight and its flyout
    // follow it; from a click, the flyout would be left beside nothing.
    const toggleFavorite = (item: ModelItem, input: "keyboard" | "pointer") => {
-@@ -701,10 +705,12 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -701,10 +727,12 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
    }
  
    const activateMenu = (item: ModelItem, index: number, input: "keyboard" | "pointer") => {
@@ -640,7 +662,16 @@ index 73feba5..4a8b7d2 100644
    }
  
    const manage = async () => {
-@@ -961,7 +967,10 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -712,8 +740,6 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+     void dialog.show(() => <DialogManageModels />)
+   }
+ 
+-  const location = useWorkspaceLocation()
+-
+   const connect = async () => {
+     const { DialogConnectProvider } = await import("@/providers/connect/dialog")
+     // The model chosen after connecting applies to this composer.
+@@ -961,7 +987,10 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
        dispatch({
          type: "menu.entered",
          id: active.id,
@@ -652,7 +683,7 @@ index 73feba5..4a8b7d2 100644
        })
      }
    }
-@@ -1083,31 +1092,70 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -1083,31 +1112,70 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
              query={query.search}
              onQuery={setSearch}
              placeholder={language.t("dialog.model.search.placeholder")}
@@ -748,7 +779,14 @@ index 73feba5..4a8b7d2 100644
              items={rows()}
              key={(row) => row.id}
              section={(row) => row.group.category}
-@@ -1126,9 +1174,6 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -1120,15 +1188,12 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+               </span>
+             )}
+             empty={language.t("dialog.model.empty")}
+-            onSelect={(row) => controller.select(row.item)}
++            onSelect={(row) => controller.select(chosen(row.item))}
+             onKeyDown={onKeyDown}
+           >
              {(row, attrs) => <Row model={row()} attrs={attrs} />}
            </SearchList>
          </div>
@@ -758,7 +796,7 @@ index 73feba5..4a8b7d2 100644
        </DialogBody>
        <Show when={flyoutItem()}>
          {(item) => (
-@@ -1170,27 +1215,39 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -1170,27 +1235,39 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
                </Show>
                {/* A model without variants still lists Default, its only option. */}
                <For each={menuOptions(item())}>
@@ -878,7 +916,7 @@ index 93591a5..8678ca0 100644
 +> &
 +  Partial<Pick<ReturnType<typeof useLocal>["model"], "trackSessionCommit" | "preview" | "all" | "fits">>
 diff --git a/packages/app/src/runtime/i18n/en.ts b/packages/app/src/runtime/i18n/en.ts
-index 0921724..14efa56 100644
+index 0921724..b9d3267 100644
 --- a/packages/app/src/runtime/i18n/en.ts
 +++ b/packages/app/src/runtime/i18n/en.ts
 @@ -166,6 +166,15 @@ export const dict = {
@@ -905,7 +943,28 @@ index 0921724..14efa56 100644
    "session.new.project.add": "Add project",
    "project.start.reconnect": "Reconnect",
    "session.new.project.trigger.tooltip": "Choose project",
-@@ -1202,6 +1212,7 @@ export const dict = {
+@@ -976,6 +986,20 @@ export const dict = {
+   "settings.about.notices.crates.appliesTo": "Applies to {{names}}",
+   "settings.about.tagline": "AI can’t build great software, without you",
+   "settings.about.copyright": "© Anomaly Innovations, Inc.",
++  "settings.about.pux.tagline": "A pixel Pokémon coding agent that runs on free LLMs, your Copilot plan and the providers' own harnesses",
++  "settings.about.pux.madeBy": "Made by {{names}}",
++  "settings.about.pux.creditsTitle": "Credits",
++  "settings.about.pux.builtOn": "{{opencode}} 2.3.2 by Anomaly Innovations, under the MIT License",
++  "settings.about.pux.models": "{{freellmapi}} for free models, {{copilot}} for your Copilot plan",
++  "settings.about.pux.font": "{{font}} by Stefie Justprince, under the SIL Open Font License",
++  "settings.about.pux.row.builtOn": "Built on",
++  "settings.about.pux.row.team": "OpenCode team",
++  "settings.about.pux.row.art": "OpenCode art",
++  "settings.about.pux.row.models": "Models",
++  "settings.about.pux.row.skills": "Skills",
++  "settings.about.pux.row.sprites": "Sprites",
++  "settings.about.pux.row.font": "Pixel font",
++  "settings.about.pux.pokemon": "Pokémon and its characters are trademarks of Nintendo, Creatures and GAME FREAK. PuxCode is an unofficial fan project, not affiliated with them.",
+   "settings.preferences.description": "Customize preferences and theme and default behavior",
+   "settings.helpFeedback": "Help & feedback",
+   "settings.appearance.description": "Customize theme and fonts",
+@@ -1202,6 +1226,7 @@ export const dict = {
    "sound.option.yup03": "Yup 03",
    "sound.option.yup04": "Yup 04",
    "sound.option.yup05": "Yup 05",
@@ -913,7 +972,7 @@ index 0921724..14efa56 100644
    "sound.option.yup06": "Yup 06",
  
    "settings.general.notifications.agent.title": "Agent",
-@@ -1249,6 +1260,13 @@ export const dict = {
+@@ -1249,6 +1274,13 @@ export const dict = {
    "settings.providers.section.connected": "Connected providers",
    "settings.providers.connected.empty": "No connected providers",
    "settings.providers.connected.environmentDescription": "Connected from your environment variables",
@@ -927,7 +986,7 @@ index 0921724..14efa56 100644
    "settings.providers.account.manage": "Manage {{provider}} accounts",
    "settings.providers.account.group": "Accounts",
    "settings.providers.account.add": "Add account",
-@@ -1276,6 +1294,7 @@ export const dict = {
+@@ -1276,6 +1308,7 @@ export const dict = {
    "settings.providers.tag.custom": "Custom",
    "settings.providers.tag.account": "Account",
    "settings.providers.tag.other": "Other",
@@ -4124,10 +4183,10 @@ index 0000000..4c9d3bb
 +}
 diff --git a/packages/gui-plugins/src/pokemon/renderer.tsx b/packages/gui-plugins/src/pokemon/renderer.tsx
 new file mode 100644
-index 0000000..e2ec758
+index 0000000..a854494
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/renderer.tsx
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,256 @@
 +import { createSignal, For, onCleanup, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
 +import { Command, ComposerPill, createKeyed, Slot, Style, type ComposerPillView, type Plugin } from "@opencode/plugin/gui"
@@ -4224,12 +4283,31 @@ index 0000000..e2ec758
 +      iconOnly: forms.turns() === 0,
 +    }),
 +    menu: (input) => (
-+      <div class="flex min-w-56 flex-col items-center gap-3 p-2">
-+        <Show when={SPRITES.get(forms.shown())}>
-+          {(url) => (
-+            <img src={url()} alt="" class="size-24 object-contain" style={{ "image-rendering": "pixelated" }} />
-+          )}
-+        </Show>
++      <div class="flex w-72 flex-col items-center gap-3 p-2 [&_button]:whitespace-nowrap">
++        {/*
++          A fixed box and the sprite cropped to its pixels: the frames pokimg ships have uneven transparent margins,
++          so uncropped, one species looked tiny and the next filled the card, and the card changed size with them.
++        */}
++        <div data-slot="pux-partner-portrait" class="flex size-28 shrink-0 items-center justify-center">
++          <Show when={SPRITES.get(forms.shown())} keyed>
++            {(url) => {
++              const src = trim.signal(url)
++
++              return (
++                <Show when={src()}>
++                  {(cropped) => (
++                    <img
++                      src={cropped()}
++                      alt=""
++                      class="size-full object-contain"
++                      style={{ "image-rendering": "pixelated" }}
++                    />
++                  )}
++                </Show>
++              )
++            }}
++          </Show>
++        </div>
 +        <div class="text-14-medium text-text-strong">{displayName(forms.shown())}</div>
 +        <div class="flex w-full gap-2">
 +          <Button
@@ -4243,7 +4321,7 @@ index 0000000..e2ec758
 +          >
 +            {ctx.t("menu.change")}
 +          </Button>
-+          <Button size="small" variant="ghost" icon="refresh" class="flex-1" onClick={() => pick(randomName()!)}>
++          <Button size="small" variant="outline" icon="refresh" class="flex-1" onClick={() => pick(randomName()!)}>
 +            {ctx.t("menu.random")}
 +          </Button>
 +        </div>
@@ -4535,10 +4613,10 @@ index 0000000..1b9892a
 +export const randomName = () => NAMES[Math.floor(Math.random() * NAMES.length)]
 diff --git a/packages/gui-plugins/src/pokemon/style.ts b/packages/gui-plugins/src/pokemon/style.ts
 new file mode 100644
-index 0000000..0fa28af
+index 0000000..5a9f087
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/style.ts
-@@ -0,0 +1,786 @@
+@@ -0,0 +1,813 @@
 +import fontUrl from "./font/PixelifySans.ttf?url"
 +
 +/**
@@ -4725,6 +4803,28 @@ index 0000000..0fa28af
 +  font-family: var(--pux-pixel);
 +  letter-spacing: 0.02em;
 +  font-variant-ligatures: none;
++}
++
++/*
++ * One button look across dialogs: the filled grey buttons (neutral, contrast) draw like outline ones, as the usage
++ * and workflow dialogs' actions do, so no dialog's main action looks like it belongs to another app. Danger buttons
++ * keep their color, which warns about what cannot be undone.
++ */
++[role="dialog"] [data-component="button-v2"]:is([data-variant="neutral"], [data-variant="contrast"]) {
++  background-image: none;
++  background-color: transparent;
++  color: var(--v2-text-text-base);
++  box-shadow: inset 0 0 0 1px var(--v2-border-border-muted);
++
++  &:is(:hover, [data-state="hover"]):not(:disabled) {
++    background-image: none;
++    background-color: var(--v2-overlay-simple-overlay-hover);
++  }
++
++  &:is(:active, [data-state="pressed"]):not(:disabled) {
++    background-image: none;
++    background-color: var(--v2-overlay-simple-overlay-pressed);
++  }
 +}
 +
 +/* Square corners on the panels and menus that frame the work. */
@@ -5141,7 +5241,10 @@ index 0000000..0fa28af
 +  display: flex;
 +  flex-direction: column;
 +  align-items: center;
-+  min-width: 300px;
++  /* One size for every form, however long its name; the lines wrap inside it. */
++  box-sizing: border-box;
++  width: 320px;
++  text-align: center;
 +  padding: 18px 28px 16px;
 +  border: 3px solid var(--pux-ink);
 +  background: var(--v2-background-bg-base, #1d1f24);
@@ -5156,12 +5259,13 @@ index 0000000..0fa28af
 +  width: 160px;
 +  height: 150px;
 +
++  /* The size the partner's card shows it at, so a transformation looks like the card's own sprite changing. */
 +  img {
 +    position: absolute;
 +    inset: 0;
 +    margin: auto;
-+    width: 128px;
-+    height: 128px;
++    width: 112px;
++    height: 112px;
 +    object-fit: contain;
 +    image-rendering: pixelated;
 +  }
@@ -5245,10 +5349,11 @@ index 0000000..0fa28af
 +  50% { opacity: 1; transform: scale(1.15); filter: none; }
 +  100% { opacity: 1; transform: scale(1); filter: none; }
 +}
++/* Dynamax swells past the stage and settles back to the stage's size, as every form is shown. */
 +@keyframes pux-scene-grow {
 +  0% { opacity: 1; transform: scale(0.6); }
-+  60% { opacity: 1; transform: scale(1.5); }
-+  100% { opacity: 1; transform: scale(1.3); }
++  60% { opacity: 1; transform: scale(1.25); }
++  100% { opacity: 1; transform: scale(1); }
 +}
 +@keyframes pux-scene-burst {
 +  0% { opacity: 1; transform: scale(0.3); }
@@ -5327,14 +5432,15 @@ index 0000000..0fa28af
 +`
 diff --git a/packages/gui-plugins/src/pokemon/transform.tsx b/packages/gui-plugins/src/pokemon/transform.tsx
 new file mode 100644
-index 0000000..60708fa
+index 0000000..1b0c0d9
 --- /dev/null
 +++ b/packages/gui-plugins/src/pokemon/transform.tsx
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,178 @@
 +import { createSignal, onCleanup, Show, type Accessor } from "solid-js"
 +import { Portal } from "solid-js/web"
 +import { createKeyed } from "@opencode/plugin/gui"
 +import { displayName, FORMS, spriteInfo, SPRITES } from "./sprites"
++import { createSpriteTrimmer } from "./trim"
 +
 +const MEGA_KEY = "puxcode.partner.mega"
 +/** Dynamax lasts this many of the agent's turns, as it lasts three turns in battle. */
@@ -5477,25 +5583,34 @@ index 0000000..60708fa
 +
 +/** The transformation scene: a pixel card in the middle of the window, over everything, ignoring the pointer. */
 +export function TransformScene(props: { scene: Accessor<Scene | undefined> }) {
++  // Both forms cropped to their pixels, like the partner's card, so they fill the stage the same way; the uncropped
++  // sprite stands in until its crop is ready, so the scene keeps its timing.
++  const trim = createSpriteTrimmer()
++
 +  return (
 +    <Show when={props.scene()} keyed>
-+      {(scene) => (
-+        <Portal>
-+          <div data-slot="pux-scene" data-kind={scene.kind} aria-live="polite">
-+            <div data-slot="pux-scene-card">
-+              <div data-slot="pux-scene-stage">
-+                <div data-slot="pux-scene-burst" />
-+                <img data-slot="pux-scene-from" src={SPRITES.get(scene.from)} alt="" />
-+                <img data-slot="pux-scene-to" src={SPRITES.get(scene.to)} alt="" />
-+              </div>
-+              <div data-slot="pux-scene-lines">
-+                <div data-slot="pux-scene-before">{scene.before}</div>
-+                <div data-slot="pux-scene-after">{scene.after}</div>
++      {(scene) => {
++        const from = trim.signal(SPRITES.get(scene.from))
++        const to = trim.signal(SPRITES.get(scene.to))
++
++        return (
++          <Portal>
++            <div data-slot="pux-scene" data-kind={scene.kind} aria-live="polite">
++              <div data-slot="pux-scene-card">
++                <div data-slot="pux-scene-stage">
++                  <div data-slot="pux-scene-burst" />
++                  <img data-slot="pux-scene-from" src={from() ?? SPRITES.get(scene.from)} alt="" />
++                  <img data-slot="pux-scene-to" src={to() ?? SPRITES.get(scene.to)} alt="" />
++                </div>
++                <div data-slot="pux-scene-lines">
++                  <div data-slot="pux-scene-before">{scene.before}</div>
++                  <div data-slot="pux-scene-after">{scene.after}</div>
++                </div>
 +              </div>
 +            </div>
-+          </div>
-+        </Portal>
-+      )}
++          </Portal>
++        )
++      }}
 +    </Show>
 +  )
 +}
@@ -8787,10 +8902,10 @@ index 0000000..de57c68
 +export default setup
 diff --git a/packages/gui-plugins/src/workflow/panel.tsx b/packages/gui-plugins/src/workflow/panel.tsx
 new file mode 100644
-index 0000000..2a025db
+index 0000000..c87e145
 --- /dev/null
 +++ b/packages/gui-plugins/src/workflow/panel.tsx
-@@ -0,0 +1,382 @@
+@@ -0,0 +1,386 @@
 +import { createSignal, For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
 +import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
@@ -8913,7 +9028,11 @@ index 0000000..2a025db
 +            when={props.state().totalSteps > 0}
 +            fallback={<div class="py-6 text-center text-13-regular text-text-weak">{ctx.t("panel.empty")}</div>}
 +          >
-+            <div class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">
++            {/*
++              Exactly four whole cards (90px each, 8px apart) before it scrolls: filling the dialog's leftover height
++              instead cut the fourth card off partway.
++            */}
++            <div class="flex max-h-[384px] shrink-0 flex-col gap-2 overflow-y-auto pr-1">
 +              <For each={props.state().categories}>
 +                {(cat) => {
 +                  const sum = Math.max(1, cat.inputTokens + cat.outputTokens)
@@ -9546,7 +9665,7 @@ index 0000000..cb2e2c1
 +  }
 +}
 diff --git a/packages/app/src/runtime/i18n/vi.ts b/packages/app/src/runtime/i18n/vi.ts
-index 6e6a686..db1819a 100644
+index 6e6a686..7139a35 100644
 --- a/packages/app/src/runtime/i18n/vi.ts
 +++ b/packages/app/src/runtime/i18n/vi.ts
 @@ -532,11 +532,19 @@ export const dict = {
@@ -9569,7 +9688,30 @@ index 6e6a686..db1819a 100644
    "settings.models.title": "Mô hình",
    "settings.models.description": "Cài đặt mô hình sẽ được cấu hình ở đây.",
    "settings.permissions.tool.read.title": "Đọc",
-@@ -906,6 +914,15 @@ export const dict = {
+@@ -684,7 +692,21 @@ export const dict = {
+   "settings.about.trademark": "OpenCode là nhãn hiệu đã đăng ký của Anomaly Innovations, Inc.",
+   "settings.about.typeset": "Bộ sắp chữ trong Inter và IBM Plex Mono",
+   "settings.about.tagline": "AI không thể xây dựng phần mềm tuyệt vời nếu không có bạn",
+-  "settings.about.copyright": "© Anomaly Đổi mới, Inc.",
++  "settings.about.copyright": "© Anomaly Innovations, Inc.",
++  "settings.about.pux.tagline": "Coding agent Pokémon pixel chạy bằng LLM miễn phí, gói Copilot của bạn và harness của chính các nhà cung cấp",
++  "settings.about.pux.madeBy": "Thực hiện bởi {{names}}",
++  "settings.about.pux.creditsTitle": "Ghi công",
++  "settings.about.pux.builtOn": "{{opencode}} 2.3.2 của Anomaly Innovations, theo giấy phép MIT",
++  "settings.about.pux.models": "{{freellmapi}} cho model miễn phí, {{copilot}} cho gói Copilot của bạn",
++  "settings.about.pux.font": "{{font}} của Stefie Justprince, theo giấy phép SIL Open Font License",
++  "settings.about.pux.row.builtOn": "Xây dựng trên",
++  "settings.about.pux.row.team": "Đội OpenCode",
++  "settings.about.pux.row.art": "Minh họa OpenCode",
++  "settings.about.pux.row.models": "Model",
++  "settings.about.pux.row.skills": "Skill",
++  "settings.about.pux.row.sprites": "Sprite",
++  "settings.about.pux.row.font": "Font pixel",
++  "settings.about.pux.pokemon": "Pokémon và các nhân vật là nhãn hiệu của Nintendo, Creatures và GAME FREAK. PuxCode là dự án fan không chính thức, không liên kết với họ.",
+   "project.settings.title": "Chỉnh sửa dự án",
+   "settings.timeline.title": "Dòng thời gian",
+   "settings.timeline.detail": "Chi tiết dòng thời gian",
+@@ -906,6 +928,15 @@ export const dict = {
    "dialog.model.chatgptManageUsage": "Quản lý mức sử dụng",
    "dialog.model.favorites": "Yêu thích",
    "dialog.model.recent": "Gần đây",
@@ -10513,10 +10655,132 @@ index 0000000..d45ca80
 +  expect(copilotTwinBase("copilot-acct-work")).toBeUndefined()
 +})
 diff --git a/packages/app/src/settings/settings.css b/packages/app/src/settings/settings.css
-index 385621c..cffd7b1 100644
+index 385621c..1c3b985 100644
 --- a/packages/app/src/settings/settings.css
 +++ b/packages/app/src/settings/settings.css
-@@ -2426,3 +2426,57 @@
+@@ -289,6 +289,121 @@
+   gap: 14px;
+ }
+ 
++/* PuxCode's name in place of OpenCode's wordmark, drawn in the UI font (the pixel type in the PuxCode theme). */
++.settings-about-pux-title {
++  font-size: 40px;
++  font-weight: 700;
++  line-height: 48px;
++  letter-spacing: 0.02em;
++  color: var(--v2-text-text-strong);
++}
++
++/* PuxCode's About: the name, what it is and who made it; then the credits as labelled rows on a card; then the notices. */
++.settings-about-hero {
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  gap: 10px;
++}
++
++.settings-about-tagline {
++  max-width: 420px;
++  color: var(--v2-text-text-base);
++  font-size: 14px;
++}
++
++.settings-about-makers {
++  color: var(--v2-text-text-faint);
++}
++
++.settings-about-makers a {
++  color: var(--v2-text-text-base);
++}
++
++.settings-about-card {
++  display: flex;
++  width: 100%;
++  flex-direction: column;
++  gap: 16px;
++  padding: 20px 24px;
++  border: 1px solid var(--v2-border-border-muted);
++  border-radius: 12px;
++  background: var(--v2-background-bg-layer-01);
++  text-align: start;
++}
++
++.settings-about-heading {
++  margin: 0;
++  color: var(--v2-text-text-strong);
++  font-size: 14px;
++  font-weight: 600;
++}
++
++.settings-about-rows {
++  display: grid;
++  grid-template-columns: 112px minmax(0, 1fr);
++  gap: 14px 16px;
++  margin: 0;
++}
++
++.settings-about-rows dt {
++  color: var(--v2-text-text-faint);
++}
++
++.settings-about-rows dd {
++  margin: 0;
++  min-width: 0;
++  color: var(--v2-text-text-base);
++  overflow-wrap: anywhere;
++}
++
++.settings-about-chips {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 6px;
++}
++
++.settings-about-chips a {
++  display: inline-flex;
++  min-height: 24px;
++  align-items: center;
++  padding-inline: 8px;
++  border-radius: 6px;
++  background: var(--v2-background-bg-layer-02);
++  white-space: nowrap;
++}
++
++.settings-about-content .settings-about-chips a:hover,
++.settings-about-content .settings-about-chips a:focus-visible {
++  background: var(--v2-background-bg-layer-03);
++  text-decoration: none;
++}
++
++.settings-about-notices {
++  align-self: flex-start;
++  color: var(--v2-text-text-muted);
++}
++
++.settings-about-footer {
++  display: flex;
++  max-width: 460px;
++  flex-direction: column;
++  gap: 6px;
++  font-size: 12px;
++  line-height: var(--line-height-compact);
++}
++
++@media (max-width: 520px) {
++  .settings-about-rows {
++    grid-template-columns: minmax(0, 1fr);
++    gap: 4px;
++  }
++
++  .settings-about-rows dd {
++    margin-block-end: 10px;
++  }
++}
++
+ .settings-about-version-line {
+   display: flex;
+   align-items: center;
+@@ -2426,3 +2541,57 @@
    [data-slot="tabs-v2-trigger"] {
    padding-inline: 8px;
  }
@@ -11290,3 +11554,211 @@ index 6b06efc..7156376 100644
          command: (ctx) =>
            Effect.sync(() => ({
              location: location(config, requestDirectory(config, ctx.request)),
+diff --git a/packages/app/e2e/regression/settings.spec.ts b/packages/app/e2e/regression/settings.spec.ts
+index 1005653..beb3027 100644
+--- a/packages/app/e2e/regression/settings.spec.ts
++++ b/packages/app/e2e/regression/settings.spec.ts
+@@ -1362,11 +1362,11 @@ test.describe("pages open before slow data", () => {
+       const requested = page.waitForRequest(contributors)
+       await settings.getByRole("tab", { name: "About", exact: true }).click()
+       await requested
+-      await expect(settings.getByText("Released under the MIT License", { exact: true })).toBeVisible()
++      await expect(settings.getByText("PuxCode", { exact: true })).toBeVisible()
+       await expect(settings.getByRole("link", { name: "935 others", exact: true })).toBeVisible()
+       await expect(settings.getByRole("button", { name: "Back to app" })).toBeVisible()
+ 
+-      const website = settings.getByRole("link", { name: "www.opencode.ai", exact: true })
++      const website = settings.getByRole("link", { name: "OpenCode", exact: true })
+       await website.focus()
+ 
+       const settled = fails
+@@ -2776,7 +2776,7 @@ for (const viewport of [
+         await page.getByRole("menuitemradio", { name, exact: true }).click()
+       }
+ 
+-      if (name === "About") await expect(panel.getByText("Released under the MIT License")).toBeVisible()
++      if (name === "About") await expect(panel.getByText("PuxCode", { exact: true })).toBeVisible()
+ 
+       if (name !== "About")
+         await expect(
+diff --git a/packages/app/src/settings/about/about.tsx b/packages/app/src/settings/about/about.tsx
+index ab9241d..4522b0e 100644
+--- a/packages/app/src/settings/about/about.tsx
++++ b/packages/app/src/settings/about/about.tsx
+@@ -1,4 +1,4 @@
+-import { createEffect, createMemo, createResource, createSignal, onCleanup, untrack } from "solid-js"
++import { createEffect, createMemo, createResource, createSignal, For, onCleanup, untrack, type JSX } from "solid-js"
+ import { writeClipboard } from "@opencode/session-ui/copy"
+ import { useDialog } from "@opencode/ui/context/dialog"
+ import { Tooltip } from "@opencode/ui/tooltip"
+@@ -6,9 +6,6 @@ import { useLanguage } from "@/runtime/i18n/language"
+ import { usePlatform } from "@/runtime/platform/platform"
+ import { ExternalLink } from "@/runtime/platform/external-link"
+ import { showToast } from "@/shell/notifications/toast"
+-import legal from "./legal.svg"
+-import anomalyBrush from "./anomaly-brush.svg"
+-import { AnimatedWordmark } from "./animated-wordmark"
+ import { FALLBACK_OTHER_CONTRIBUTORS, loadOtherContributorCount } from "./contributors"
+ import {
+   INITIAL_ABOUT_COPY_STATE,
+@@ -39,6 +36,33 @@ const writers = [
+ 
+ const illustrators = ["usrnk1", "ludvigrask_", "arvsrn", "iamdavidhill"] as const
+ 
++// PuxCode's own authors, then what it is built from, each linked to its source.
++const makers = ["PuxHocDL", "GiaAn1603"] as const
++
++const sources = {
++  freellmapi: { name: "FreeLLMAPI", href: "https://github.com/tashfeenahmed/freellmapi" },
++  copilotProxy: { name: "copilot-proxy", href: "https://github.com/Jer-y/copilot-proxy" },
++  skills: [
++    { name: "anthropics/skills", href: "https://github.com/anthropics/skills" },
++    { name: "obra/superpowers", href: "https://github.com/obra/superpowers" },
++    { name: "DietrichGebert/ponytail", href: "https://github.com/DietrichGebert/ponytail" },
++    { name: "mattpocock/skills", href: "https://github.com/mattpocock/skills" },
++    { name: "wshobson/agents", href: "https://github.com/wshobson/agents" },
++    { name: "addyosmani/agent-skills", href: "https://github.com/addyosmani/agent-skills" },
++    {
++      name: "muratcankoylan/Agent-Skills-for-Context-Engineering",
++      href: "https://github.com/muratcankoylan/Agent-Skills-for-Context-Engineering",
++    },
++  ],
++  sprites: [
++    { name: "pokimg", href: "https://github.com/PuxHocDL/puxcode/tree/main/assets/pokimg" },
++    { name: "msikma/pokesprite", href: "https://github.com/msikma/pokesprite" },
++    { name: "Pokémon Showdown", href: "https://play.pokemonshowdown.com" },
++    { name: "PokéAPI", href: "https://pokeapi.co" },
++  ],
++  font: { name: "Pixelify Sans", href: "https://fonts.google.com/specimen/Pixelify+Sans" },
++} as const
++
+ export function SettingsAbout(props: { active: boolean }) {
+   const language = useLanguage()
+   const platform = usePlatform()
+@@ -80,7 +104,9 @@ export function SettingsAbout(props: { active: boolean }) {
+     const attempt = effect.attempt
+     // Plain-HTTP LAN origins have no `navigator.clipboard`; `writeClipboard` falls back to a selected textarea there.
+     void Promise.try(() =>
+-      platform.writeClipboardText ? platform.writeClipboardText(effect.text).then(() => true) : writeClipboard(effect.text),
++      platform.writeClipboardText
++        ? platform.writeClipboardText(effect.text).then(() => true)
++        : writeClipboard(effect.text),
+     ).then(
+       (written) => dispatchCopy({ type: written ? "copy.succeeded" : "copy.failed", attempt }),
+       () => dispatchCopy({ type: "copy.failed", attempt }),
+@@ -120,9 +146,17 @@ export function SettingsAbout(props: { active: boolean }) {
+     void dialog.show(() => <loaded.default />)
+   }
+ 
++  const chips = (items: JSX.Element[]) => (
++    <div class="settings-about-chips">
++      <For each={items}>{(item) => item}</For>
++    </div>
++  )
++
+   return (
+     <div class="settings-about-content">
+-      <div class="settings-about-intro">
++      <div class="settings-about-hero">
++        <div class="settings-about-pux-title">PuxCode</div>
++        <p class="settings-about-tagline">{language.t("settings.about.pux.tagline")}</p>
+         <div class="settings-about-version-line">
+           <Tooltip
+             value={language.t(copy().copied ? "common.copied" : "ui.message.copy")}
+@@ -144,52 +178,60 @@ export function SettingsAbout(props: { active: boolean }) {
+             </button>
+           </Tooltip>
+         </div>
+-        <p>{language.t("settings.about.license")}</p>
+-      </div>
+-
+-      <AnimatedWordmark active={props.active} />
+-
+-      <div class="settings-about-credits">
+-        <p>{language.rich("settings.about.writtenByNames", { names: language.list(writerCredits()) })}</p>
+-        <p>
+-          {language.rich("settings.about.illustratedByNames", {
+-            names: language.list(illustrators.map(credit)),
+-          })}
++        <p class="settings-about-makers">
++          {language.rich("settings.about.pux.madeBy", { names: language.list(makers.map(credit)) })}
+         </p>
+       </div>
+ 
+-      <div class="settings-about-publication">
+-        <p>{language.t("settings.about.firstPublished")}</p>
+-        <p>{language.t("settings.about.firstIllustrated")}</p>
+-      </div>
+-
+-      <p class="settings-about-faint">
+-        <ExternalLink href="https://opencode.ai">
+-          <bdi dir="ltr">{language.t("settings.about.website")}</bdi>
+-        </ExternalLink>
+-      </p>
+-
+-      <div class="settings-about-details">
+-        <p>{language.t("settings.about.description")}</p>
++      <section class="settings-about-card">
++        <h3 class="settings-about-heading">{language.t("settings.about.pux.creditsTitle")}</h3>
++        <dl class="settings-about-rows">
++          <dt>{language.t("settings.about.pux.row.builtOn")}</dt>
++          <dd>
++            {language.rich("settings.about.pux.builtOn", {
++              opencode: <ExternalLink href="https://github.com/anomalyco/opencode">OpenCode</ExternalLink>,
++            })}
++          </dd>
++          <dt>{language.t("settings.about.pux.row.team")}</dt>
++          <dd>{chips(writerCredits())}</dd>
++          <dt>{language.t("settings.about.pux.row.art")}</dt>
++          <dd>{chips(illustrators.map(credit))}</dd>
++          <dt>{language.t("settings.about.pux.row.models")}</dt>
++          <dd>
++            {language.rich("settings.about.pux.models", {
++              freellmapi: link(sources.freellmapi),
++              copilot: link(sources.copilotProxy),
++            })}
++          </dd>
++          <dt>{language.t("settings.about.pux.row.skills")}</dt>
++          <dd>{chips(sources.skills.map(link))}</dd>
++          <dt>{language.t("settings.about.pux.row.sprites")}</dt>
++          <dd>{chips(sources.sprites.map(link))}</dd>
++          <dt>{language.t("settings.about.pux.row.font")}</dt>
++          <dd>{language.rich("settings.about.pux.font", { font: link(sources.font) })}</dd>
++        </dl>
++        <button type="button" class="settings-about-link settings-about-notices" onClick={() => void showNotices()}>
++          {language.t("settings.about.notices.title")}
++        </button>
++      </section>
++
++      <div class="settings-about-footer settings-about-faint">
+         <p>{language.t("settings.about.trademark")}</p>
+-        <p>{language.t("settings.about.typeset")}</p>
+-        <p>
+-          <button type="button" class="settings-about-link" onClick={() => void showNotices()}>
+-            {language.t("settings.about.notices.title")}
+-          </button>
+-        </p>
+-      </div>
+-
+-      <p>{language.t("settings.about.tagline")}</p>
+-      <img class="settings-about-legal" src={legal} alt="" />
+-      <div class="settings-about-copyright">
++        <p>{language.t("settings.about.pux.pokemon")}</p>
+         <p>{language.t("settings.about.copyright")}</p>
+-        <img class="settings-about-anomaly-brush" src={anomalyBrush} alt="" />
+       </div>
+     </div>
+   )
+ }
+ 
++function link(source: { readonly name: string; readonly href: string }) {
++  return (
++    <bdi dir="ltr">
++      <ExternalLink href={source.href}>{source.name}</ExternalLink>
++    </bdi>
++  )
++}
++
+ function profile(name: string) {
+   if (name === "r44vcorp") return "https://github.com/R44VC0RP"
+ 
