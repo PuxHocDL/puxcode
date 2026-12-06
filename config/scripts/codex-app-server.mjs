@@ -144,8 +144,13 @@ export async function codexApproval(method, params, { sessionID, threadID, asser
 
 function codexInput(prompt, history) {
   const messages = history ? prompt.filter((m) => m.role !== 'system') : [prompt.findLast((m) => m.role === 'user')].filter(Boolean);
-  const input = [];
-  for (const message of messages) {
+  // A replayed history (a compaction, or a chat whose Codex thread is gone) can outgrow one turn. The oldest messages
+  // go first; the last one, which says what to do with the rest, always stays.
+  const kept = history ? recentMessages(messages) : { messages, omitted: 0 };
+  const input = kept.omitted
+    ? [{ type: 'text', text: `[${kept.omitted} earlier messages were left out to fit Codex's input limit.]`, text_elements: [] }]
+    : [];
+  for (const message of kept.messages) {
     for (const part of typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content) {
       if (part.type === 'text') input.push({ type: 'text', text: history && message.role !== 'user' ? `${message.role}: ${part.text}` : part.text, text_elements: [] });
       else if (part.type === 'file' && part.mediaType?.startsWith('image/')) {
@@ -171,6 +176,21 @@ function codexInput(prompt, history) {
     }
   }
   return input;
+}
+
+// The newest messages whose text fits in one Codex turn, keeping at least the last message.
+function recentMessages(messages) {
+  const length = (message) => (typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content)
+    .reduce((sum, part) => sum + (part.type === 'text' ? part.text.length : part.type === 'tool-result' ? JSON.stringify(part.output ?? '').length + 64 : 0), 64);
+  let total = 0;
+  let start = messages.length;
+  while (start > 0) {
+    const next = total + length(messages[start - 1]);
+    if (next > MAX_TURN_TEXT_CHARS - 256 && start < messages.length) break;
+    total = next;
+    start--;
+  }
+  return { messages: messages.slice(start), omitted: start };
 }
 
 function toolItem(item) {

@@ -137,6 +137,21 @@ test('Codex sends both pasted images as inline base64 data URLs', async () => {
   ]);
 });
 
+test('A compaction of a history too long for one Codex turn keeps the newest messages and the request', async () => {
+  const f = modelFixture();
+  const options = f.options('compaction');
+  const old = (n) => ({ role: n % 2 ? 'assistant' : 'user', content: [{ type: 'text', text: `${n}:${'x'.repeat(300_000)}` }] });
+  options.prompt = [old(0), old(1), old(2), old(3), old(4), { role: 'user', content: [{ type: 'text', text: 'Summarize this chat' }] }];
+  await Array.fromAsync((await f.model().doStream(options)).stream);
+
+  const input = f.calls.find(([method]) => method === 'turn/start')[1].input;
+  const texts = input.map((part) => part.text);
+  assert.match(texts[0], /^\[2 earlier messages were left out/);
+  assert.equal(texts.at(-1), 'Summarize this chat');
+  assert.ok(texts.some((text) => text.includes('2:')) && !texts.some((text) => text.includes('1:')));
+  assert.ok(texts.join('').length <= 1_048_576);
+});
+
 test('Codex rejects oversized text before starting a native thread', async () => {
   const f = modelFixture();
   const options = f.options();
