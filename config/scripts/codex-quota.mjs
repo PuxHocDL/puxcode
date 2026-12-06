@@ -49,13 +49,15 @@ const cli = await Promise.all(
   }),
 );
 // ChatGPT sign-ins made in PuxCode's Settings (Codex models through OpenAI) count as Codex accounts too.
-const signedIn = await puxcodeAccounts().catch(() => []);
+// Null while PuxCode's service cannot be asked (it starts after the app's first collection): then nobody knows yet
+// whether Codex is signed in through PuxCode, so the CLI's "not signed in" is not reported either.
+const signedIn = await puxcodeAccounts().catch(() => null);
 const emails = new Set(cli.filter((a) => a.signedIn && a.email).map((a) => a.email));
-const extra = signedIn.filter((a) => !a.email || !emails.has(a.email));
+const extra = (signedIn ?? []).filter((a) => !a.email || !emails.has(a.email));
 // The main bar is the CLI's own sign-in; while it has none, PuxCode's first account takes its place.
 const mainFree = !cli.some((a) => a.account === null && a.signedIn);
 const accounts = [
-  ...cli.filter((a) => !(a.account === null && !a.signedIn && extra.length)),
+  ...cli.filter((a) => !(a.account === null && !a.signedIn && (extra.length || signedIn === null))),
   ...extra.map((a, index) => ({ ...a, account: mainFree && index === 0 ? null : accountName(a.email, index) })),
 ];
 fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
@@ -72,12 +74,12 @@ async function puxcodeAccounts() {
   const run = (...args) => spawnSync(service, args, { encoding: 'utf8', env, timeout: 20_000, windowsHide: true });
   const url = run('service', 'status').stdout?.match(/https?:\/\/\S+/)?.[0];
   const password = url && run('service', 'get', 'password').stdout?.trim();
-  if (!url || !password) return [];
+  if (!url || !password) return null;
   const response = await fetch(`${url.replace(/\/+$/, '')}/api/credential`, {
     headers: { Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
     signal: AbortSignal.timeout(10_000),
   });
-  if (!response.ok) return [];
+  if (!response.ok) return null;
   const credentials = ((await response.json()).data ?? [])
     .filter((c) => c.integrationID === 'openai' && c.value?.type === 'oauth' && c.value.access && c.value.metadata?.accountID);
   return Promise.all(credentials.map(async (credential) => {
