@@ -5960,10 +5960,10 @@ index 8043466..9b851b8 100644
    const runPromise = Effect.runPromiseWith(context)
 diff --git a/packages/gui-plugins/src/usage/bar.tsx b/packages/gui-plugins/src/usage/bar.tsx
 new file mode 100644
-index 0000000..d6fda6c
+index 0000000..d746c03
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/bar.tsx
-@@ -0,0 +1,508 @@
+@@ -0,0 +1,547 @@
 +import { createMemo, createSignal, For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
 +import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
@@ -5972,6 +5972,7 @@ index 0000000..d6fda6c
 +import { hasProviderIcon, ProviderIcon } from "@opencode/ui/provider-icon"
 +import { Tooltip } from "@opencode/ui/tooltip"
 +import { usePlugin } from "@opencode/plugin/gui"
++import type { CredentialEntry } from "@opencode/client/promise"
 +import type { ProviderUsageItem, ProviderUsageState } from "./contract"
 +import type definition from "./index"
 +
@@ -6129,7 +6130,8 @@ index 0000000..d6fda6c
 +// Two letters that tell one account from another: the initials of its first two words ("nguyen.van" → "NV"), else
 +// its first two letters.
 +function initialsOf(item: ProviderUsageItem) {
-+  const account = accountOf(item.id) ?? item.name.split(" · ")[1] ?? item.name
++  // A name chosen in Settings ("Work Claude") has no " · "; it beats the folder or login the bar was read from.
++  const account = item.name.includes(" · ") ? (accountOf(item.id) ?? item.name.split(" · ")[1] ?? item.name) : item.name
 +  const words = account.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
 +  const initials = words.length > 1 ? `${words[0]![0]}${words[1]![0]}` : account.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 2)
 +
@@ -6138,15 +6140,28 @@ index 0000000..d6fda6c
 +
 +/** Providers in order of first appearance, each with its items (ids share the part before ":"). */
 +function groupProviders(providers: readonly ProviderUsageItem[]) {
-+  const baseOf = (item: ProviderUsageItem) => item.id.split(":")[0] ?? item.id
++  // The Copilot CLI and Copilot Proxy are both GitHub Copilot plans, so they share one group.
++  const baseOf = (item: ProviderUsageItem) => {
++    const base = item.id.split(":")[0] ?? item.id
++
++    return base === "copilot-proxy" ? "copilot" : base
++  }
 +  const keys = [...new Set(providers.map(baseOf))]
 +
 +  return keys.map((key) => {
 +    const items = providers.filter((item) => baseOf(item) === key)
 +
-+    // "Antigravity · nguyen…" names the provider before the dot.
-+    return { key, title: items[0]?.name.split(" · ")[0] ?? key, items }
++    // An account named in Settings ("Work Claude") says nothing of its provider, so known groups keep their own name;
++    // otherwise "Antigravity · nguyen…" names the provider before the dot.
++    return { key, title: GROUP_TITLES[key] ?? items[0]?.name.split(" · ")[0] ?? key, items }
 +  })
++}
++
++const GROUP_TITLES: Record<string, string> = {
++  claude: "Claude",
++  codex: "Codex",
++  copilot: "GitHub Copilot",
++  antigravity: "Antigravity",
 +}
 +
 +/**
@@ -6200,6 +6215,7 @@ index 0000000..d6fda6c
 +  item: ProviderUsageItem
 +  expanded: boolean
 +  onClick: () => void
++  removable: boolean
 +  onRemove: () => void
 +  initials?: string
 +}) {
@@ -6225,7 +6241,7 @@ index 0000000..d6fda6c
 +          </span>
 +        </button>
 +      </Tooltip>
-+      <Show when={removableIntegration(props.item.id)}>
++      <Show when={props.removable}>
 +        <button
 +          type="button"
 +          data-slot="usage-chip-remove"
@@ -6266,23 +6282,42 @@ index 0000000..d6fda6c
 +  return ACCOUNT_PROVIDERS.get(id.split(":")[0] ?? id)
 +}
 +
-+// Accounts PuxCode signs in itself, so removing one deletes its sign-in and Connect in Settings brings it back. Copilot
-+// Proxy and FreeLLMAPI are local services set up in opencode.json, and a named extra Claude or Codex account shares
-+// its sign-in with the main one, so their bars have no remove button. An Antigravity bar is one Google account.
-+const REMOVABLE = new Map([
-+  ["copilot", "copilot-agent"],
-+  ["claude", "claude-agent"],
-+  ["codex", "openai"],
-+  ["antigravity", "google"],
-+])
++/** Whether two credential lists hold the same accounts, by id. */
++export function sameAccounts(a: readonly CredentialEntry[], b: readonly CredentialEntry[]) {
++  return a.length === b.length && a.every((credential) => b.some((other) => other.id === credential.id))
++}
 +
-+/** The integration whose sign-in removing a bar's account deletes, or undefined when the bar cannot be removed. */
-+export function removableIntegration(id: string) {
-+  const [base, account] = id.split(":")
++// The Settings account a bar reads. A Claude bar is Claude Code's own login, or the folder an added account signed in
++// to; an Antigravity bar is the Google account of its email; any other bar is its provider's active account.
++export function settingsAccount(id: string, credentials: readonly CredentialEntry[]) {
++  const [base, name] = id.split(":")
++  const integration = INTEGRATIONS[base ?? id]
++  const own = credentials.filter((credential) => credential.integrationID === integration)
 +
-+  if (account !== undefined && base !== "antigravity") return undefined
++  if (base === "claude")
++    return own.find((credential) => {
++      const value = credential.value
++      const folder = value.type === "key" ? value.key.match(/^claude-config:(.*)$/s)?.[1] : undefined
 +
-+  return REMOVABLE.get(base ?? id)
++      if (name === undefined) return value.type === "external" || folder === ""
++
++      return folder !== undefined && folder.split(/[\\/]/).pop() === name
++    })
++
++  if (base === "antigravity") return own.find((credential) => name !== undefined && credential.label.includes(name))
++
++  if (name !== undefined) return undefined
++
++  return own.find((credential) => credential.active) ?? own[0]
++}
++
++const INTEGRATIONS: Record<string, string> = {
++  "copilot-proxy": "copilot-proxy",
++  copilot: "copilot-agent",
++  claude: "claude-agent",
++  codex: "openai",
++  freellmapi: "freellmapi",
++  antigravity: "google",
 +}
 +
 +/** Native harness for the account's Open and Add account actions. */
@@ -6298,6 +6333,8 @@ index 0000000..d6fda6c
 +  onClose: () => void
 +  onAddAccount: (provider?: string) => void
 +  onOpen: (item: ProviderUsageItem) => void
++  /** Whether the bar's Settings account can be removed from here. */
++  removable: (item: ProviderUsageItem) => boolean
 +  onRemove: (item: ProviderUsageItem) => void
 +}) {
 +  const ctx = usePlugin<typeof definition>()
@@ -6399,6 +6436,7 @@ index 0000000..d6fda6c
 +                          item={item}
 +                          expanded={selectedId() === item.id}
 +                          onClick={() => setSelectedId((prev) => (prev === item.id ? null : item.id))}
++                          removable={props.removable(item)}
 +                          onRemove={() => props.onRemove(item)}
 +                        />
 +                      )}
@@ -6426,6 +6464,7 @@ index 0000000..d6fda6c
 +                          initials={initialsOf(item)}
 +                          expanded={selectedId() === item.id}
 +                          onClick={() => setSelectedId((prev) => (prev === item.id ? null : item.id))}
++                          removable={props.removable(item)}
 +                          onRemove={() => props.onRemove(item)}
 +                        />
 +                      )}
@@ -6474,7 +6513,7 @@ index 0000000..d6fda6c
 +}
 diff --git a/packages/gui-plugins/src/usage/collect.ts b/packages/gui-plugins/src/usage/collect.ts
 new file mode 100644
-index 0000000..453e0a7
+index 0000000..5eef796
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/collect.ts
 @@ -0,0 +1,961 @@
@@ -6826,7 +6865,7 @@ index 0000000..453e0a7
 +  const extra = fs.existsSync(root)
 +    ? fs
 +        .readdirSync(root, { withFileTypes: true })
-+        .filter((entry) => entry.isDirectory())
++        .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
 +        .map((entry) => ({ dir: path.join(root, entry.name), account: entry.name }))
 +    : []
 +
@@ -7597,14 +7636,15 @@ index 0000000..81304f5
 +export default setup
 diff --git a/packages/gui-plugins/src/usage/renderer.tsx b/packages/gui-plugins/src/usage/renderer.tsx
 new file mode 100644
-index 0000000..183791b
+index 0000000..49b2298
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/renderer.tsx
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,415 @@
 +import { createMemo, createSignal, onCleanup, Show } from "solid-js"
 +import {
 +  Command,
 +  ComposerPill,
++  createKeyed,
 +  createLatest,
 +  Slot,
 +  type ComposerPillView,
@@ -7612,7 +7652,7 @@ index 0000000..183791b
 +  type Plugin,
 +} from "@opencode/plugin/gui"
 +import { ProviderUsage, type ProviderUsageItem, type ProviderUsageState } from "./contract"
-+import UsageBar, { accountProviders, removableIntegration, terminalAgent, UsageDialog } from "./bar"
++import UsageBar, { accountProviders, sameAccounts, settingsAccount, terminalAgent, UsageDialog } from "./bar"
 +import type definition from "./index"
 +import { selectHarness } from "../harness/select"
 +
@@ -7714,7 +7754,8 @@ index 0000000..183791b
 +  const state = createMemo<ProviderUsageState>(() => {
 +    const live = ipc()
 +
-+    if (live.status === "active") return live.value.state()
++    // Main has no snapshot until its first collection finishes; the bar shows empty until then.
++    if (live.status === "active") return live.value.state() ?? webState()
 +
 +    return webState()
 +  })
@@ -7727,38 +7768,67 @@ index 0000000..183791b
 +    return servers.find((candidate) => candidate?.builtin) ?? servers[0]
 +  }
 +  const [revision, setRevision] = createSignal(0)
++
++  // Settings' integrations, kept current by the server's integration.updated events, so an account added or removed
++  // anywhere (Settings, this bar, a sign-in) is read again here without pressing refresh.
++  createKeyed(server, (current) => void current.data.location.integration.sync().catch(() => undefined))
++
 +  const listed = createLatest(
 +    () => {
 +      const current = server()
 +
-+      return current ? { server: current, updatedAt: state().updatedAt, revision: revision() } : undefined
++      return current
++        ? {
++            server: current,
++            updatedAt: state().updatedAt,
++            revision: revision(),
++            integrations: current.data.location.integration.list(),
++          }
++        : undefined
 +    },
-+    (key, signal) =>
-+      key.server.client.provider
-+        .list(undefined, { signal })
-+        .then((response) => new Set(response.data.map((provider) => provider.id))),
++    async (key, signal) => {
++      const before = listed.latest?.credentials
++      const [providers, credentials] = await Promise.all([
++        key.server.client.provider.list(undefined, { signal }),
++        key.server.client.credential.list({ signal }),
++      ])
++
++      // A new account has usage nobody collected yet, so collect again when the accounts change.
++      if (before && !sameAccounts(before, credentials)) collect(true)
++
++      return { providers: new Set(providers.data.map((provider) => provider.id)), credentials }
++    },
 +  )
 +
++  // Each bar shows the Settings account it reads, by that account's name, while that account exists: removing it in
++  // Settings or here hides the bar. A Codex CLI login has no Settings account, so it shows while Codex is listed.
 +  const shown = createMemo<ProviderUsageState>(() => {
-+    const ids = listed.latest
++    const current = listed.latest
 +
-+    if (!ids) return state()
++    if (!current) return state()
 +
 +    return {
 +      ...state(),
-+      providers: state().providers.filter((item) => {
-+        const providers = accountProviders(item.id)
++      providers: state().providers.flatMap((item) => {
++        const account = settingsAccount(item.id, current.credentials)
 +
-+        return !providers || providers.some((id) => ids.has(id))
++        if (account) return [account.label !== "default" ? { ...item, name: account.label } : item]
++
++        const providers = accountProviders(item.id)
++        const cli = item.id.split(":")[0] === "codex" && providers?.some((id) => current.providers.has(id))
++
++        return cli ? [item] : []
 +      }),
 +    }
 +  })
 +
++  const removable = (item: ProviderUsageItem) => settingsAccount(item.id, listed.latest?.credentials ?? []) !== undefined
++
 +  const removeAccount = async (item: ProviderUsageItem) => {
 +    const current = server()
-+    const integration = removableIntegration(item.id)
++    const account = settingsAccount(item.id, listed.latest?.credentials ?? [])
 +
-+    if (!current || !integration) return
++    if (!current || !account) return
 +
 +    const confirmed = await ctx.dialogs.confirm({
 +      title: ctx.t("account.remove.title", { account: item.name }),
@@ -7769,27 +7839,21 @@ index 0000000..183791b
 +
 +    if (!confirmed || ctx.signal.aborted) return
 +
-+    // An Antigravity bar is one Google account, named by its email; every other bar is its integration's account.
-+    const email = integration === "google" ? item.id.split(":")[1] : undefined
-+
-+    await current.client.credential
-+      .list({ signal: ctx.signal })
-+      .then((list) =>
-+        Promise.all(
-+          list
-+            .filter((credential) => credential.integrationID === integration)
-+            .filter((credential) => !email || credential.label.includes(email))
-+            .map((credential) =>
-+              current.client.credential.remove({ credentialID: credential.id }, { signal: ctx.signal }),
-+            ),
-+        ),
-+      )
-+      .then(
-+        () => ctx.toast.show({ variant: "success", title: ctx.t("account.removed", { account: item.name }) }),
-+        () => ctx.toast.show({ variant: "error", title: ctx.t("account.remove.failed", { account: item.name }) }),
-+      )
++    await current.client.credential.remove({ credentialID: account.id }, { signal: ctx.signal }).then(
++      () => ctx.toast.show({ variant: "success", title: ctx.t("account.removed", { account: item.name }) }),
++      () => ctx.toast.show({ variant: "error", title: ctx.t("account.remove.failed", { account: item.name }) }),
++    )
 +
 +    if (!ctx.signal.aborted) setRevision((value) => value + 1)
++  }
++
++  // Collects every provider's usage again; `fresh` skips the web server's cache.
++  const collect = (fresh: boolean) => {
++    const live = ipc()
++
++    if (live.status === "active") return void live.value.refresh()
++
++    void fetchWebFallback(fresh).then(setWebState)
 +  }
 +
 +  const refresh = () => {
@@ -7978,6 +8042,7 @@ index 0000000..183791b
 +      <Show when={bar.value.visible}>
 +        <UsageBar
 +          state={shown()}
++          removable={removable}
 +          onRemove={(item) => void removeAccount(item)}
 +          onRefresh={refresh}
 +          onClose={hide}
@@ -10743,3 +10808,58 @@ index ebd303a..5b0438e 100644
    it.effect("completes code OAuth once and stores the credential", () =>
      Effect.gen(function* () {
        const integrations = yield* Integration.Service
+diff --git a/packages/gui-plugins/src/usage/bar.test.ts b/packages/gui-plugins/src/usage/bar.test.ts
+new file mode 100644
+index 0000000..7ee1c97
+--- /dev/null
++++ b/packages/gui-plugins/src/usage/bar.test.ts
+@@ -0,0 +1,24 @@
++import { expect, test } from "bun:test"
++import type { CredentialEntry } from "@opencode/client/promise"
++import { settingsAccount } from "./bar"
++
++const credential = (id: string, integrationID: string, value: CredentialEntry["value"], active = true) =>
++  ({ id, integrationID, label: id, active, value }) as CredentialEntry
++
++const credentials = [
++  credential("main", "claude-agent", { type: "external", methodID: "claude-login" }),
++  credential("added", "claude-agent", { type: "key", key: "claude-config:C:\\Users\\me\\.claude-accounts\\work" }, false),
++  credential("chatgpt", "openai", { type: "oauth", methodID: "chatgpt-browser", access: "a", refresh: "r", expires: 1 }),
++]
++
++// The usage bar lists each Claude Code folder it finds; only those connected in Settings are accounts to show.
++test.each([
++  { bar: "claude", account: "main" },
++  { bar: "claude:work", account: "added" },
++  { bar: "claude:signed-in-twice", account: undefined },
++  { bar: "codex", account: "chatgpt" },
++  { bar: "codex:cli-only", account: undefined },
++  { bar: "freellmapi", account: undefined },
++])("the $bar bar reads Settings account $account", (row) => {
++  expect(settingsAccount(row.bar, credentials)?.id).toBe(row.account)
++})
+diff --git a/packages/app/e2e/utils/mock-api.ts b/packages/app/e2e/utils/mock-api.ts
+index 914ed5c..23d8db9 100644
+--- a/packages/app/e2e/utils/mock-api.ts
++++ b/packages/app/e2e/utils/mock-api.ts
+@@ -188,6 +188,7 @@ const Group = HttpApiGroup.make("mock")
+       success: NoContent,
+     }),
+   )
++  .add(HttpApiEndpoint.get("credentialList", "/api/credential", { success: Json }))
+   .add(
+     HttpApiEndpoint.delete("credentialRemove", "/api/credential/:credentialID", {
+       params: { credentialID: Schema.String },
+diff --git a/packages/app/e2e/utils/mock-server.ts b/packages/app/e2e/utils/mock-server.ts
+index 6b06efc..7156376 100644
+--- a/packages/app/e2e/utils/mock-server.ts
++++ b/packages/app/e2e/utils/mock-server.ts
+@@ -903,6 +903,8 @@ function mockHandlers(
+             Effect.andThen(noContent),
+           ),
+         credentialRemove: () => noContent,
++        // The usage bar names each account by its stored credential; these fixtures store none.
++        credentialList: () => Effect.succeed({ data: [] }),
+         command: (ctx) =>
+           Effect.sync(() => ({
+             location: location(config, requestDirectory(config, ctx.request)),

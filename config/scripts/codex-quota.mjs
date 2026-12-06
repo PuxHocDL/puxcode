@@ -2,7 +2,8 @@
 // Codex (ChatGPT plan) usage for PuxCode's usage bar, read from Codex's own app-server, the protocol the Codex app
 // uses: `account/read` (who is signed in, which plan) and `account/rateLimits/read` (the 5-hour and weekly windows).
 // Nothing here touches Codex's tokens. Every account is read: the main one (~/.codex) and each extra account puxcode
-// signed in under ~/.codex-accounts/<name> (its CODEX_HOME). Prints JSON. Each account's answer is cached for
+// signed in under ~/.codex-accounts/<name> (its CODEX_HOME), and each ChatGPT sign-in made in PuxCode's Settings, read
+// from ChatGPT's usage endpoint with that sign-in's access token. Prints JSON. Each account's answer is cached for
 // 3 minutes in codex-quota-cache.json and dropped when it signs in again, so the usage bar's 30 s poll does not
 // start Codex every time.
 //
@@ -25,9 +26,7 @@ const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8
 const print = (data) => { console.log(JSON.stringify(data)); process.exit(0); };
 
 const exe = findCodex();
-if (!exe) print({ installed: false, accounts: [] });
-
-const homes = [
+const homes = !exe ? [] : [
   { account: null, home: mainHome },
   ...(fs.existsSync(accountsRoot)
     ? fs.readdirSync(accountsRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => ({ account: e.name, home: path.join(accountsRoot, e.name) }))
@@ -35,7 +34,7 @@ const homes = [
 ];
 const cache = readJson(cacheFile)?.homes ?? {};
 
-const accounts = await Promise.all(
+const cli = await Promise.all(
   homes.map(async ({ account, home }) => {
     // A new sign-in rewrites auth.json, so its modification time keys the cache.
     const auth = path.join(home, 'auth.json');
@@ -49,9 +48,74 @@ const accounts = await Promise.all(
     return { account, ...data };
   }),
 );
+// ChatGPT sign-ins made in PuxCode's Settings (Codex models through OpenAI) count as Codex accounts too.
+const signedIn = await puxcodeAccounts().catch(() => []);
+const emails = new Set(cli.filter((a) => a.signedIn && a.email).map((a) => a.email));
+const extra = signedIn.filter((a) => !a.email || !emails.has(a.email));
+// The main bar is the CLI's own sign-in; while it has none, PuxCode's first account takes its place.
+const mainFree = !cli.some((a) => a.account === null && a.signedIn);
+const accounts = [
+  ...cli.filter((a) => !(a.account === null && !a.signedIn && extra.length)),
+  ...extra.map((a, index) => ({ ...a, account: mainFree && index === 0 ? null : accountName(a.email, index) })),
+];
 fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
 fs.writeFileSync(cacheFile, JSON.stringify({ homes: cache }));
-print({ installed: true, accounts });
+print({ installed: Boolean(exe) || accounts.length > 0, accounts });
+
+// PuxCode's ChatGPT sign-ins, read through the desktop app's own service, each with its usage from ChatGPT.
+async function puxcodeAccounts() {
+  const root = '__PUXCODE_ROOT__';
+  const service = path.join(root, '.deps', 'opencode', 'dist', 'desktop', 'app', 'resources', process.platform === 'win32' ? 'opencode-cli.exe' : 'opencode-cli');
+  if (root.startsWith('__') || !fs.existsSync(service)) return [];
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const run = (...args) => spawnSync(service, args, { encoding: 'utf8', env, timeout: 20_000, windowsHide: true });
+  const url = run('service', 'status').stdout?.match(/https?:\/\/\S+/)?.[0];
+  const password = url && run('service', 'get', 'password').stdout?.trim();
+  if (!url || !password) return [];
+  const response = await fetch(`${url.replace(/\/+$/, '')}/api/credential`, {
+    headers: { Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) return [];
+  const credentials = ((await response.json()).data ?? [])
+    .filter((c) => c.integrationID === 'openai' && c.value?.type === 'oauth' && c.value.access && c.value.metadata?.accountID);
+  return Promise.all(credentials.map(async (credential) => {
+    // A refreshed token is a new sign-in to read; otherwise the last answer serves for TTL_MS.
+    const key = `puxcode:${credential.id}`;
+    const identity = String(credential.value.expires);
+    const cached = cache[key];
+    if (cached?.identity === identity && Date.now() - cached.fetchedAt < TTL_MS) return cached.data;
+    const data = await chatgptUsage(credential.value).catch((error) => ({ signedIn: false, windows: [], resetCredits: 0, error: String(error?.message ?? error) }));
+    if (!data.error) cache[key] = { identity, fetchedAt: Date.now(), data };
+    return data;
+  }));
+}
+
+// The usage endpoint Codex reads its own limits from, with the sign-in's access token; nothing here refreshes it.
+async function chatgptUsage(credential) {
+  const response = await fetch('https://chatgpt.com/backend-api/wham/usage', {
+    headers: { Authorization: `Bearer ${credential.access}`, 'chatgpt-account-id': credential.metadata.accountID, 'User-Agent': 'puxcode' },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`ChatGPT answered HTTP ${response.status}`);
+  const usage = await response.json();
+  const windows = [usage.rate_limit?.primary_window, usage.rate_limit?.secondary_window]
+    .filter((w) => w && typeof w.used_percent === 'number')
+    .map((w) => ({ label: windowLabel(Math.round(w.limit_window_seconds / 60)), usedPercent: w.used_percent, resetsAt: w.reset_at ?? null }));
+  return {
+    signedIn: true,
+    email: usage.email,
+    plan: usage.plan_type,
+    windows,
+    resetCredits: usage.rate_limit_reset_credits?.available_count ?? 0,
+  };
+}
+
+// A bar's account name, from its email, as the Codex CLI's extra accounts are named after their folders.
+function accountName(email, index) {
+  return email?.split('@')[0]?.toLowerCase().replace(/[^a-z0-9-]+/g, '-') || `chatgpt-${index + 1}`;
+}
 
 async function readUsage(exe, home) {
   const server = startAppServer(exe, home);
