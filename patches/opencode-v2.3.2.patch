@@ -576,7 +576,7 @@ index 93591a5..ab0dc3b 100644
          const target = workspace()
  
 diff --git a/packages/app/src/runtime/i18n/en.ts b/packages/app/src/runtime/i18n/en.ts
-index 0921724..7e5f581 100644
+index 0921724..0250a57 100644
 --- a/packages/app/src/runtime/i18n/en.ts
 +++ b/packages/app/src/runtime/i18n/en.ts
 @@ -166,6 +166,13 @@ export const dict = {
@@ -609,11 +609,12 @@ index 0921724..7e5f581 100644
    "sound.option.yup06": "Yup 06",
  
    "settings.general.notifications.agent.title": "Agent",
-@@ -1249,6 +1258,10 @@ export const dict = {
+@@ -1249,6 +1258,11 @@ export const dict = {
    "settings.providers.section.connected": "Connected providers",
    "settings.providers.connected.empty": "No connected providers",
    "settings.providers.connected.environmentDescription": "Connected from your environment variables",
 +  "settings.providers.remove.action": "Remove",
++  "settings.providers.remove.menu": "Remove provider",
 +  "settings.providers.remove.title": "Remove {{provider}}",
 +  "settings.providers.remove.description": "Remove {{id}} from PuxCode on this server. Chats that use this provider will need another model. Sign-in details are kept.",
 +  "settings.providers.remove.success": "Removed {{id}}",
@@ -8850,21 +8851,22 @@ index 0000000..cb2e2c1
 +  }
 +}
 diff --git a/packages/app/src/runtime/i18n/vi.ts b/packages/app/src/runtime/i18n/vi.ts
-index 6e6a686..9f66046 100644
+index 6e6a686..32b9887 100644
 --- a/packages/app/src/runtime/i18n/vi.ts
 +++ b/packages/app/src/runtime/i18n/vi.ts
-@@ -532,6 +532,10 @@ export const dict = {
+@@ -532,6 +532,11 @@ export const dict = {
    "settings.providers.section.connected": "Nhà cung cấp được kết nối",
    "settings.providers.connected.empty": "Không có nhà cung cấp được kết nối",
    "settings.providers.connected.environmentDescription": "Đã kết nối từ các biến môi trường của bạn",
 +  "settings.providers.remove.action": "Xóa",
++  "settings.providers.remove.menu": "Xóa nhà cung cấp",
 +  "settings.providers.remove.title": "Xóa {{provider}}",
 +  "settings.providers.remove.description": "Xóa {{id}} khỏi PuxCode trên máy chủ này. Các cuộc chat đang dùng nhà cung cấp này cần chọn model khác. Thông tin đăng nhập vẫn được giữ.",
 +  "settings.providers.remove.success": "Đã xóa {{id}}",
    "settings.providers.section.popular": "Nhà cung cấp phổ biến",
    "settings.providers.tag.environment": "Môi trường",
    "settings.providers.tag.config": "Cấu hình",
-@@ -906,6 +910,13 @@ export const dict = {
+@@ -906,6 +911,13 @@ export const dict = {
    "dialog.model.chatgptManageUsage": "Quản lý mức sử dụng",
    "dialog.model.favorites": "Yêu thích",
    "dialog.model.recent": "Gần đây",
@@ -8879,13 +8881,13 @@ index 6e6a686..9f66046 100644
    "dialog.model.hint.select": "Chọn",
    "dialog.model.favorite": "Thêm vào yêu thích",
 diff --git a/packages/app/src/settings/providers/providers.tsx b/packages/app/src/settings/providers/providers.tsx
-index 1a51d3d..16d77ca 100644
+index 1a51d3d..f269986 100644
 --- a/packages/app/src/settings/providers/providers.tsx
 +++ b/packages/app/src/settings/providers/providers.tsx
 @@ -325,6 +325,40 @@ export const SettingsProviders: Component<{
      ))
    }
-
+ 
 +  const removeProvider = (item: ProviderItem) => {
 +    void dialog.push(() => (
 +      <DialogConfirmProviderRemoval
@@ -8923,11 +8925,62 @@ index 1a51d3d..16d77ca 100644
    const activate = (provider: ProviderItem, providerName: string, account: ProviderAccount) =>
      dispatch({
        type: "account.activate.requested",
-@@ -509,40 +543,44 @@ export const SettingsProviders: Component<{
+@@ -360,7 +394,8 @@ export const SettingsProviders: Component<{
+       />
+     ))
+ 
+-  function AccountMenu(menuProps: { provider: ProviderItem; name?: string }) {
++  // `removable`: the options menu also removes the provider, so its row needs no separate Remove button.
++  function AccountMenu(menuProps: { provider: ProviderItem; name?: string; removable?: boolean }) {
+     const accounts = () => providerAccounts(integration(menuProps.provider))
+     const active = () => activeProviderAccount(integration(menuProps.provider))
+     const name = () => menuProps.name ?? menuProps.provider.name
+@@ -370,7 +405,13 @@ export const SettingsProviders: Component<{
+       <Show
+         when={renaming()}
+         fallback={
+-          <AccountMenuTrigger provider={menuProps.provider} name={name()} accounts={accounts()} active={active()} />
++          <AccountMenuTrigger
++            provider={menuProps.provider}
++            name={name()}
++            accounts={accounts()}
++            active={active()}
++            removable={menuProps.removable}
++          />
+         }
+       >
+         {(account) => (
+@@ -390,6 +431,7 @@ export const SettingsProviders: Component<{
+     name: string
+     accounts: ProviderAccount[]
+     active: ProviderAccount | undefined
++    removable?: boolean
+   }) {
+     const accounts = () => menuProps.accounts
+     const active = () => menuProps.active
+@@ -467,6 +509,12 @@ export const SettingsProviders: Component<{
+               >
+                 {language.t("dialog.provider.accounts.remove")}
+               </Menu.Item>
++              <Show when={menuProps.removable}>
++                <Menu.Separator />
++                <Menu.Item onSelect={() => removeProvider(menuProps.provider)}>
++                  {language.t("settings.providers.remove.menu")}
++                </Menu.Item>
++              </Show>
+             </Menu.Content>
+           </Menu.Portal>
+         </Menu>
+@@ -509,40 +557,52 @@ export const SettingsProviders: Component<{
                              <div class="settings-provider-main">
                                <span class="settings-provider-name truncate">{item.name}</span>
                                <Badge>{type(item)}</Badge>
-+                              <span class="truncate text-11-regular text-v2-text-text-muted" title={item.id}>{item.id}</span>
++                              <span
++                                class="min-w-0 shrink-[999] truncate text-11-regular text-v2-text-text-muted"
++                                title={item.id}
++                              >
++                                {item.id}
++                              </span>
                              </div>
                            </div>
 -                          <Show
@@ -8955,7 +9008,7 @@ index 1a51d3d..16d77ca 100644
 -                                  class="text-[var(--v2-state-fg-warning)]"
 -                                  title={status().message}
 -                                  onClick={() => connect(item.id)}
-+                          <div class="flex flex-wrap items-center gap-2">
++                          <div class="settings-provider-actions">
 +                            <Show
 +                              when={canManageAccounts(item)}
 +                              fallback={
@@ -8989,16 +9042,19 @@ index 1a51d3d..16d77ca 100644
 +                                  </Button>
 +                                )}
 +                              </Show>
-+                              <AccountMenu provider={item} />
++                              <AccountMenu provider={item} removable={!!activeProviderAccount(integration(item))} />
                              </Show>
 -                            <AccountMenu provider={item} />
 -                          </Show>
-+                            <RemoveProviderButton item={item} />
++                            {/* The options menu removes the provider while it has an account to show it. */}
++                            <Show when={!canManageAccounts(item) || !activeProviderAccount(integration(item))}>
++                              <RemoveProviderButton item={item} />
++                            </Show>
 +                          </div>
                          </div>
                        }
                      >
-@@ -603,17 +641,18 @@ export const SettingsProviders: Component<{
+@@ -603,17 +663,18 @@ export const SettingsProviders: Component<{
                                <div class="settings-provider-console-separator" aria-hidden="true" />
                                <For each={group().providers}>
                                  {(provider) => (
@@ -9392,3 +9448,48 @@ index 0000000..71d9b77
 +  ).toEqual(["claude", "copilot", "other"])
 +  expect(modelFamilies([])).toEqual([])
 +})
+diff --git a/packages/app/src/settings/settings.css b/packages/app/src/settings/settings.css
+index 385621c..26e6eb2 100644
+--- a/packages/app/src/settings/settings.css
++++ b/packages/app/src/settings/settings.css
+@@ -2426,3 +2426,40 @@
+   [data-slot="tabs-v2-trigger"] {
+   padding-inline: 8px;
+ }
++
++/* A connected provider's actions end at the row's edge, whichever of them a row has. The name keeps its width first:
++   only the hover hint gives way, so a row never truncates its name beside empty space. */
++.settings-provider-actions {
++  display: flex;
++  flex: 0 999 auto;
++  min-width: 0;
++  align-items: center;
++  gap: 8px;
++  margin-inline-start: auto;
++}
++
++.settings-provider-actions > :not(.settings-provider-env-hint) {
++  flex-shrink: 0;
++}
++
++.settings-provider-actions .settings-provider-env-hint {
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++/* Shrinks only once the actions cannot: with an equal share, a fraction of a pixel would already put an ellipsis on
++   the id. */
++[data-component="connected-providers-section"] .settings-provider-row .settings-provider-lead {
++  flex: 1 0.001 auto;
++}
++
++.settings-provider-actions .settings-provider-account-actions {
++  max-width: 272px;
++}
++
++/* The provider id truncates beside its name instead of wrapping onto a second line. */
++[data-component="connected-providers-section"] .settings-provider-row .settings-provider-main {
++  flex-wrap: nowrap;
++}
