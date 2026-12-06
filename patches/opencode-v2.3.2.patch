@@ -325,7 +325,7 @@ index 0000000..a1eaf04
 +  return owner.id === "opencode" || !("providerID" in owner) || owner.providerID === providerID
 +}
 diff --git a/packages/app/src/providers/models/select-dialog.tsx b/packages/app/src/providers/models/select-dialog.tsx
-index 73feba5..a1d0b5c 100644
+index 73feba5..4a8b7d2 100644
 --- a/packages/app/src/providers/models/select-dialog.tsx
 +++ b/packages/app/src/providers/models/select-dialog.tsx
 @@ -13,6 +13,7 @@ import {
@@ -351,7 +351,7 @@ index 73feba5..a1d0b5c 100644
  import { useWorkspaceLocation } from "@/workspaces/location"
  import { createModelUsage, ModelUsageTag } from "@/usage/model"
  import {
-@@ -56,12 +56,13 @@ import {
+@@ -56,14 +56,11 @@ import {
  } from "./select-dialog-machine"
  import { formatKeybindParts, matchKeybind, parseKeybind } from "@/shell/commands/command"
  import { createEventListener } from "@solid-primitives/event-listener"
@@ -359,14 +359,17 @@ index 73feba5..a1d0b5c 100644
  import { matchesModelSearch } from "./search"
 +import { modelFamilies, modelFamily, type ModelFamily } from "./families"
  import { SettingsList } from "@/settings/list"
- import {
-   CONSOLE_GROUP_KEY,
-   consoleModelGroup,
+-import {
+-  CONSOLE_GROUP_KEY,
+-  consoleModelGroup,
 -  ProviderModelIcon,
-   ProviderModelSections,
- } from "@/providers/models/provider-group"
+-  ProviderModelSections,
+-} from "@/providers/models/provider-group"
++import { CONSOLE_GROUP_KEY, consoleModelGroup, ProviderModelSections } from "@/providers/models/provider-group"
  import { consoleProviderName } from "@/providers/catalog/console"
-@@ -316,14 +317,6 @@ export function ModelSelectorDrawer(props: {
+ import "@/settings/settings.css"
+ import "@/shell/commands/dialog.css"
+@@ -316,14 +313,6 @@ export function ModelSelectorDrawer(props: {
    const dialog = useDialog()
    const location = useWorkspaceLocation()
  
@@ -381,7 +384,7 @@ index 73feba5..a1d0b5c 100644
    const manage = async () => {
      const { DialogManageModels } = await import("./manage")
      void dialog.show(() => <DialogManageModels />)
-@@ -341,7 +334,6 @@ export function ModelSelectorDrawer(props: {
+@@ -341,7 +330,6 @@ export function ModelSelectorDrawer(props: {
        model={props.model}
        provider={props.provider}
        onConnect={connect}
@@ -389,7 +392,7 @@ index 73feba5..a1d0b5c 100644
        onClose={() => props.onClose?.()}
      />
    )
-@@ -351,7 +343,6 @@ function ModelDrawer(props: {
+@@ -351,7 +339,6 @@ function ModelDrawer(props: {
    trigger: ModelSelectorTrigger
    model?: ModelState
    provider?: string
@@ -397,7 +400,7 @@ index 73feba5..a1d0b5c 100644
    onClose: () => void
    onManage: () => void
    onConnect?: () => void
-@@ -449,19 +440,6 @@ function ModelDrawer(props: {
+@@ -449,19 +436,6 @@ function ModelDrawer(props: {
                      {language.t("command.provider.connect")}
                    </Button>
                  </Show>
@@ -417,7 +420,22 @@ index 73feba5..a1d0b5c 100644
                </div>
              </div>
            </MobilePanelDrawer>
-@@ -477,16 +455,21 @@ function createModelSelectorController(input: {
+@@ -471,22 +445,43 @@ function ModelDrawer(props: {
+   )
+ }
+ 
++type MenuOption =
++  | { readonly kind: "account"; readonly item: ModelItem }
++  | { readonly kind: "variant"; readonly value: string | undefined }
++
++// An added Claude account's copy of a Claude Agent model.
++function claudeAccountCopy(item: ModelItem) {
++  return item.provider.id === "claude-agent" && item.id.includes("/")
++}
++
+ function createModelSelectorController(input: {
+   provider: () => string | undefined
+   model?: ModelState
    onSelect: () => void
  }) {
    const model = input.model ?? useLocal().model
@@ -428,7 +446,9 @@ index 73feba5..a1d0b5c 100644
 +    return !provider || item.provider.id === provider
 +  }
 +  // Every harness's models are offered; one this conversation cannot switch to starts a new chat.
-+  const catalog = () => (model.all?.() ?? model.list()).filter(inProvider)
++  const everything = () => (model.all?.() ?? model.list()).filter(inProvider)
++  // An added Claude account's copy of a model (`<account>/<model>`) is picked from that model's menu, not listed.
++  const catalog = () => everything().filter((item) => !claudeAccountCopy(item))
  
    const allModels = createMemo(() =>
 -    model
@@ -441,10 +461,15 @@ index 73feba5..a1d0b5c 100644
    return {
 -    all: () => model.list().filter((item) => (input.provider() ? item.provider.id === input.provider() : true)),
 +    all: catalog,
++    /** A Claude Agent model and each added account's copy of it; empty for any other model. */
++    accounts: (item: ModelItem) =>
++      item.provider.id !== "claude-agent" || claudeAccountCopy(item)
++        ? []
++        : [item, ...everything().filter((copy) => claudeAccountCopy(copy) && copy.id.endsWith(`/${item.id}`))],
      models: (search: string) => {
        const query = search.trim()
  
-@@ -511,17 +494,25 @@ function createModelSelectorController(input: {
+@@ -511,17 +506,25 @@ function createModelSelectorController(input: {
        return value ? modelKey(value) : undefined
      },
      select: (item: ModelItem, variant?: string | null) => {
@@ -476,7 +501,7 @@ index 73feba5..a1d0b5c 100644
      toggleFavorite: (item: ModelItem) => model.favorite.toggle({ providerID: item.provider.id, modelID: item.id }),
    }
  }
-@@ -591,41 +582,8 @@ const round = (value: number) => Math.round(value * 1000) / 1000
+@@ -591,41 +594,8 @@ const round = (value: number) => Math.round(value * 1000) / 1000
  
  type ModelRow = { id: string; item: ModelItem; group: ModelGroup }
  
@@ -520,7 +545,7 @@ index 73feba5..a1d0b5c 100644
  
  export function DialogSelectModel(props: { provider?: string; model?: ModelState }) {
    const dialog = useDialog()
-@@ -638,7 +596,6 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -638,7 +608,6 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
    })
  
    const labels = createProviderLabels(controller.all)
@@ -528,7 +553,7 @@ index 73feba5..a1d0b5c 100644
    const usage = createModelUsage({ refresh: true })
  
    // `navigated`: the arrows have moved through the results since the query last changed.
-@@ -651,15 +608,26 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -651,15 +620,26 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
    let timer: ReturnType<typeof setTimeout> | undefined
    let pointer: { x: number; y: number } | undefined
  
@@ -558,7 +583,32 @@ index 73feba5..a1d0b5c 100644
        titles: { favorite: language.t("dialog.model.favorites"), recent: language.t("dialog.model.recent") },
      })
    })
-@@ -690,6 +658,15 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -682,14 +662,38 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+   const menu = createMemo(() => selectFlyoutMenu(flyout()))
+   const menuKeys = createMemo(() => selectFlyoutMenuKeys(flyout()))
+ 
+-  // The flyout's items: Default, then each variant, then Favorite.
+-  const menuOptions = (item: ModelItem) => [undefined, ...variantsOf(item)]
++  // The Claude account a row's model runs on: the one chosen in this composer, else Claude Code's own login.
++  const chosen = (item: ModelItem) =>
++    controller.accounts(item).find((account) => modelKey(account) === controller.current()) ?? item
++
++  // The flyout's items: a Claude model's accounts, then Default and each variant, then Favorite.
++  const menuOptions = (item: ModelItem): MenuOption[] => [
++    ...controller.accounts(item).map((account): MenuOption => ({ kind: "account", item: account })),
++    ...[undefined, ...variantsOf(item)].map((value): MenuOption => ({ kind: "variant", value })),
++  ]
++  const checked = (item: ModelItem, option: MenuOption) =>
++    option.kind === "account"
++      ? modelKey(chosen(item)) === modelKey(option.item)
++      : controller.variant(chosen(item)) === option.value
++  const accountName = (account: ModelItem) =>
++    claudeAccountCopy(account)
++      ? account.name.split(" · ").slice(1).join(" · ")
++      : language.t("dialog.model.account.main")
+ 
+   const setSearch = (value: string) => {
+     setQuery({ search: value, navigated: false })
      dispatch({ type: "keyboard", id: list?.active()?.id, repeat: false })
    }
  
@@ -574,7 +624,35 @@ index 73feba5..a1d0b5c 100644
    // The row moves between Favorites and its group under the same key. From the keys, the highlight and its flyout
    // follow it; from a click, the flyout would be left beside nothing.
    const toggleFavorite = (item: ModelItem, input: "keyboard" | "pointer") => {
-@@ -1083,31 +1060,70 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -701,10 +705,12 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+   }
+ 
+   const activateMenu = (item: ModelItem, index: number, input: "keyboard" | "pointer") => {
+-    const options = menuOptions(item)
++    const option = menuOptions(item)[index]
+ 
+-    if (index < options.length) return controller.select(item, options[index] ?? null)
+-    toggleFavorite(item, input)
++    if (!option) return toggleFavorite(item, input)
++    // Another account keeps the effort chosen for the model; another effort keeps the account.
++    if (option.kind === "account") return controller.select(option.item)
++    controller.select(chosen(item), option.value ?? null)
+   }
+ 
+   const manage = async () => {
+@@ -961,7 +967,10 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+       dispatch({
+         type: "menu.entered",
+         id: active.id,
+-        index: Math.max(0, options.indexOf(controller.variant(active.item))),
++        index: Math.max(
++          0,
++          options.findIndex((option) => option.kind === "variant" && checked(active.item, option)),
++        ),
+       })
+     }
+   }
+@@ -1083,31 +1092,70 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
              query={query.search}
              onQuery={setSearch}
              placeholder={language.t("dialog.model.search.placeholder")}
@@ -670,7 +748,7 @@ index 73feba5..a1d0b5c 100644
              items={rows()}
              key={(row) => row.id}
              section={(row) => row.group.category}
-@@ -1126,9 +1142,6 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+@@ -1126,9 +1174,6 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
              {(row, attrs) => <Row model={row()} attrs={attrs} />}
            </SearchList>
          </div>
@@ -680,6 +758,66 @@ index 73feba5..a1d0b5c 100644
        </DialogBody>
        <Show when={flyoutItem()}>
          {(item) => (
+@@ -1170,27 +1215,39 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+               </Show>
+               {/* A model without variants still lists Default, its only option. */}
+               <For each={menuOptions(item())}>
+-                {(value, index) => (
+-                  <div
+-                    data-component="menu-v2-item"
+-                    role="menuitemradio"
+-                    aria-checked={controller.variant(item()) === value}
+-                    data-checked={controller.variant(item()) === value ? "" : undefined}
+-                    data-highlighted={menu() === index() ? "" : undefined}
+-                    onMouseEnter={() => dispatch({ type: "menu.highlighted", index: index(), input: "pointer" })}
+-                    onMouseLeave={() => dispatch({ type: "menu.highlighted", index: undefined, input: "pointer" })}
+-                    onClick={() => activateMenu(item(), index(), "pointer")}
+-                  >
+-                    <span data-slot="menu-v2-item-content" class="capitalize">
+-                      {value ?? language.t("common.default")}
+-                    </span>
+-                    <span
+-                      data-slot="menu-v2-item-indicator"
+-                      data-checked={controller.variant(item()) === value ? "" : undefined}
++                {(option, index) => (
++                  <>
++                    <Show when={option.kind === "account" && index() === 0}>
++                      <div
++                        data-slot="menu-v2-group-label"
++                        class="px-3 pt-1.5 pb-1 text-[12px] leading-5 text-v2-text-text-muted"
++                      >
++                        {language.t("dialog.model.account.title")}
++                      </div>
++                    </Show>
++                    <Show when={option.kind === "variant" && menuOptions(item())[index() - 1]?.kind === "account"}>
++                      <div data-slot="menu-v2-separator" role="separator" />
++                    </Show>
++                    <div
++                      data-component="menu-v2-item"
++                      role="menuitemradio"
++                      aria-checked={checked(item(), option)}
++                      data-checked={checked(item(), option) ? "" : undefined}
++                      data-highlighted={menu() === index() ? "" : undefined}
++                      onMouseEnter={() => dispatch({ type: "menu.highlighted", index: index(), input: "pointer" })}
++                      onMouseLeave={() => dispatch({ type: "menu.highlighted", index: undefined, input: "pointer" })}
++                      onClick={() => activateMenu(item(), index(), "pointer")}
+                     >
+-                      <Icon name="check" />
+-                    </span>
+-                  </div>
++                      <span data-slot="menu-v2-item-content" classList={{ capitalize: option.kind === "variant" }}>
++                        {option.kind === "account"
++                          ? accountName(option.item)
++                          : (option.value ?? language.t("common.default"))}
++                      </span>
++                      <span data-slot="menu-v2-item-indicator" data-checked={checked(item(), option) ? "" : undefined}>
++                        <Icon name="check" />
++                      </span>
++                    </div>
++                  </>
+                 )}
+               </For>
+               <div data-slot="menu-v2-separator" role="separator" />
 diff --git a/packages/app/src/providers/models/selection.tsx b/packages/app/src/providers/models/selection.tsx
 index 93591a5..8678ca0 100644
 --- a/packages/app/src/providers/models/selection.tsx
@@ -740,10 +878,10 @@ index 93591a5..8678ca0 100644
 +> &
 +  Partial<Pick<ReturnType<typeof useLocal>["model"], "trackSessionCommit" | "preview" | "all" | "fits">>
 diff --git a/packages/app/src/runtime/i18n/en.ts b/packages/app/src/runtime/i18n/en.ts
-index 0921724..91453d9 100644
+index 0921724..14efa56 100644
 --- a/packages/app/src/runtime/i18n/en.ts
 +++ b/packages/app/src/runtime/i18n/en.ts
-@@ -166,6 +166,13 @@ export const dict = {
+@@ -166,6 +166,15 @@ export const dict = {
    "dialog.model.chatgptManageUsage": "Manage usage",
    "dialog.model.favorites": "Favorites",
    "dialog.model.recent": "Recent",
@@ -754,10 +892,12 @@ index 0921724..91453d9 100644
 +  "dialog.model.tab.antigravity": "Antigravity",
 +  "dialog.model.tab.copilot": "GitHub Copilot",
 +  "dialog.model.tab.other": "Other",
++  "dialog.model.account.title": "Account",
++  "dialog.model.account.main": "Claude Code",
    "dialog.model.hint.navigate": "Navigate",
    "dialog.model.hint.select": "Select",
    "dialog.model.favorite": "Favorite",
-@@ -723,6 +730,7 @@ export const dict = {
+@@ -723,6 +732,7 @@ export const dict = {
    "session.new.project.new": "New project",
    "session.new.project.search": "Search projects",
    "session.new.project.other.search": "Search other projects",
@@ -765,7 +905,7 @@ index 0921724..91453d9 100644
    "session.new.project.add": "Add project",
    "project.start.reconnect": "Reconnect",
    "session.new.project.trigger.tooltip": "Choose project",
-@@ -1202,6 +1210,7 @@ export const dict = {
+@@ -1202,6 +1212,7 @@ export const dict = {
    "sound.option.yup03": "Yup 03",
    "sound.option.yup04": "Yup 04",
    "sound.option.yup05": "Yup 05",
@@ -773,7 +913,7 @@ index 0921724..91453d9 100644
    "sound.option.yup06": "Yup 06",
  
    "settings.general.notifications.agent.title": "Agent",
-@@ -1249,6 +1258,13 @@ export const dict = {
+@@ -1249,6 +1260,13 @@ export const dict = {
    "settings.providers.section.connected": "Connected providers",
    "settings.providers.connected.empty": "No connected providers",
    "settings.providers.connected.environmentDescription": "Connected from your environment variables",
@@ -787,7 +927,7 @@ index 0921724..91453d9 100644
    "settings.providers.account.manage": "Manage {{provider}} accounts",
    "settings.providers.account.group": "Accounts",
    "settings.providers.account.add": "Add account",
-@@ -1276,6 +1292,7 @@ export const dict = {
+@@ -1276,6 +1294,7 @@ export const dict = {
    "settings.providers.tag.custom": "Custom",
    "settings.providers.tag.account": "Account",
    "settings.providers.tag.other": "Other",
@@ -9384,7 +9524,7 @@ index 0000000..cb2e2c1
 +  }
 +}
 diff --git a/packages/app/src/runtime/i18n/vi.ts b/packages/app/src/runtime/i18n/vi.ts
-index 6e6a686..d3dc0c4 100644
+index 6e6a686..db1819a 100644
 --- a/packages/app/src/runtime/i18n/vi.ts
 +++ b/packages/app/src/runtime/i18n/vi.ts
 @@ -532,11 +532,19 @@ export const dict = {
@@ -9407,7 +9547,7 @@ index 6e6a686..d3dc0c4 100644
    "settings.models.title": "Mô hình",
    "settings.models.description": "Cài đặt mô hình sẽ được cấu hình ở đây.",
    "settings.permissions.tool.read.title": "Đọc",
-@@ -906,6 +914,13 @@ export const dict = {
+@@ -906,6 +914,15 @@ export const dict = {
    "dialog.model.chatgptManageUsage": "Quản lý mức sử dụng",
    "dialog.model.favorites": "Yêu thích",
    "dialog.model.recent": "Gần đây",
@@ -9418,6 +9558,8 @@ index 6e6a686..d3dc0c4 100644
 +  "dialog.model.tab.antigravity": "Antigravity",
 +  "dialog.model.tab.copilot": "GitHub Copilot",
 +  "dialog.model.tab.other": "Khác",
++  "dialog.model.account.title": "Tài khoản",
++  "dialog.model.account.main": "Claude Code",
    "dialog.model.hint.navigate": "Di chuyển",
    "dialog.model.hint.select": "Chọn",
    "dialog.model.favorite": "Thêm vào yêu thích",
