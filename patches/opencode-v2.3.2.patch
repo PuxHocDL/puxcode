@@ -6234,10 +6234,10 @@ index 8043466..9b851b8 100644
    const runPromise = Effect.runPromiseWith(context)
 diff --git a/packages/gui-plugins/src/usage/bar.tsx b/packages/gui-plugins/src/usage/bar.tsx
 new file mode 100644
-index 0000000..d746c03
+index 0000000..3edf7e2
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/bar.tsx
-@@ -0,0 +1,547 @@
+@@ -0,0 +1,566 @@
 +import { createMemo, createSignal, For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
 +import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
@@ -6688,7 +6688,26 @@ index 0000000..d746c03
 +      <div class="flex w-full items-center gap-1 overflow-x-auto">
 +        <Show
 +          when={props.state.providers.length > 0}
-+          fallback={<span class="px-1 text-[11px] text-text-weak">{ctx.t("bar.empty")}</span>}
++          fallback={
++            <Show
++              when={props.state.updatedAt > 0}
++              fallback={
++                // Until the first collection answers, placeholders the size of the bars keep the strip from jumping.
++                <div data-slot="usage-skeleton" aria-busy="true" aria-label={ctx.t("bar.loading")} class="flex items-center gap-1">
++                  <For each={[0, 1, 2, 3]}>
++                    {() => (
++                      <span class="flex shrink-0 flex-col items-center gap-0.5 px-1.5 pt-1 pb-0.5">
++                        <span class="size-7 animate-pulse rounded-full bg-surface-raised-base" />
++                        <span class="h-2 w-6 animate-pulse rounded-sm bg-surface-raised-base" />
++                      </span>
++                    )}
++                  </For>
++                </div>
++              }
++            >
++              <span class="px-1 text-[11px] text-text-weak">{ctx.t("bar.empty")}</span>
++            </Show>
++          }
 +        >
 +          {/*
 +            One logo per provider. A provider with several accounts (Copilot, Codex, Claude, Antigravity) shows its
@@ -7806,10 +7825,10 @@ index 0000000..ece07d9
 +})
 diff --git a/packages/gui-plugins/src/usage/i18n/en.ts b/packages/gui-plugins/src/usage/i18n/en.ts
 new file mode 100644
-index 0000000..196a795
+index 0000000..7de7c3e
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/i18n/en.ts
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,31 @@
 +export default {
 +  "aria.bar": "Provider usage bars",
 +  "pill.label": "Usage",
@@ -7821,6 +7840,7 @@ index 0000000..196a795
 +  "bar.hide": "Hide bottom usage bar",
 +  "bar.refresh": "Refresh usage",
 +  "bar.empty": "No active providers detected yet",
++  "bar.loading": "Loading provider usage",
 +  "bar.updated": "Updated {{time}}",
 +  "bar.reset": "Resets {{date}}",
 +  "bar.close": "Hide usage bar",
