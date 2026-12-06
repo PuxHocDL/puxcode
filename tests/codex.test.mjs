@@ -3,6 +3,31 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+test('Codex quota lets pending handles finish before the process exits', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'puxcode-quota-exit-'));
+  try {
+    const marker = path.join(directory, 'cleanup-finished');
+    const preload = path.join(directory, 'preload.cjs');
+    fs.writeFileSync(preload, `
+      require('node:os').homedir = () => process.env.QUOTA_TEST_HOME;
+      setTimeout(() => require('node:fs').writeFileSync(process.env.QUOTA_TEST_MARKER, 'done'), 300);
+    `);
+    const result = spawnSync(process.execPath, ['--require', preload,
+      fileURLToPath(new URL('../config/scripts/codex-quota.mjs', import.meta.url))], {
+      env: { ...process.env, PATH: '', CODEX_HOME: directory, XDG_CONFIG_HOME: directory,
+        APPDATA: directory, QUOTA_TEST_HOME: directory, QUOTA_TEST_MARKER: marker },
+      encoding: 'utf8', timeout: 10000, windowsHide: true,
+    });
+    assert.equal(result.status, 0, result.error?.message || result.stderr);
+    assert.ok(Array.isArray(JSON.parse(result.stdout).accounts));
+    assert.ok(fs.existsSync(marker), 'quota output must not force exit while handles are still closing');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 const module = await import('../tools/connect-codex.mjs');
 

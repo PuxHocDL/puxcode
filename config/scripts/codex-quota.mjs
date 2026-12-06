@@ -23,7 +23,7 @@ const accountsRoot = path.join(os.homedir(), '.codex-accounts');
 const cacheFile = path.join(configHome, 'opencode', 'codex-quota-cache.json');
 
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, '')); } catch { return undefined; } };
-const print = (data) => { console.log(JSON.stringify(data)); process.exit(0); };
+const print = (data) => { console.log(JSON.stringify(data)); };
 
 const exe = findCodex();
 const homes = !exe ? [] : [
