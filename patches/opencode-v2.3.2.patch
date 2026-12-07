@@ -11785,3 +11785,89 @@ index ab9241d..9b00e1a 100644
  function profile(name: string) {
    if (name === "r44vcorp") return "https://github.com/R44VC0RP"
  
+diff --git a/packages/ui/src/context/marked-base.tsx b/packages/ui/src/context/marked-base.tsx
+index a282031..6cdd3a6 100644
+--- a/packages/ui/src/context/marked-base.tsx
++++ b/packages/ui/src/context/marked-base.tsx
+@@ -21,7 +21,7 @@ let smallParser: Marked | undefined
+ export function parseSmallMarkdown(text: string) {
+   // Any possible KaTeX delimiter stays on the worker, including escaped ones.
+   // Dollar math needs a pair, so a lone price such as `$5` can stay on this path.
+-  if (text.length > 1024 || text.includes("\\(") || text.indexOf("$") !== text.lastIndexOf("$")) return
++  if (text.length > 1024 || /\\[([]/.test(text) || text.indexOf("$") !== text.lastIndexOf("$")) return
+
+   // Ordinary prose does not need the block/inline lexer's cold regular expressions.
+   // Keep every possible Markdown construct, autolink, and hard break on that lexer.
+diff --git a/packages/ui/src/context/marked-parser.test.ts b/packages/ui/src/context/marked-parser.test.ts
+index bf90a13..3a6a192 100644
+--- a/packages/ui/src/context/marked-parser.test.ts
++++ b/packages/ui/src/context/marked-parser.test.ts
+@@ -31,6 +31,30 @@ test("renders inline and block math", async () => {
+   expect(await parser.parse("$$\nx^2\n$$\n")).toContain('<span class="katex-display">')
+ })
+
++test.each([
++  "\\[ r=\\frac{1}{k} \\]",
++  "\\[\nR^2=1-\\frac{\\sum(y_i-\\hat y_i)^2}{\\sum(y_i-\\bar y)^2}\n\\]",
++  "\\[\nx^2\n\n+ y^2\n\\]",
++  "Score:\n\\[x^2\\]\nNext paragraph.",
++  "Score: \\[x^2\\] is displayed.",
++  "- Score:\n\n  \\[\n  x^2\n  \\]",
++])("renders bracket display math: %s", async (text) => {
++  const html = await parser.parse(text)
++  expect(html).toContain('<span class="katex-display">')
++  expect(html).not.toContain('class="katex-error"')
++  expect(parseSmallMarkdown(text)).toBeUndefined()
++})
++
++test.each([
++  "`\\[x^2\\]`",
++  "```text\n\\[x^2\\]\n```",
++  "\\[unfinished",
++  "\\\\[x^2\\\\]",
++  "[ordinary brackets]",
++])("keeps code, escaped, and incomplete brackets as text: %s", async (text) => {
++  expect(await parser.parse(text)).not.toContain('class="katex-display"')
++})
++
+ test.each([
+   "Energy is $E = mc^2$.",
+   "因此 $x^2$ 是正数",
+diff --git a/packages/ui/src/context/marked-parser.tsx b/packages/ui/src/context/marked-parser.tsx
+index de4e079..0e56418 100644
+--- a/packages/ui/src/context/marked-parser.tsx
++++ b/packages/ui/src/context/marked-parser.tsx
+@@ -35,6 +35,8 @@ const inlineDollarMathRegex =
+
+ const inlineParenMathRegex = /^\\\(((?:\\.|[^\\\n])*?)\\\)/
+
++const bracketMathRegex = /^\\\[((?:\\[^]|[^\\])*?)\\\]/
++
+ const blockMathRegex = /^(\${1,2})\n((?:\\[^]|[^\\])+?)\n\1(?:\n|$)/
+
+ function renderMath(token: Tokens.Generic) {
+@@ -62,6 +64,24 @@ export const markdownMath: MarkedExtension = {
+     },
+   },
+   extensions: [
++    ...(["block", "inline"] as const).map((level) => ({
++      name: `${level}BracketKatex`,
++      level,
++      ...(level === "inline" ? { start: (src: string) => src.indexOf("\\[") } : {}),
++      tokenizer(src: string) {
++        const match = src.match(bracketMathRegex)
++
++        if (!match) return
++
++        return {
++          type: `${level}BracketKatex`,
++          raw: match[0],
++          text: match[1].trim(),
++          displayMode: true,
++        }
++      },
++      renderer: renderMath,
++    })),
+     {
+       name: "inlineDollarKatex",
+       level: "inline",
