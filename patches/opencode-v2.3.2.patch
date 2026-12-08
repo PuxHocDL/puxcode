@@ -10497,9 +10497,27 @@ index dc6fb95..6e41b28 100644
  [data-color-scheme="dark"] [data-component="session-composer-dock"] [data-component="composer"],
  [data-color-scheme="dark"] [data-component="new-session"] [data-component="composer"],
 diff --git a/packages/app/e2e/regression/composer.spec.ts b/packages/app/e2e/regression/composer.spec.ts
-index 4e819b7..21d7b21 100644
+index 4e819b7..91164e2 100644
 --- a/packages/app/e2e/regression/composer.spec.ts
 +++ b/packages/app/e2e/regression/composer.spec.ts
+@@ -1315,7 +1315,7 @@ test("keeps focus in a dialog that replaces the model dialog and returns it to t
+   await expect(editor).toHaveText("keep, me")
+ })
+ 
+-test("lists OpenCode's free models in the model picker however old they are", async ({ page }) => {
++test("lists all available models in the model picker however old they are", async ({ page }) => {
+   await page.clock.setFixedTime(T0)
+   const year = { released: T0 - 365 * 24 * 60 * 60 * 1000 }
+   await openSession(page, {
+@@ -1331,7 +1331,7 @@ test("lists OpenCode's free models in the model picker however old they are", as
+   const models = page.getByRole("dialog", { name: "Select model", exact: true })
+   await expect(models.locator('[data-option-key="opencode:new-paid"]')).toBeVisible()
+   await expect(models.locator('[data-option-key="opencode:big-pickle"]')).toBeVisible()
+-  await expect(models.locator('[data-option-key="opencode:old-paid"]')).toHaveCount(0)
++  await expect(models.locator('[data-option-key="opencode:old-paid"]')).toBeVisible()
+ })
+ 
+ test("lists slash commands in their built-in order", async ({ page }) => {
 @@ -1597,7 +1597,7 @@ test("marks a Console provider with its workspace only when it is also connected
    await expect(menu.getByText(/Anomaly \//)).toHaveCount(0)
  })
@@ -10541,6 +10559,37 @@ index 4e819b7..21d7b21 100644
  })
  
  test("pastes into the composer from the session view but not into other inputs", async ({ page }) => {
+@@ -1681,3 +1679,30 @@ test("pastes into the composer from the session view but not into other inputs",
+   await expect(page.locator("#elsewhere")).toBeFocused()
+   await expect.poll(() => editor.innerText()).toBe("pasted from the timeline")
+ })
++
++
++test("lists Hydrogen alongside newer Antigravity models and respects hidden models", async ({ page }) => {
++  await openSession(page, {
++    name: "ComposerAntigravityModels",
++    provider: {
++      all: [{
++        id: "google", name: "Google", models: {
++          "antigravity-gemini-4-hydrogen": { id: "antigravity-gemini-4-hydrogen", name: "Gemini 4 Hydrogen", family: "gemini", time: { released: Date.UTC(2026, 10, 1) } },
++          "antigravity-gemini-4-neon": { id: "antigravity-gemini-4-neon", name: "Gemini 4 Neon", family: "gemini", time: { released: Date.UTC(2026, 11, 1) } },
++          "antigravity-hidden": { id: "antigravity-hidden", name: "Hidden model" },
++        },
++      }],
++      connected: ["google"],
++      default: { providerID: "google", modelID: "antigravity-gemini-4-neon" },
++    },
++    seed: { storage: { "opencode.global.dat:model": {
++      user: [{ providerID: "google", modelID: "antigravity-hidden", visibility: "hide" }],
++      recent: [], variant: {},
++    } } },
++  })
++  await page.locator('[data-component="composer"] [data-action="composer-model"]').click()
++  const menu = page.getByRole("dialog", { name: "Select model", exact: true })
++  await expect(menu.locator('[data-option-key="google:antigravity-gemini-4-hydrogen"]')).toBeVisible()
++  await expect(menu.locator('[data-option-key="google:antigravity-gemini-4-neon"]')).toBeVisible()
++  await expect(menu.locator('[data-option-key="google:antigravity-hidden"]')).toHaveCount(0)
++})
 diff --git a/packages/app/src/providers/models/select-dialog.css b/packages/app/src/providers/models/select-dialog.css
 index 562cc45..ae2f0ba 100644
 --- a/packages/app/src/providers/models/select-dialog.css
@@ -11871,3 +11920,218 @@ index de4e079..0e56418 100644
      {
        name: "inlineDollarKatex",
        level: "inline",
+diff --git a/packages/app/src/providers/models/models.tsx b/packages/app/src/providers/models/models.tsx
+index cd89374..1a372e5 100644
+--- a/packages/app/src/providers/models/models.tsx
++++ b/packages/app/src/providers/models/models.tsx
+@@ -9,9 +9,6 @@ type Visibility = "show" | "hide"
+ 
+ const RECENT_LIMIT = 5
+ 
+-// luxon's diffNow().as("months") used an average month; keep the same window.
+-const sixMonths = 6 * 30.436875 * 24 * 60 * 60 * 1000
+-
+ function modelKey(model: ModelKey) {
+   return `${model.providerID}:${model.modelID}`
+ }
+@@ -19,20 +16,6 @@ function modelKey(model: ModelKey) {
+ export const isFreeModel = (model: { provider: { id: string }; cost?: { input: number } }) =>
+   model.provider.id === "opencode" && (!model.cost || model.cost.input === 0)
+ 
+-// The newest release of each family per provider. A free model shares its family and release date with its paid twin,
+-// so the two are grouped apart. A tie keeps the first model listed.
+-export function latestModels<T extends { id: string; provider: { id: string }; family?: string; release_date: string }>(
+-  models: T[],
+-) {
+-  return [...Map.groupBy(models, (x) => x.provider.id).values()].flatMap((provider) =>
+-    [...Map.groupBy(provider, (x) => `${x.family}:${isFreeModel(x)}`).values()].map((group) => {
+-      const first = group.reduce((best, x) => (x.release_date > best.release_date ? x : best))
+-
+-      return { modelID: first.id, providerID: first.provider.id }
+-    }),
+-  )
+-}
+-
+ export function uniqueModels(models: ModelKey[]) {
+   const seen = new Set<string>()
+ 
+@@ -61,40 +44,6 @@ const createModelsController = (directory: Accessor<string | undefined>) => {
+     ),
+   )
+ 
+-  // Release dates as epoch ms; an unparseable date is NaN and never counts as recent.
+-  const release = createMemo(
+-    () =>
+-      new Map(
+-        available().map(
+-          (model) =>
+-            [modelKey({ providerID: model.provider.id, modelID: model.id }), Date.parse(model.release_date)] as const,
+-        ),
+-      ),
+-  )
+-
+-  const latest = createMemo(() =>
+-    latestModels(
+-      available().filter((x) => {
+-        const released = release().get(modelKey({ providerID: x.provider.id, modelID: x.id })) ?? NaN
+-
+-        return Math.abs(Date.now() - released) < sixMonths
+-      }),
+-    ),
+-  )
+-
+-  const latestSet = createMemo(() => new Set(latest().map((x) => modelKey(x))))
+-
+-  // OpenCode's free models (Big Pickle) stay on offer long after release, so they are listed regardless of age or a
+-  // newer free model in the same family.
+-  const freeSet = createMemo(
+-    () =>
+-      new Set(
+-        available()
+-          .filter(isFreeModel)
+-          .map((x) => modelKey({ providerID: x.provider.id, modelID: x.id })),
+-      ),
+-  )
+-
+   const visibility = createMemo(() => {
+     const map = new Map<string, Visibility>()
+ 
+@@ -125,19 +74,8 @@ const createModelsController = (directory: Accessor<string | undefined>) => {
+     setStore("user", store.user.length, { ...model, visibility: state })
+   }
+ 
+-  const visible = (model: ModelKey) => {
+-    const key = modelKey(model)
+-    const state = visibility().get(key)
+-
+-    if (state === "hide") return false
+-
+-    if (state === "show") return true
+-
+-    if (latestSet().has(key) || freeSet().has(key)) return true
+-
+-    // Models without a parseable release date stay visible.
+-    return !Number.isFinite(release().get(key) ?? NaN)
+-  }
++  // Offer every available model unless the user explicitly hid it.
++  const visible = (model: ModelKey) => visibility().get(modelKey(model)) !== "hide"
+ 
+   const setVisibility = (model: ModelKey, state: boolean) => {
+     update(model, state ? "show" : "hide")
+diff --git a/packages/app/src/providers/models/models.test.ts b/packages/app/src/providers/models/models.test.ts
+index e60c7f7..4f870ff 100644
+--- a/packages/app/src/providers/models/models.test.ts
++++ b/packages/app/src/providers/models/models.test.ts
+@@ -1,43 +1,5 @@
+ import { expect, test } from "bun:test"
+-import { latestModels, uniqueModels } from "./models"
+-
+-const model = (provider: string, id: string, release_date: string, family?: string) => ({
+-  id,
+-  family,
+-  release_date,
+-  provider: { id: provider },
+-})
+-
+-test("keeps the newest model of each provider and family", () => {
+-  expect(
+-    latestModels([
+-      model("a", "old", "2026-01-01", "f"),
+-      model("a", "new", "2026-03-01", "f"),
+-      model("a", "other", "2026-02-01", "g"),
+-      model("b", "b-only", "2026-01-01", "f"),
+-    ]),
+-  ).toEqual([
+-    { providerID: "a", modelID: "new" },
+-    { providerID: "a", modelID: "other" },
+-    { providerID: "b", modelID: "b-only" },
+-  ])
+-})
+-
+-test("a tie in release date keeps the first model listed", () => {
+-  expect(
+-    latestModels([model("a", "first", "2026-01-01", "f"), model("a", "second", "2026-01-01", "f")]),
+-  ).toEqual([{ providerID: "a", modelID: "first" }])
+-})
+-
+-test("groups free models apart from their paid twin", () => {
+-  const free = { ...model("opencode", "x-free", "2026-01-01", "x"), cost: { input: 0 } }
+-  const paid = { ...model("opencode", "x", "2026-01-01", "x"), cost: { input: 1 } }
+-
+-  expect(latestModels([free, paid])).toEqual([
+-    { providerID: "opencode", modelID: "x-free" },
+-    { providerID: "opencode", modelID: "x" },
+-  ])
+-})
++import { uniqueModels } from "./models"
+ 
+ test("uniqueModels keeps the first of each model in order", () => {
+   expect(
+diff --git a/packages/app/test-browser/model-visibility.test.ts b/packages/app/test-browser/model-visibility.test.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/app/test-browser/model-visibility.test.ts
+@@ -0,0 +1,63 @@
++import { expect, mock, test } from "bun:test"
++import { createRoot } from "solid-js"
++import { createStore } from "solid-js/store"
++
++const providers = [
++  {
++    id: "google",
++    models: {
++      "antigravity-gemini-4-hydrogen": {
++        id: "antigravity-gemini-4-hydrogen",
++        name: "Gemini 4 Hydrogen",
++        family: "gemini",
++        release_date: "2026-11-01",
++      },
++      "antigravity-gemini-4-neon": {
++        id: "antigravity-gemini-4-neon",
++        name: "Gemini 4 Neon",
++        family: "gemini",
++        release_date: "2026-12-01",
++      },
++    },
++  },
++  {
++    id: "example",
++    models: {
++      old: { id: "old", name: "Older available model", family: "example", release_date: "2025-01-01" },
++      undated: { id: "undated", name: "Undated model", release_date: "" },
++    },
++  },
++]
++const [store, setStore] = createStore({
++  user: [] as { providerID: string; modelID: string; visibility: "show" | "hide" }[],
++  recent: [],
++  variant: {},
++})
++mock.module("@/providers/catalog/providers", () => ({ useProviders: () => ({ connected: () => providers }) }))
++mock.module("@/runtime/server/runtime", () => ({
++  useGlobal: () => ({ models: { store, set: setStore, ready: () => true } }),
++}))
++mock.module("@opencode/ui/context", () => ({
++  createSimpleContext: (input: { init: () => unknown }) => ({ use: input.init }),
++}))
++const { useModels } = await import("../src/providers/models/models")
++
++test("offers every connected model and preserves explicit visibility choices", () => {
++  createRoot((dispose) => {
++    try {
++      const models = useModels()
++      const hydrogen = { providerID: "google", modelID: "antigravity-gemini-4-hydrogen" }
++      expect(models.list()).toHaveLength(4)
++      for (const item of models.list()) {
++        expect(models.visible({ providerID: item.provider.id, modelID: item.id })).toBe(true)
++      }
++      models.setVisibility(hydrogen, false)
++      expect(models.visible(hydrogen)).toBe(false)
++      expect(models.visible({ providerID: "google", modelID: "antigravity-gemini-4-neon" })).toBe(true)
++      models.setVisibility(hydrogen, true)
++      expect(models.visible(hydrogen)).toBe(true)
++    } finally {
++      dispose()
++    }
++  })
++})
