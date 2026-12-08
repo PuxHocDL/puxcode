@@ -278,6 +278,17 @@ if ($Stop) {
   exit 0
 }
 
+# One run at a time. Two runs at once (the desktop shortcut, the app's Install and restart, a terminal) would reset,
+# patch and package .deps\opencode together and break each other's build; a second run waits for the first instead,
+# then finds everything up to date. The lock goes with this process, however it ends.
+$runLock = New-Object System.Threading.Mutex($false, 'Local\PuxCodeSetup')
+$ownsLock = try { $runLock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $true }
+if (-not $ownsLock) {
+  Write-Host 'waiting for another puxcode run to finish (it is building or starting PuxCode)'
+  $ownsLock = try { $runLock.WaitOne([TimeSpan]::FromMinutes(30)) } catch [System.Threading.AbandonedMutexException] { $true }
+  if (-not $ownsLock) { throw 'Another puxcode run is still busy after 30 minutes. Close it, then run puxcode again.' }
+}
+
 Write-Host "puxcode" -ForegroundColor Green
 
 # ── 1. Required tools ────────────────────────────────────────────────────────

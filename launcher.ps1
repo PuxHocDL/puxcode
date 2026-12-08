@@ -103,10 +103,17 @@ $xamlText = @'
     <Border Background="{Step}" Margin="6,6,0,0"/>
     <Border Background="{Bg}" BorderBrush="{Ink}" BorderThickness="3" Margin="0,0,6,6">
       <Grid>
-        <Button x:Name="CloseButton" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,12,14,0"
-                Width="30" Height="30" Background="Transparent" BorderThickness="0" Cursor="Hand" ToolTip="Close">
-          <TextBlock Text="X" FontSize="16" Foreground="{Weak}"/>
-        </Button>
+        <!-- Minimize keeps the build going in the taskbar; close stops waiting for it. -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,12,14,0">
+          <Button x:Name="MinimizeButton" Width="30" Height="30" Background="Transparent" BorderThickness="0"
+                  Cursor="Hand" ToolTip="Minimize">
+            <TextBlock Text="_" FontSize="16" Foreground="{Weak}"/>
+          </Button>
+          <Button x:Name="CloseButton" Width="30" Height="30" Background="Transparent" BorderThickness="0"
+                  Cursor="Hand" ToolTip="Close">
+            <TextBlock Text="X" FontSize="16" Foreground="{Weak}"/>
+          </Button>
+        </StackPanel>
 
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,8">
           <Grid Width="140" Height="140" HorizontalAlignment="Center">
@@ -170,7 +177,7 @@ foreach ($key in $P.Keys) { $xamlText = $xamlText.Replace("{$key}", $P[$key]) }
 
 $window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
 $ui = @{}
-foreach ($name in 'Wordmark', 'Tagline', 'Card', 'CardScale', 'CloseButton', 'Shadow', 'ShadowScale', 'Logo', 'LogoY', 'Sweep', 'SweepX', 'Status', 'Detail', 'Actions', 'LogButton', 'RetryButton') {
+foreach ($name in 'Wordmark', 'Tagline', 'Card', 'CardScale', 'MinimizeButton', 'CloseButton', 'Shadow', 'ShadowScale', 'Logo', 'LogoY', 'Sweep', 'SweepX', 'Status', 'Detail', 'Actions', 'LogButton', 'RetryButton') {
   $ui[$name] = $window.FindName($name)
 }
 # A random partner from the bundled pokimg sprites; falls back to the Poke Ball icon.
@@ -183,6 +190,7 @@ if (Test-Path (Join-Path $fontDir 'PixelifySans.ttf')) {
   $window.FontFamily = New-Object System.Windows.Media.FontFamily ((New-Object Uri ($fontDir + '\')).AbsoluteUri + '#Pixelify Sans')
 }
 $window.Add_MouseLeftButtonDown({ $window.DragMove() })
+$ui.MinimizeButton.Add_Click({ $window.WindowState = 'Minimized' })
 $ui.CloseButton.Add_Click({ $window.Close() })
 $ui.LogButton.Add_Click({ Start-Process notepad.exe $Log })
 
@@ -274,6 +282,13 @@ function Start-Puxcode {
 
 function Show-Failure([string]$Message) {
   $timer.Stop()
+  # The next start deletes puxcode.log, so a failed run's log is kept for View log and for a bug report.
+  $failedLog = Join-Path $Deps 'puxcode.failed.log'
+  Copy-Item $Log $failedLog -Force -ErrorAction SilentlyContinue
+  if (Test-Path $ErrLog) { Get-Content $ErrLog -ErrorAction SilentlyContinue | Add-Content $failedLog -ErrorAction SilentlyContinue }
+  # Back from the taskbar, so a failure is not missed.
+  $window.WindowState = 'Normal'
+  [void]$window.Activate()
   Stop-Ambient
   $ui.SweepX.X = 0
   $ui.Sweep.Width = 300
@@ -295,7 +310,9 @@ $timer.Interval = [TimeSpan]::FromMilliseconds(500)
 $timer.Add_Tick({
   $text = if (Test-Path $Log) { Get-Content -Raw -Encoding UTF8 $Log -ErrorAction SilentlyContinue } else { '' }
   if (-not $text) { $text = '' }
-  $lines = $text -split "`r?`n" | Where-Object { $_.Trim() }
+  # electron-builder's notes (lines starting with a bullet) are not progress, and its "missing optional dependencies"
+  # (other platforms' packages) reads like an error, so they are left out of the progress line and a failure's reason.
+  $lines = $text -split "`r?`n" | Where-Object { $_.Trim() -and $_ -notmatch '^\s*• |missing optional dependencies' }
   $last = if ($lines) { ($lines[-1].Trim() -replace '\x1b\[[0-9;]*m', '') } else { '' }
 
   if ($text -match '==> Starting FreeLLMAPI') { $script:step = [Math]::Max($script:step, 1) }
