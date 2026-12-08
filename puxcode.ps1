@@ -229,9 +229,12 @@ function Show-OpenCodeTips {
 # then opens OpenCode in its own window.
 function New-DesktopShortcut {
   $desktop = [Environment]::GetFolderPath('Desktop')
+  [void][IO.Directory]::CreateDirectory($desktop)
   $link = Join-Path $desktop 'PuxCode.lnk'
+  # WScript cannot save directly into some Unicode paths, including Vietnamese OneDrive desktops.
+  $temporaryLink = Join-Path ([IO.Path]::GetTempPath()) ('puxcode-' + [guid]::NewGuid().ToString('N') + '.lnk')
   $shell = New-Object -ComObject WScript.Shell
-  $shortcut = $shell.CreateShortcut($link)
+  $shortcut = $shell.CreateShortcut($temporaryLink)
   $shortcut.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'
   $shortcut.Arguments = "`"$(Join-Path $Root 'launcher.vbs')`""
   $shortcut.WorkingDirectory = $Root
@@ -248,7 +251,12 @@ function New-DesktopShortcut {
   }
   $shortcut.IconLocation = "$stamped,0"
   $shortcut.Description = 'PuxCode: coding agent on free LLMs'
-  $shortcut.Save()
+  try {
+    $shortcut.Save()
+    [IO.File]::Copy($temporaryLink, $link, $true)
+  } finally {
+    if ([IO.File]::Exists($temporaryLink)) { [IO.File]::Delete($temporaryLink) }
+  }
   # Ask Explorer to redraw icons now rather than at the next sign-in.
   $refresh = Join-Path $env:WINDIR 'System32\ie4uinit.exe'
   if (Test-Path $refresh) { Start-Process -FilePath $refresh -ArgumentList '-show' -WindowStyle Hidden }
