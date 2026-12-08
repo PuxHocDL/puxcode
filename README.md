@@ -50,7 +50,7 @@ The first run installs everything into `.deps\` and builds the PuxCode app (`.de
 5. puts a **PuxCode** shortcut on your desktop,
 6. opens the **PuxCode** app.
 
-After that, double-click **PuxCode** on your desktop every day. It keeps itself up to date: each start pulls new commits from GitHub (fast-forward only, and never while you have uncommitted or unpushed work), and when the code changed, from that pull or one of your own, it rebuilds before opening the app, closing an open PuxCode first if it has to.
+After that, double-click **PuxCode** on your desktop every day. It keeps itself up to date: each start pulls new commits from GitHub (fast-forward only; unrelated local files are preserved, and unpublished commits pause updates), and when the code changed, from that pull or one of your own, it rebuilds before opening the app, closing an open PuxCode first if it has to.
 
 > [!TIP]
 > The first install takes 10–20 minutes and about 5 GB of disk, depending on your machine and connection. `bun` is installed for you when it is missing. Prefer the browser? `.\puxcode -Web` runs OpenCode web on http://127.0.0.1:4096 instead of the app.
@@ -61,6 +61,8 @@ After that, double-click **PuxCode** on your desktop every day. It keeps itself 
 ## How it works
 
 **One command, everything pinned.** `.\puxcode` clones FreeLLMAPI, copilot-proxy and OpenCode 2.3.2 at pinned versions, applies the PuxCode patch, builds the desktop app and installs the configuration. Running it again updates whatever changed and starts whatever is not running yet. Versions are pinned in `puxcode.ps1`, so everyone runs the same thing.
+
+**Desktop updates.** The desktop app checks its PuxCode Git remote on startup and every 10 minutes. When new source is ready, choose **Install and restart** to apply it through the launcher and rebuild what changed. The desktop shortcut also checks for updates before opening the app. Unrelated local files are preserved; conflicting edits or unpublished commits pause installation. GitHub releases currently contain the VS Code extension (`.vsix`), so desktop updates use the repository code. Existing desktop builds need one source update (`git pull --ff-only`), then a launch through the shortcut to receive the in-app updater.
 
 **Remove a duplicate provider.** In **Settings → Providers**, check the ID next to the provider name, choose **Remove**, and confirm. PuxCode removes that provider and its models from the server's catalog while preserving its sign-in. To restore it, remove its ID from `disabledProviderIDs` in the server's user `opencode.json` or `opencode.jsonc`.
 

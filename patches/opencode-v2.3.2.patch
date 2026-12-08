@@ -6335,19 +6335,47 @@ index 5c131e2..f928eb6 100644
 +  remote: { ...remote, windowEntry: eager(remoteRenderer) },
  })
 diff --git a/packages/gui-plugins/src/updater/main.ts b/packages/gui-plugins/src/updater/main.ts
-index 8043466..9b851b8 100644
+index 8043466..7408500 100644
 --- a/packages/gui-plugins/src/updater/main.ts
 +++ b/packages/gui-plugins/src/updater/main.ts
-@@ -10,7 +10,8 @@ const setup: Plugin.MainSetup = async (ctx) => {
+@@ -5,12 +5,15 @@ import { MenubarItem, type Plugin } from "@opencode/plugin/gui/main"
+ import { Updater } from "@opencode/plugin/gui/updater"
+ import { logContext } from "./log"
+ import { make } from "./machine"
++import { makePuxcodeUpdater } from "./puxcode"
+ 
+ const setup: Plugin.MainSetup = async (ctx) => {
    const builtin = builtinMainContext(ctx)
    const build = ctx.app
    const lifecycle = builtin.lifecycle
 -  const enabled = build.packaged
-+  // PuxCode packages its own builds from a patched OpenCode; installing OpenCode's updates would replace them.
-+  const enabled = false
++  const source =
++    build.packaged && process.platform === "win32" ? await makePuxcodeUpdater(process.resourcesPath) : undefined
++  const enabled = !!source
    // Holds no resources, so it needs no cleanup.
    const context = logContext(ctx.log.write)
    const runPromise = Effect.runPromiseWith(context)
+@@ -23,10 +26,7 @@ const setup: Plugin.MainSetup = async (ctx) => {
+     from: { settings: "ready", file: "opencode.updater" },
+   })
+ 
+-  // electron-updater loads only in packaged builds, after the first window is up.
+-  const platform = enabled
+-    ? await import("./platform").then((module) => runPromise(module.make(build.channel)))
+-    : undefined
++  const platform = source?.platform
+ 
+   if (ctx.signal.aborted) return
+   const scope = Scope.makeUnsafe()
+@@ -35,7 +35,7 @@ const setup: Plugin.MainSetup = async (ctx) => {
+ 
+   const updater = await runPromise(
+     make({
+-      currentVersion: build.version,
++      currentVersion: source?.currentVersion ?? build.version,
+       platform,
+       // The updater stays active through the handoff, so a failed install returns to a state the user can retry.
+       restart: (handoff) =>
 diff --git a/packages/gui-plugins/src/usage/bar.tsx b/packages/gui-plugins/src/usage/bar.tsx
 new file mode 100644
 index 0000000..3edf7e2
@@ -12134,4 +12162,286 @@ new file mode 100644
 +      dispose()
 +    }
 +  })
++})
+diff --git a/packages/gui-plugins/src/updater/puxcode.ts b/packages/gui-plugins/src/updater/puxcode.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/gui-plugins/src/updater/puxcode.ts
+@@ -0,0 +1,89 @@
++import { execFile, spawn } from "node:child_process"
++import { createHash } from "node:crypto"
++import { existsSync } from "node:fs"
++import { readFile } from "node:fs/promises"
++import path from "node:path"
++import { promisify } from "node:util"
++import { Effect } from "effect"
++import type { Platform } from "./machine"
++
++const execFileAsync = promisify(execFile)
++
++// Source installs update from their own authenticated Git remote; GitHub releases currently ship the VSIX only.
++export async function makePuxcodeUpdater(resources: string) {
++  const root = installRoot(path.resolve(resources))
++  if (!root) return undefined
++  const installed = (await readFile(path.join(root, ".deps/installed-commit"), "utf8")).trim()
++  const patch = (await readFile(path.join(root, ".deps/opencode/.puxcode-desktop"), "utf8")).trim().toLowerCase()
++  const currentVersion = `${installed.slice(0, 12)}-${patch.slice(0, 8)}`
++  const platform: Platform = {
++    checkForUpdate: Effect.tryPromise({
++      try: async (signal) => {
++        await git(
++          root,
++          ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=8", "fetch", "--quiet", "origin"],
++          signal,
++        )
++        const upstream = (await git(root, ["rev-parse", "@{u}"], signal)).trim()
++        const ahead = Number((await git(root, ["rev-list", "--count", "@{u}..HEAD"], signal)).trim())
++        if (ahead > 0)
++          throw new Error("Local unpublished commits prevent the desktop update. Publish or move them before retrying.")
++        const head = (await git(root, ["rev-parse", "HEAD"], signal)).trim()
++        // A fast-forward preserves local patches; compare the bytes the launcher will actually build.
++        const content =
++          head === upstream
++            ? await readFile(path.join(root, "patches/opencode-v2.3.2.patch"))
++            : await git(root, ["show", `${upstream}:patches/opencode-v2.3.2.patch`], signal)
++        const hash = createHash("sha256").update(content).digest("hex")
++        const version = `${upstream.slice(0, 12)}-${hash.slice(0, 8)}`
++        return version === currentVersion ? undefined : { mode: "restart" as const, version }
++      },
++      catch: (error) => error,
++    }),
++    // Fetch has downloaded the source objects. The launcher applies and builds them only after Restart is chosen.
++    stageUpdate: () => Effect.void,
++    installAndRestart: Effect.tryPromise({
++      try: async (signal) => {
++        await git(root, ["merge", "--ff-only", "--quiet", "@{u}"], signal)
++        await new Promise<void>((resolve, reject) => {
++          const child = spawn("wscript.exe", [path.join(root, "launcher.vbs")], {
++            detached: true,
++            stdio: "ignore",
++            windowsHide: true,
++          })
++          child.once("error", reject)
++          child.once("spawn", () => {
++            child.unref()
++            resolve()
++          })
++        })
++      },
++      catch: (error) => error,
++    }),
++  }
++  return { currentVersion, platform }
++}
++
++function installRoot(directory: string): string | undefined {
++  if (
++    existsSync(path.join(directory, "launcher.vbs")) &&
++    existsSync(path.join(directory, ".git")) &&
++    existsSync(path.join(directory, ".deps/installed-commit")) &&
++    existsSync(path.join(directory, ".deps/opencode/.puxcode-desktop"))
++  )
++    return directory
++  const parent = path.dirname(directory)
++  return parent === directory ? undefined : installRoot(parent)
++}
++
++async function git(root: string, args: string[], signal: AbortSignal) {
++  const result = await execFileAsync("git", ["-C", root, ...args], {
++    encoding: "utf8",
++    timeout: 20_000,
++    maxBuffer: 4 * 1024 * 1024,
++    windowsHide: true,
++    signal,
++    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
++  })
++  return result.stdout
++}
+diff --git a/packages/gui-plugins/src/updater/puxcode.test.ts b/packages/gui-plugins/src/updater/puxcode.test.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/gui-plugins/src/updater/puxcode.test.ts
+@@ -0,0 +1,183 @@
++import { afterAll, afterEach, expect, mock, setDefaultTimeout, test } from "bun:test"
++import { execFile, spawnSync } from "node:child_process"
++import { createHash } from "node:crypto"
++import { EventEmitter } from "node:events"
++import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
++import { tmpdir } from "node:os"
++import path from "node:path"
++import { Effect } from "effect"
++
++setDefaultTimeout(30_000)
++
++const childProcess = { ...(await import("node:child_process")) }
++afterAll(() => mock.module("node:child_process", () => childProcess))
++const launches: { file: string; args: string[]; options: object }[] = []
++const launch = { fail: false, unref: 0 }
++mock.module("node:child_process", () => ({
++  ...childProcess,
++  execFile,
++  spawn(file: string, args: string[], options: object) {
++    launches.push({ file, args, options })
++    const child = Object.assign(new EventEmitter(), { unref: () => launch.unref++ })
++    queueMicrotask(() => child.emit(launch.fail ? "error" : "spawn", new Error("Launcher unavailable")))
++    return child
++  },
++}))
++const { makePuxcodeUpdater } = await import("./puxcode")
++const temps: string[] = []
++afterEach(() => {
++  for (const temp of temps.splice(0)) rmSync(temp, { recursive: true, force: true })
++  launches.length = 0
++  launch.fail = false
++  launch.unref = 0
++})
++
++function git(cwd: string, ...args: string[]) {
++  const result = spawnSync(
++    "git",
++    ["-c", "commit.gpgsign=false", "-c", "user.name=Update test", "-c", "user.email=update@example.invalid", ...args],
++    { cwd, encoding: "utf8", windowsHide: true },
++  )
++  expect(result.status, result.stderr).toBe(0)
++  return result.stdout.trim()
++}
++
++function fixture() {
++  const temp = mkdtempSync(path.join(tmpdir(), "puxcode app update "))
++  temps.push(temp)
++  const origin = path.join(temp, "origin")
++  const root = path.join(temp, "installed app")
++  mkdirSync(path.join(origin, "patches"), { recursive: true })
++  writeFileSync(path.join(origin, "launcher.vbs"), "fixture launcher\n")
++  writeFileSync(path.join(origin, ".gitignore"), ".deps/\n")
++  writeFileSync(path.join(origin, ".gitattributes"), "*.patch -text\n")
++  writeFileSync(path.join(origin, "patches/opencode-v2.3.2.patch"), "old patch\n")
++  git(origin, "init", "--initial-branch=main")
++  git(origin, "add", ".")
++  git(origin, "commit", "-m", "Initial app")
++  git(temp, "clone", "--quiet", origin, root)
++  const resources = path.join(root, ".deps/opencode/dist/desktop/app/resources")
++  mkdirSync(resources, { recursive: true })
++  const installed = git(root, "rev-parse", "HEAD")
++  const hash = createHash("sha256").update("old patch\n").digest("hex")
++  writeFileSync(path.join(root, ".deps/installed-commit"), installed)
++  writeFileSync(path.join(root, ".deps/opencode/.puxcode-desktop"), hash.toUpperCase())
++  return { root, origin, resources, installed }
++}
++
++test("detects new code while the installed desktop stays open, including an already pulled update", async () => {
++  const f = fixture()
++  const source = await makePuxcodeUpdater(f.resources)
++  expect(source).toBeDefined()
++  if (!source) throw new Error("Desktop updater was disabled")
++  expect(await Effect.runPromise(source.platform.checkForUpdate)).toBeUndefined()
++  writeFileSync(path.join(f.origin, "patches/opencode-v2.3.2.patch"), "new patch\n")
++  git(f.origin, "add", ".")
++  git(f.origin, "commit", "-m", "New desktop release")
++  const updated = git(f.origin, "rev-parse", "HEAD")
++  const target = await Effect.runPromise(source.platform.checkForUpdate)
++  expect(target?.mode).toBe("restart")
++  expect(target?.version).not.toBe(source.currentVersion)
++  expect(git(f.root, "rev-parse", "HEAD")).toBe(f.installed)
++  await Effect.runPromise(source.platform.stageUpdate({ differential: true }))
++  expect(readFileSync(path.join(f.root, "patches/opencode-v2.3.2.patch"), "utf8")).toBe("old patch\n")
++  git(f.root, "merge", "--ff-only", "--quiet", "@{u}")
++  expect(git(f.root, "rev-parse", "HEAD")).toBe(updated)
++  expect(await Effect.runPromise(source.platform.checkForUpdate)).toEqual(target)
++  writeFileSync(path.join(f.root, ".deps/installed-commit"), updated)
++  writeFileSync(
++    path.join(f.root, ".deps/opencode/.puxcode-desktop"),
++    createHash("sha256").update("new patch\n").digest("hex"),
++  )
++  const reopened = await makePuxcodeUpdater(f.resources)
++  if (!reopened) throw new Error("Desktop updater was disabled")
++  expect(await Effect.runPromise(reopened.platform.checkForUpdate)).toBeUndefined()
++})
++
++test("leaves unpublished commits alone and reports the blocked update", async () => {
++  const f = fixture()
++  writeFileSync(path.join(f.root, "notes.txt"), "local work\n")
++  git(f.root, "add", ".")
++  git(f.root, "commit", "-m", "Unpublished work")
++  const head = git(f.root, "rev-parse", "HEAD")
++  const source = await makePuxcodeUpdater(f.resources)
++  if (!source) throw new Error("Desktop updater was disabled")
++  await expect(Effect.runPromise(source.platform.checkForUpdate)).rejects.toThrow(/unpublished|local commits/i)
++  expect(git(f.root, "rev-parse", "HEAD")).toBe(head)
++})
++
++test("reports an unavailable remote without replacing the installed desktop", async () => {
++  const f = fixture()
++  git(f.root, "remote", "set-url", "origin", path.join(f.origin, "missing"))
++  const source = await makePuxcodeUpdater(f.resources)
++  if (!source) throw new Error("Desktop updater was disabled")
++  await expect(Effect.runPromise(source.platform.checkForUpdate)).rejects.toThrow()
++  expect(git(f.root, "rev-parse", "HEAD")).toBe(f.installed)
++})
++
++test("hands installation to the hidden launcher and reports a failed handoff", async () => {
++  const f = fixture()
++  const source = await makePuxcodeUpdater(f.resources)
++  if (!source) throw new Error("Desktop updater was disabled")
++  await Effect.runPromise(source.platform.installAndRestart)
++  expect(launches).toEqual([
++    {
++      file: "wscript.exe",
++      args: [path.join(f.root, "launcher.vbs")],
++      options: { detached: true, stdio: "ignore", windowsHide: true },
++    },
++  ])
++  expect(launch.unref).toBe(1)
++  launch.fail = true
++  await expect(Effect.runPromise(source.platform.installAndRestart)).rejects.toThrow("Launcher unavailable")
++})
++
++test("disables source updates outside a PuxCode installation", async () => {
++  const temp = mkdtempSync(path.join(tmpdir(), "other desktop "))
++  temps.push(temp)
++  expect(await makePuxcodeUpdater(temp)).toBeUndefined()
++})
++
++test("installs fetched source offline and refuses to overwrite conflicting edits", async () => {
++  for (const conflict of [false, true]) {
++    const f = fixture()
++    const source = await makePuxcodeUpdater(f.resources)
++    if (!source) throw new Error("Desktop updater was disabled")
++    writeFileSync(path.join(f.origin, "patches/opencode-v2.3.2.patch"), "new patch\n")
++    git(f.origin, "add", ".")
++    git(f.origin, "commit", "-m", "Fetched update")
++    const updated = git(f.origin, "rev-parse", "HEAD")
++    expect(await Effect.runPromise(source.platform.checkForUpdate)).toBeDefined()
++    git(f.root, "remote", "set-url", "origin", path.join(f.origin, "offline"))
++    if (conflict) writeFileSync(path.join(f.root, "patches/opencode-v2.3.2.patch"), "keep my work\n")
++    const count = launches.length
++    if (conflict) {
++      await expect(Effect.runPromise(source.platform.installAndRestart)).rejects.toThrow()
++      expect(git(f.root, "rev-parse", "HEAD")).toBe(f.installed)
++      expect(readFileSync(path.join(f.root, "patches/opencode-v2.3.2.patch"), "utf8")).toBe("keep my work\n")
++      expect(launches).toHaveLength(count)
++    } else {
++      await Effect.runPromise(source.platform.installAndRestart)
++      expect(git(f.root, "rev-parse", "HEAD")).toBe(updated)
++      expect(launches).toHaveLength(count + 1)
++    }
++  }
++})
++
++test("does not repeatedly offer an installed local patch and detects a stale desktop build", async () => {
++  const f = fixture()
++  writeFileSync(path.join(f.root, "patches/opencode-v2.3.2.patch"), "local patch\n")
++  const hash = createHash("sha256").update("local patch\n").digest("hex")
++  writeFileSync(path.join(f.root, ".deps/opencode/.puxcode-desktop"), hash)
++  const source = await makePuxcodeUpdater(f.resources)
++  if (!source) throw new Error("Desktop updater was disabled")
++  expect(await Effect.runPromise(source.platform.checkForUpdate)).toBeUndefined()
++  writeFileSync(
++    path.join(f.root, ".deps/opencode/.puxcode-desktop"),
++    createHash("sha256").update("old patch\n").digest("hex"),
++  )
++  const stale = await makePuxcodeUpdater(f.resources)
++  if (!stale) throw new Error("Desktop updater was disabled")
++  expect(await Effect.runPromise(stale.platform.checkForUpdate)).toBeDefined()
++  expect(readFileSync(path.join(f.root, "patches/opencode-v2.3.2.patch"), "utf8")).toBe("local patch\n")
 +})

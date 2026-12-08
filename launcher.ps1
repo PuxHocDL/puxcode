@@ -26,8 +26,8 @@ function Test-AppWindow {
 }
 
 # Brings the clone up to date with GitHub before anything starts. The fetch is bounded, so being offline costs a few
-# seconds at most. It only fast-forwards, and only a clean tree with nothing unpushed, so work in progress is never
-# touched. Returns how many commits it pulled (0 when there was nothing new or it skipped).
+# seconds at most. It only fast-forwards with nothing unpushed; Git preserves unrelated local work and refuses
+# changes that would overwrite it. Returns how many commits it pulled (0 when there was nothing new or it skipped).
 function Update-FromGitHub {
   $ErrorActionPreference = 'Continue'
   if (-not (Test-Path (Join-Path $Root '.git')) -or -not (Get-Command git -ErrorAction SilentlyContinue)) { return 0 }
@@ -39,7 +39,6 @@ function Update-FromGitHub {
     if ($fetch.ExitCode -ne 0) { return 0 }
     $upstream = git -C $Root rev-parse --abbrev-ref '@{u}' 2>$null
     if ($LASTEXITCODE -ne 0 -or -not $upstream) { return 0 }
-    if (git -C $Root status --porcelain 2>$null) { return 0 }
     $ahead = [int](git -C $Root rev-list --count '@{u}..HEAD' 2>$null)
     $behind = [int](git -C $Root rev-list --count 'HEAD..@{u}' 2>$null)
     if ($ahead -gt 0 -or $behind -eq 0) { return 0 }
@@ -307,7 +306,7 @@ $timer.Add_Tick({
   $label = if ($script:step -eq 0 -and $text -match 'Building the PuxCode desktop app') { 'Building PuxCode (first run takes a few minutes)' } else { $Steps[$script:step] }
   Set-Status $label "Step $($script:step + 1) of 4$(if ($last -and $last -notmatch '^==>') { "  ·  $last" })"
 
-  if (Test-AppWindow) {
+  if ($script:process.HasExited -and $script:process.ExitCode -eq 0 -and (Test-AppWindow)) {
     $timer.Stop()
     Stop-Ambient
     $ui.SweepX.X = 0
