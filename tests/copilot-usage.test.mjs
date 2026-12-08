@@ -45,3 +45,22 @@ test('native Copilot login is only ready when SDK auth and model access work', a
   ready = true;
   assert.equal(await checkCopilotLogin(client), 'demo');
 });
+
+test('a plan without premium requests follows the quota it includes instead of reading as spent', async () => {
+  const { readCopilotUsage } = await import('../config/scripts/copilot-usage.mjs');
+  const snapshot = (entitlementRequests, usedRequests, remainingPercentage) =>
+    ({ isUnlimitedEntitlement: false, entitlementRequests, usedRequests, remainingPercentage, hasQuota: entitlementRequests > 0 });
+  const usage = await readCopilotUsage(() => ({
+    async start() {},
+    async stop() {},
+    async getAuthStatus() { return { isAuthenticated: true, login: 'demo' }; },
+    rpc: { account: { async getQuota() {
+      return { quotaSnapshots: { premium_interactions: snapshot(0, 0, 0), chat: snapshot(200, 1, 99.5), completions: snapshot(2000, 0, 100) } };
+    } } },
+  }));
+  assert.equal(usage.percent, 99.5);
+  assert.equal(usage.status, 'ok');
+  assert.deepEqual(usage.metrics.map((m) => `${m.label}: ${m.value}`), [
+    'Premium requests: Not in this plan', 'Chat: 199 / 200 left', 'Completions: 2,000 / 2,000 left',
+  ]);
+});

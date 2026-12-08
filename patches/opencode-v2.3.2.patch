@@ -6378,10 +6378,10 @@ index 8043466..7408500 100644
        restart: (handoff) =>
 diff --git a/packages/gui-plugins/src/usage/bar.tsx b/packages/gui-plugins/src/usage/bar.tsx
 new file mode 100644
-index 0000000..3edf7e2
+index 0000000..a6d9b18
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/bar.tsx
-@@ -0,0 +1,566 @@
+@@ -0,0 +1,557 @@
 +import { createMemo, createSignal, For, Show } from "solid-js"
 +import { Button } from "@opencode/ui/button"
 +import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
@@ -6392,6 +6392,7 @@ index 0000000..3edf7e2
 +import { usePlugin } from "@opencode/plugin/gui"
 +import type { CredentialEntry } from "@opencode/client/promise"
 +import type { ProviderUsageItem, ProviderUsageState } from "./contract"
++import { percentText, resetText } from "./format"
 +import type definition from "./index"
 +
 +function barFillClass(status: "ok" | "warn" | "low" | "offline" | "muted") {
@@ -6458,7 +6459,7 @@ index 0000000..3edf7e2
 +                      {item.badge}
 +                    </span>
 +                    <span class="ms-auto text-right font-mono text-13-medium tabular-nums text-text-strong">
-+                      {item.summary}
++                      {item.percent === null ? item.summary : ctx.t("bar.left", { percent: percentText(item.percent) })}
 +                    </span>
 +                  </div>
 +
@@ -6471,8 +6472,8 @@ index 0000000..3edf7e2
 +                    </div>
 +                  </Show>
 +
-+                  <Show when={item.resetDate}>
-+                    {(date) => <div class="font-mono text-[11px] text-text-weak">{ctx.t("bar.reset", { date: resetText(date()) })}</div>}
++                  <Show when={item.resetDate && resetText(item.resetDate)}>
++                    {(date) => <div class="font-mono text-[11px] text-text-weak">{ctx.t("bar.reset", { date: date() })}</div>}
 +                  </Show>
 +
 +                  <Show when={item.metrics.length > 0}>
@@ -6655,7 +6656,7 @@ index 0000000..3edf7e2
 +        >
 +          <ProviderLogo item={props.item} size={props.initials ? 24 : 28} initials={props.initials} />
 +          <span class="font-mono text-[9px] leading-none tabular-nums text-text-base">
-+            {props.item.percent === null ? (props.item.status === "offline" ? "off" : "·") : `${Math.round(props.item.percent)}%`}
++            {props.item.percent === null ? (props.item.status === "offline" ? "off" : "·") : percentText(props.item.percent)}
 +          </span>
 +        </button>
 +      </Tooltip>
@@ -6673,16 +6674,6 @@ index 0000000..3edf7e2
 +      </Show>
 +    </div>
 +  )
-+}
-+
-+// Copilot gives a day ("2026-12-01"), Codex an instant, Claude a ready-made "5h: … · 7d: …" text: show dates in the
-+// viewer's time, and anything else as it is.
-+function resetText(value: string) {
-+  const date = new Date(value)
-+
-+  if (Number.isNaN(date.getTime())) return value
-+
-+  return date.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })
 +}
 +
 +// The PuxCode providers each bar's account serves, by the bar's provider. The bar shows while one of them is listed.
@@ -6779,7 +6770,7 @@ index 0000000..3edf7e2
 +                  </div>
 +                  <span class="truncate font-mono text-[11px] text-text-base">
 +                    {item().summary}
-+                    <Show when={item().resetDate}>{(date) => ` · ${ctx.t("bar.reset", { date: resetText(date()) })}`}</Show>
++                    <Show when={item().resetDate && resetText(item().resetDate ?? "")}>{(date) => ` · ${ctx.t("bar.reset", { date: date() })}`}</Show>
 +                  </span>
 +                </div>
 +              </div>
@@ -6950,10 +6941,10 @@ index 0000000..3edf7e2
 +}
 diff --git a/packages/gui-plugins/src/usage/collect.ts b/packages/gui-plugins/src/usage/collect.ts
 new file mode 100644
-index 0000000..a79bbd1
+index 0000000..9a214db
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/collect.ts
-@@ -0,0 +1,963 @@
+@@ -0,0 +1,973 @@
 +import { execFile } from "node:child_process"
 +import fs from "node:fs"
 +import os from "node:os"
@@ -7084,11 +7075,12 @@ index 0000000..a79bbd1
 +        const rem = typeof prem.remaining === "number" ? prem.remaining : 0
 +        const ent = typeof prem.entitlement === "number" ? prem.entitlement : 0
 +
++        // Whole percentages rounded down, as the bar shows them, so the summary and the ring read the same number.
 +        const pct =
 +          typeof prem.percent_remaining === "number"
-+            ? Math.max(0, Math.min(100, Math.round(prem.percent_remaining * 10) / 10))
++            ? Math.max(0, Math.min(100, Math.floor(prem.percent_remaining)))
 +            : ent > 0
-+              ? Math.max(0, Math.min(100, Math.round((rem / ent) * 1000) / 10))
++              ? Math.max(0, Math.min(100, Math.floor((rem / ent) * 100)))
 +              : 0
 +
 +        primaryPercent = pct
@@ -7110,7 +7102,7 @@ index 0000000..a79bbd1
 +      if (snap.unlimited) {
 +        metrics.push({ label: cap(key), value: "Unlimited", percent: 100, tone: "ok" })
 +      } else if (typeof snap.remaining === "number" && typeof snap.entitlement === "number" && snap.entitlement > 0) {
-+        const pct = Math.max(0, Math.min(100, Math.round((snap.remaining / snap.entitlement) * 1000) / 10))
++        const pct = Math.max(0, Math.min(100, Math.floor((snap.remaining / snap.entitlement) * 100)))
 +        metrics.push({
 +          label: cap(key),
 +          value: `${snap.remaining.toLocaleString()} / ${snap.entitlement.toLocaleString()} (${pct}%)`,
@@ -7218,15 +7210,24 @@ index 0000000..a79bbd1
 +
 +  const modelsReady = modelsInfo?.ready ?? readyFromDb
 +  const modelsTotal = modelsInfo?.total ?? totalFromDb
-+  const pct = modelsTotal > 0 ? Math.max(0, Math.min(100, Math.round((modelsReady / modelsTotal) * 1000) / 10)) : null
++
++  // What is left is the share of the models behind your own keys that still answer. FreeLLMAPI's catalog also lists
++  // every provider you have no key for (52 of 326 was 16%, read as a nearly spent quota), so it counts only without
++  // the quota table.
++  const pct =
++    totalFromDb > 0
++      ? Math.floor((readyFromDb / totalFromDb) * 100)
++      : modelsTotal > 0
++        ? Math.floor((modelsReady / modelsTotal) * 100)
++        : null
 +
 +  const totals = quotaData?.totals
 +  const tokensUsed24h = totals ? totals.tokensIn + totals.tokensOut : 0
 +
 +  const summary =
 +    tokensUsed24h > 0
-+      ? `${modelsReady}/${modelsTotal} · ${fmtNum(tokensUsed24h)} tok`
-+      : `${modelsReady}/${modelsTotal}`
++      ? `${modelsReady} models ready · ${fmtNum(tokensUsed24h)} tok`
++      : `${modelsReady} models ready`
 +
 +  const metrics: UsageMetric[] = []
 +
@@ -7234,8 +7235,8 @@ index 0000000..a79bbd1
 +    metrics.push({
 +      label: "24h Traffic",
 +      value: `↑ ${fmtNum(totals.tokensIn)} in · ↓ ${fmtNum(totals.tokensOut)} out (${totals.ok}/${totals.requests} req)`,
-+      percent: pct,
-+      tone: toneForPercent(pct),
++      percent: null,
++      tone: "muted",
 +    })
 +  }
 +
@@ -7973,13 +7974,14 @@ index 0000000..2f5136f
 +})
 diff --git a/packages/gui-plugins/src/usage/i18n/en.ts b/packages/gui-plugins/src/usage/i18n/en.ts
 new file mode 100644
-index 0000000..7de7c3e
+index 0000000..1e8bf97
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/i18n/en.ts
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,33 @@
 +export default {
 +  "aria.bar": "Provider usage bars",
 +  "pill.label": "Usage",
++  "pill.copilot": "Copilot · {{percent}}",
 +  "pill.title": "Provider usage & quota (Ctrl+Alt+U)",
 +  "command.title": "Toggle provider usage bars",
 +  "command.description": "Show or hide live usage bars for GitHub Copilot, FreeLLMAPI, and other providers",
@@ -7991,6 +7993,7 @@ index 0000000..7de7c3e
 +  "bar.loading": "Loading provider usage",
 +  "bar.updated": "Updated {{time}}",
 +  "bar.reset": "Resets {{date}}",
++  "bar.left": "{{percent}} left",
 +  "bar.close": "Hide usage bar",
 +  "account.add": "Add account",
 +  "account.open": "Open",
@@ -8097,10 +8100,10 @@ index 0000000..cd1ca7d
 +export default setup
 diff --git a/packages/gui-plugins/src/usage/renderer.tsx b/packages/gui-plugins/src/usage/renderer.tsx
 new file mode 100644
-index 0000000..c8fc72d
+index 0000000..69cd128
 --- /dev/null
 +++ b/packages/gui-plugins/src/usage/renderer.tsx
-@@ -0,0 +1,417 @@
+@@ -0,0 +1,420 @@
 +import { createMemo, createSignal, onCleanup, Show } from "solid-js"
 +import {
 +  Command,
@@ -8114,6 +8117,7 @@ index 0000000..c8fc72d
 +} from "@opencode/plugin/gui"
 +import { ProviderUsage, type ProviderUsageItem, type ProviderUsageState } from "./contract"
 +import UsageBar, { accountProviders, sameAccounts, settingsAccount, terminalAgent, UsageDialog } from "./bar"
++import { percentText } from "./format"
 +import type definition from "./index"
 +import { selectHarness } from "../harness/select"
 +
@@ -8167,7 +8171,7 @@ index 0000000..c8fc72d
 +
 +      const pct =
 +        prem && !prem.unlimited && typeof prem.percent_remaining === "number"
-+          ? Math.round(prem.percent_remaining * 10) / 10
++          ? Math.floor(prem.percent_remaining)
 +          : 100
 +
 +      const plan = diag.usage?.data?.copilot_plan || "Proxy"
@@ -8360,7 +8364,7 @@ index 0000000..c8fc72d
 +  const openUsage = () => {
 +    ctx.dialogs.open(() => (
 +      <UsageDialog
-+        state={state}
++        state={shown}
 +        barVisible={() => bar.value.visible}
 +        onToggleBar={toggle}
 +        onRefresh={refresh}
@@ -8372,9 +8376,11 @@ index 0000000..c8fc72d
 +    id: "usage",
 +    order: 55,
 +    show: (): ComposerPillView => {
-+      const providers = state().providers
-+      const copilot = providers.find((p) => p.id === "copilot-proxy" && p.percent !== null && p.status !== "offline")
-+      const label = copilot ? `Usage · ${copilot.percent}%` : ctx.t("pill.label")
++      // The bars the bottom strip shows, so the pill, the strip and the dialog agree; the pill names whose usage it
++      // shows (Copilot's plan, as before) and takes its color from the worst bar.
++      const providers = shown().providers
++      const copilot = providers.find((p) => p.id.split(":")[0] === "copilot-proxy" && p.percent !== null && p.status !== "offline")
++      const label = copilot?.percent != null ? ctx.t("pill.copilot", { percent: percentText(copilot.percent) }) : ctx.t("pill.label")
 +
 +      const worst = providers.some((p) => p.status === "low")
 +        ? "danger"
@@ -12445,3 +12451,72 @@ new file mode 100644
 +  expect(await Effect.runPromise(stale.platform.checkForUpdate)).toBeDefined()
 +  expect(readFileSync(path.join(f.root, "patches/opencode-v2.3.2.patch"), "utf8")).toBe("local patch\n")
 +})
+diff --git a/packages/gui-plugins/src/usage/format.test.ts b/packages/gui-plugins/src/usage/format.test.ts
+new file mode 100644
+index 0000000..37aa77e
+--- /dev/null
++++ b/packages/gui-plugins/src/usage/format.test.ts
+@@ -0,0 +1,23 @@
++import { afterEach, expect, setSystemTime, test } from "bun:test"
++import { percentText, resetText } from "./format"
++
++afterEach(() => setSystemTime())
++
++// The ring, the dialog and the pill showed 100%, 99.6% and 99.6% for the same quota.
++test("percentages are whole and never more than what is left", () => {
++  expect(percentText(99.6)).toBe("99%")
++  expect(percentText(46)).toBe("46%")
++  expect(percentText(-3)).toBe("0%")
++})
++
++// Copilot's "2027-01-01" read as "Fri 07:00 AM", a reset three weeks off shown as this week's Friday morning.
++test("a reset given as a bare day shows its date, not a time", () => {
++  setSystemTime(new Date("2026-12-08T12:00:00Z"))
++  expect(resetText("2027-01-01")).not.toMatch(/\d{1,2}:\d{2}/)
++})
++
++test("a reset already past is left out, and a ready-made text stays as it is", () => {
++  setSystemTime(new Date("2026-12-08T12:00:00Z"))
++  expect(resetText("2026-12-08T11:31:46.051Z")).toBeUndefined()
++  expect(resetText("5h: 08:20 PM · 7d: Dec 11 03:00 AM")).toBe("5h: 08:20 PM · 7d: Dec 11 03:00 AM")
++})
+diff --git a/packages/gui-plugins/src/usage/format.ts b/packages/gui-plugins/src/usage/format.ts
+new file mode 100644
+index 0000000..cfc6c81
+--- /dev/null
++++ b/packages/gui-plugins/src/usage/format.ts
+@@ -0,0 +1,34 @@
++// How the bar, its dialog and the Usage pill write a percentage and a reset time, so all three show the same text.
++
++/** What is left, as a whole percentage rounded down: 99.6% left shows 99%, never more than what is left. */
++export function percentText(percent: number) {
++  return `${Math.floor(Math.max(0, Math.min(100, percent)))}%`
++}
++
++const DAY_MS = 86_400_000
++
++/**
++ * When a quota resets, in the viewer's time. Copilot gives a day ("2027-01-01"), Codex and the Copilot CLI an
++ * instant, Claude a ready-made "5h: … · 7d: …" text, shown as it is. A reset within the week shows its weekday and
++ * time; one further off, or a bare day, its date, since a weekday alone would read as this week. A reset already past
++ * says nothing about the next one, so it is left out (undefined).
++ */
++export function resetText(value: string) {
++  const now = Date.now()
++  const date = new Date(value)
++
++  if (Number.isNaN(date.getTime())) return value
++
++  if (date.getTime() <= now) return undefined
++
++  const day = /^\d{4}-\d{2}-\d{2}$/.test(value)
++
++  if (!day && date.getTime() - now < 6 * DAY_MS) {
++    return date.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })
++  }
++
++  // A bare day is midnight UTC; read in UTC it stays that day wherever the viewer is.
++  if (day) return date.toLocaleDateString([], { month: "short", day: "numeric", timeZone: "UTC" })
++
++  return date.toLocaleDateString([], { month: "short", day: "numeric" })
++}
