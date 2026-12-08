@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('desktop shortcut supports redirected Unicode desktops and creates missing folders', { skip: process.platform !== 'win32' }, async (t) => {
+  // Windows PowerShell must rebuild its module path instead of inheriting PowerShell 7's through Node.
+  const shellEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'PSMODULEPATH'));
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'puxcode-shortcut-'));
   try {
     for (const name of ['Desktop', 'OneDrive - Trường ĐH CNTT - University of Information Technology/Desktop', 'Missing Desktop']) {
@@ -43,7 +45,7 @@ test('desktop shortcut supports redirected Unicode desktops and creates missing 
         `;
         const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
           cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: 15_000,
-          env: { ...process.env, PUXCODE_TEST_DESKTOP: desktop, PUXCODE_TEST_TEMP: temp },
+          env: { ...shellEnv, PUXCODE_TEST_DESKTOP: desktop, PUXCODE_TEST_TEMP: temp },
         });
         assert.equal(result.status, 0, result.error?.message || result.stderr || result.stdout);
         const saved = JSON.parse(result.stdout.trim());
