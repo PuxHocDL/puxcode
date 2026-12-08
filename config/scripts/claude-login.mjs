@@ -6,10 +6,12 @@
 // (an empty dir is Claude Code's own login), so switching accounts in Settings switches which Claude runs.
 //   1. Still logged out of Claude Code: signs in to its own login.
 //   2. Otherwise: signs in a new account in ~/.claude-accounts/<name>, named after the account's email.
+//      An account already in Settings is refused; Claude Code's own login or an earlier folder is used again.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const say = (message) => process.stderr.write(`${message}\n`);
 const ACCOUNTS = path.join(os.homedir(), '.claude-accounts');
@@ -56,12 +58,51 @@ function accountName(email) {
   return name;
 }
 
-// Emails of the accounts already added under ~/.claude-accounts.
-function knownEmails(claude) {
+// The folders under ~/.claude-accounts still signed in, with their emails, whether Settings lists them or not.
+function signedInFolders(claude) {
   if (!fs.existsSync(ACCOUNTS)) return [];
   return fs.readdirSync(ACCOUNTS, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
-    .map((entry) => status(claude, path.join(ACCOUNTS, entry.name))?.email);
+    .map((entry) => ({ dir: path.join(ACCOUNTS, entry.name), email: status(claude, path.join(ACCOUNTS, entry.name))?.email }))
+    .filter((folder) => folder.email);
+}
+
+// The Claude credentials in Settings › Providers, read through the desktop app's own service; null when it cannot be
+// asked. Each is `claude-config:<dir>` (an empty dir is Claude Code's own login) or the own login connected at setup.
+async function settingsCredentials() {
+  const root = '__PUXCODE_ROOT__';
+  const service = path.join(root, '.deps', 'opencode', 'dist', 'desktop', 'app', 'resources', process.platform === 'win32' ? 'opencode-cli.exe' : 'opencode-cli');
+  if (root.startsWith('__') || !fs.existsSync(service)) return null;
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const run = (...args) => spawnSync(service, args, { encoding: 'utf8', env, timeout: 20_000, windowsHide: true });
+  const url = run('service', 'status').stdout?.match(/https?:\/\/\S+/)?.[0];
+  const password = url && run('service', 'get', 'password').stdout?.trim();
+  if (!url || !password) return null;
+  const response = await fetch(`${url.replace(/\/+$/, '')}/api/credential`, {
+    headers: { Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) return null;
+  return ((await response.json()).data ?? []).filter((c) => c.integrationID === 'claude-agent');
+}
+
+// The folder a credential signs in with: '' for Claude Code's own login, undefined when it names none.
+export function credentialDir(credential) {
+  if (credential.value?.type === 'external' && credential.value.methodID === 'claude-login') return '';
+  return credential.value?.type === 'key' ? credential.value.key.match(/^claude-config:(.*)$/s)?.[1] : undefined;
+}
+
+/**
+ * Where a new sign-in to `email` goes, so one Claude account is in Settings once. Taken when Settings already has it
+ * (`added`: the emails there, null when Settings cannot be asked). Claude Code's own login, or a folder signed in
+ * earlier but no longer in Settings, is used again rather than signed in twice. Otherwise the new sign-in is kept.
+ */
+export function placeAccount(email, { mainEmail, added, folders }) {
+  if (!email) return { dir: undefined };
+  if (added?.includes(email)) return { taken: true };
+  if (email === mainEmail) return { dir: '' };
+  return { dir: folders.find((folder) => folder.email === email)?.dir };
 }
 
 async function main() {
@@ -93,18 +134,29 @@ async function main() {
   }
 
   // The same Claude account twice would show twice in the usage bar and the model picker.
-  const existing = [mainStatus?.email, ...knownEmails(claude)].filter(Boolean);
-  if (pending && account.email && existing.includes(account.email)) {
-    fs.rmSync(pending, { recursive: true, force: true });
-    say(`${account.email} is already signed in. Sign in to a different Claude account to add it.`);
-    return 1;
+  let dir = '';
+  if (pending) {
+    const folders = signedInFolders(claude);
+    const credentials = await settingsCredentials().catch(() => null);
+    const emailOf = (home) => (home === '' ? mainStatus?.email : folders.find((folder) => folder.dir === home)?.email ?? status(claude, home)?.email);
+    const added = credentials && credentials.map(credentialDir).filter((home) => home !== undefined).map(emailOf).filter(Boolean);
+    const place = placeAccount(account.email, { mainEmail: mainStatus?.email, added, folders });
+    if (place.taken) {
+      fs.rmSync(pending, { recursive: true, force: true });
+      say(`${account.email} is already in Settings. Sign in to a different Claude account to add it.`);
+      return 1;
+    }
+    if (place.dir === undefined) {
+      dir = path.join(ACCOUNTS, accountName(account.email));
+      fs.renameSync(pending, dir);
+    } else {
+      fs.rmSync(pending, { recursive: true, force: true });
+      dir = place.dir;
+    }
   }
-
-  const dir = pending ? path.join(ACCOUNTS, accountName(account.email)) : '';
-  if (pending) fs.renameSync(pending, dir);
   // The label names whose Claude plan this is in Settings › Providers.
   process.stdout.write(JSON.stringify({ key: `claude-config:${dir}`, label: `Claude · ${account.email ?? 'account'}` }));
   return 0;
 }
 
-process.exitCode = await main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main();
