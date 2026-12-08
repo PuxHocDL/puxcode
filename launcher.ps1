@@ -274,6 +274,9 @@ function Start-Puxcode {
   $script:process = Start-Process powershell -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput $Log -RedirectStandardError $ErrLog `
     -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $Root 'puxcode.ps1')`"", '-Headless')
+  # With its output redirected, Windows PowerShell's process object reports no ExitCode (null, which is not 0) unless
+  # its handle was taken while the process ran; every successful run then read as a failure.
+  $null = $script:process.Handle
   $ui.Actions.Visibility = 'Collapsed'
   $ui.Status.Foreground = & $brush $P.Ink
   Start-Ambient
@@ -345,7 +348,8 @@ $timer.Add_Tick({
     $failed = $script:process.ExitCode -ne 0
     if ($failed -or ($waited -gt 90 -and -not $appRunning) -or $waited -gt 300) {
       $err = if (Test-Path $ErrLog) { (Get-Content -Encoding UTF8 $ErrLog -ErrorAction SilentlyContinue | Where-Object { $_.Trim() } | Select-Object -First 1) } else { $null }
-      $failedLine = $lines | Where-Object { $_ -match 'failed|✗|missing|required|error' } | Select-Object -Last 1
+      # Whole messages, not bare words: "error" alone matched the skill error-handling-patterns in the skills list.
+      $failedLine = $lines | Where-Object { $_ -match '\bfailed\b|✗|\berror:|^\s*error\b|\bis missing\b|\bis required\b' } | Select-Object -Last 1
       $fallback = if ($failed) { 'puxcode stopped before PuxCode opened.' } else { 'PuxCode did not open.' }
       $reason = @($err, $failedLine, $fallback) | Where-Object { $_ } | Select-Object -First 1
       Show-Failure ($reason.Trim() -replace '\x1b\[[0-9;]*m', '')
